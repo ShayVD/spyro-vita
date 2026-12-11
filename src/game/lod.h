@@ -32,6 +32,9 @@ typedef struct {
                     last 1x draw, and backs off as soon as it writes more.
                     0 (the Vita's dd_free=0, the host's --dd-free 0): the
                     budget alone, as before #271 */
+  int load_rule_off; /* tests: the longer distance also while a level loads,
+                        as before D283 (host --lod-no-load-rule, the
+                        mutant of tests/lod lod_balloon_load) */
 } LodConfig;
 
 #define LOD_BUDGET_60 0xC000 /* 48 KB: the default budget (lod.c, #180), and the
