@@ -20,3 +20,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D280 259 (2026-11-27T15:28:33Z)
 - D281 259 (2026-11-27T15:36:37Z)
 - D282 title flash: presenter LOD state copy (#271 regression) + WOBBLE FIX row (2026-11-27T16:52:52Z)
+- D283 balloon crash: no longer draw distance while a level loads (2026-12-11T13:29:19Z)
