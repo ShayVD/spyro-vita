@@ -9,7 +9,6 @@
            }
  
            MOBY_ANIM_CHANGE_CLEAR_FINISHED(moby, 1);
-\ No newline at end of file
 @@ -375,17 +375,17 @@
              }
  
@@ -31,7 +30,6 @@
              } else {
                props->m_0x2c = 0;
              }
-\ No newline at end of file
 @@ -408,7 +408,7 @@
  
        case 3: {
@@ -41,7 +39,6 @@
            MobyMove(moby, props->m_0x1c, props->m_0x20, 0, 700, 5);
          }
  
-\ No newline at end of file
 @@ -626,9 +626,9 @@
  
            if (butterflyProps->m_0x10 >= 128) {
@@ -54,7 +51,6 @@
            }
  
            refHeight = moby->m_Position.z - MobyFloorHeight(moby);
-\ No newline at end of file
 @@ -685,9 +685,9 @@
  
            if (butterflyProps->m_0x10 >= 128) {
@@ -67,7 +63,6 @@
            }
  
            refHeight = moby->m_Position.z - MobyFloorHeight(moby);
-\ No newline at end of file
 @@ -715,7 +715,14 @@
        // Likely related to planes, because of it's inclusion in Loot
  
@@ -83,7 +78,6 @@
  
          if (!ColTraceRay(&moby->m_Position, &position) &&
              !ColSpyroInHitbox(&moby->m_Position, 0, 1)) {
-\ No newline at end of file
 @@ -938,7 +945,7 @@
        case 2: {
          if (props->m_0x14 > 0) {
@@ -93,7 +87,6 @@
          }
          if (g_AnimationFinished) {
            moby->m_Rotation.z += 0x80;
-\ No newline at end of file
 @@ -967,10 +974,10 @@
            continue;
          }
@@ -107,7 +100,6 @@
            MobyMove(moby, props->m_0x10, props->m_0x14, 0, 300, 5);
          }
          break;
-\ No newline at end of file
 @@ -1380,12 +1387,12 @@
        }
  
@@ -123,7 +115,6 @@
              IsMobyPlayingSound(moby, g_Models[moby->m_Class]->m_Sounds[5]) ==
                  0) {
            MobyPlaySound(moby, 5, 0);
-\ No newline at end of file
 @@ -1444,7 +1451,7 @@
                                       0xFF, 0, 0, 4);
              }
@@ -133,7 +124,6 @@
              } else {
                props->m_0x18 = 0;
              }
-\ No newline at end of file
 @@ -1579,8 +1586,8 @@
            moby->m_State = 3;
            continue;
@@ -145,7 +135,6 @@
          break;
        }
        case 3: {
-\ No newline at end of file
 @@ -1595,8 +1602,8 @@
              moby->m_Position.z = floorHeight;
              props->m_0x10 = 1;
@@ -157,7 +146,6 @@
              if (props->m_0x0c < -200) {
                props->m_0x0c = -200;
              }
-\ No newline at end of file
 @@ -1638,8 +1645,8 @@
              0x100) {
            func_80039398(moby, 0x82, 0, 0, 1);
@@ -169,7 +157,6 @@
          floorHeight = MobyFloorHeight(moby);
          if (props->m_0x0c < 0) {
            if (moby->m_Position.z + props->m_0x0c <= floorHeight) {
-\ No newline at end of file
 @@ -1649,8 +1656,8 @@
              moby->m_State = 0;
              continue;
@@ -181,7 +168,6 @@
            if (props->m_0x0c < -200) {
              props->m_0x0c = -200;
            }
-\ No newline at end of file
 @@ -1669,7 +1676,7 @@
          }
          if (props->m_0x20 != 0) {
@@ -191,7 +177,6 @@
            if (props->m_0x20 < 0) {
              props->m_0x20 = 0;
            }
-\ No newline at end of file
 @@ -1751,8 +1758,8 @@
          }
          if (props->m_0x10 == 0) {
@@ -203,7 +188,6 @@
            if (props->m_0x0c < 0 &&
                moby->m_Position.z - floorHeight < ABS2(props->m_0x0c)) {
              props->m_0x10 = 1;
-\ No newline at end of file
 @@ -1785,12 +1792,12 @@
            speed = PATH_CUR_NODE(props->m_0x00).unk_0xC;
          }
@@ -219,7 +203,6 @@
            if (props->m_0x14 < speed) {
              props->m_0x14 = speed;
            }
-\ No newline at end of file
 @@ -1873,8 +1880,8 @@
            props->m_0x0c = 150;
            break;
@@ -231,7 +214,6 @@
          if (props->m_0x0c < -200) {
            props->m_0x0c = -200;
          }
-\ No newline at end of file
 @@ -1920,8 +1927,8 @@
            moby->m_State = 44;
            continue;
@@ -243,7 +225,6 @@
          if (props->m_0x0c < -200) {
            props->m_0x0c = -200;
          }
-\ No newline at end of file
 @@ -2003,7 +2010,7 @@
        // particle
        if (moby->m_State >= 2 && moby->m_State <= 4) {
@@ -253,7 +234,6 @@
        }
  
        switch (moby->m_State) {
-\ No newline at end of file
 @@ -3413,10 +3420,10 @@
          // If any of the other Artisans levels were exited through the Vortex,
          // the dragon in front of the dragon head, Argus, has been collected
@@ -267,7 +247,6 @@
            EnvAnimSetFlags(props->m_EnvAnimID, ENV_ANIM_FLAG_UNPAUSE, 0);
            moby->m_SoundDistance = 48;
            PlaySound(g_Spu.m_SoundTable->sound_0x41, moby, 8,
-\ No newline at end of file
 @@ -6802,11 +6809,11 @@
  
        case 2: {
@@ -282,7 +261,6 @@
            MobyMove(moby, props->m_0x10, props->m_0x14, 0, 300, 5);
          }
  
-\ No newline at end of file
 @@ -6825,7 +6832,7 @@
          func_80039398(moby, props->m_0x14, 0, 300, 5);
  
@@ -292,7 +270,6 @@
          }
  
          if (DISTANCE_TO_SPYRO(moby) < 1500 &&
-\ No newline at end of file
 @@ -6837,7 +6844,7 @@
              g_Spyro.unk_0x208.x = FIXED_MUL(Cos(moby->m_Rotation.z << 4), 150);
              g_Spyro.unk_0x208.y = FIXED_MUL(Sin(moby->m_Rotation.z << 4), 150);
@@ -302,7 +279,6 @@
              props->m_0x20 = 2;
              props->m_0x2c = 0x32;
              g_Spyro.m_ControlFlags |= 0x80000200;
-\ No newline at end of file
 @@ -6979,24 +6986,24 @@
        if (physicsProps->m_Lifetime != 0 && moby->m_WasDrawn &&
            moby->m_Position.z > physicsProps->m_MinZ) {
@@ -336,7 +312,6 @@
        } else {
          MobyFree(moby);
        }
-\ No newline at end of file
 @@ -8163,7 +8170,7 @@
  
        case 2: {
@@ -346,7 +321,6 @@
          } else {
            moby->m_CollisionGroup = nullptr;
  
-\ No newline at end of file
 @@ -8194,8 +8201,8 @@
  
        case 3: {
@@ -358,7 +332,6 @@
          } else {
            moby->m_State = 4;
            fairyProps->m_0x08 = 0;
-\ No newline at end of file
 @@ -8205,7 +8212,7 @@
        }
  
@@ -368,7 +341,6 @@
          moby->m_Position.z =
              fairyProps->m_0x0c + (Cos(fairyProps->m_0x08 << 7) >> 6);
  
-\ No newline at end of file
 @@ -8231,7 +8238,7 @@
            // Too far from Spyro, despawn
            moby->m_State = 6;
@@ -378,7 +350,6 @@
            if (fairyProps->m_0x20 == 0) {
              // Calculate new target position away from Spyro
              int baseDistance = (rand() & 0x3F) + 0x140; // 320-383
-\ No newline at end of file
 @@ -8255,7 +8262,7 @@
          break;
        }
@@ -388,7 +359,6 @@
          moby->m_Position.z =
              fairyProps->m_0x0c + (Cos(fairyProps->m_0x08 << 7) >> 6);
  
-\ No newline at end of file
 @@ -8284,7 +8291,7 @@
            int cosDelta;
            int totalWeight;
@@ -398,7 +368,6 @@
  
            VecSub(&fairyMovementDelta, &fairyProps->m_0x10, &moby->m_Position);
  
-\ No newline at end of file
 @@ -8296,10 +8303,10 @@
            totalWeight = Cos((fairyProps->m_0x20 - 1) << 7) + 0x1000;
  
@@ -413,7 +382,6 @@
  
            ColFindFloor(&moby->m_Position, 0x1000);
            MobyUpdateShadow(moby);
-\ No newline at end of file
 @@ -8316,8 +8323,8 @@
  
        case 6: {
@@ -425,7 +393,6 @@
          } else {
            // Fully shrunk
            moby->m_RenderRadius = 0;
-\ No newline at end of file
 @@ -8492,11 +8499,11 @@
  
        case 7:
@@ -440,7 +407,6 @@
            MobyMove(moby, props->m_0x08, props->m_0x0c, 0, 300, 1);
          }
  
-\ No newline at end of file
 @@ -8726,7 +8733,7 @@
            angleDelta = 8;
          }
@@ -450,7 +416,6 @@
          break;
        }
  
-\ No newline at end of file
 @@ -8783,7 +8790,7 @@
            angleDelta = 8;
          }
@@ -460,7 +425,6 @@
          break;
        }
  
-\ No newline at end of file
 @@ -8824,7 +8831,7 @@
            continue;
          }
@@ -470,7 +434,6 @@
          MobyRotateToAngle(moby, (props->m_0x0c + 0x80) & 0xFF, 0x10, 0x20, 1);
          MobyMoveWithGravity(moby, &props->m_0x10, props->m_0x0c, &props->m_0x14,
                              0xC, 0xC);
-\ No newline at end of file
 @@ -8961,7 +8968,11 @@
          // If Spyro has been flattened
          if (g_Spyro.m_State == 25) {
@@ -483,7 +446,6 @@
          }
  
          if (g_AnimationFinished) {
-\ No newline at end of file
 @@ -8990,7 +9001,7 @@
            MobyMove(moby, props->m_KnockbackAngle, props->m_KnockbackSpeed, 500,
                     700, 0);
@@ -493,7 +455,6 @@
          }
  
          // Wrap up Moby's death
-\ No newline at end of file
 @@ -9068,14 +9079,14 @@
          VecRotateByMatrix((MATRIX *)&moby->m_RotationMatrix, &sparxPosition,
                            &sparxPosition);
@@ -511,7 +472,6 @@
        }
  
        if (g_Spyro.m_health >= 3) {
-\ No newline at end of file
 @@ -9093,7 +9104,7 @@
              sparxProps->m_Glow->m_Vertices = g_SparxGlowVerts;
            }
@@ -521,7 +481,6 @@
            if (sparxProps->m_Glow->m_Radius > 0x400) {
              sparxProps->m_Glow->m_Radius = 0x400;
            }
-\ No newline at end of file
 @@ -9178,9 +9189,9 @@
            }
            targetSpeed = isPickupAnimPhase ? 150 : 130;
@@ -534,7 +493,6 @@
            }
            VecAdd(&moby->m_Position, &moby->m_Position, &vec);
            MobyRotateToAngle(moby, Atan2(vec.x, vec.y, 0), 0xA, 0, 0);
-\ No newline at end of file
 @@ -9250,9 +9261,9 @@
              int dcheck = 310;
  
@@ -547,7 +505,6 @@
  
              VecAdd(&moby->m_Position, &moby->m_Position, &sparxChaseDelta);
              MobyRotateToAngle(moby,
-\ No newline at end of file
 @@ -9305,7 +9316,15 @@
            VecAdd(&sparxPosition, &sparxPosition, &g_Spyro.m_Position);
            VecSub(&sparxPosition, &sparxPosition, &moby->m_Position);
@@ -564,7 +521,6 @@
  
            if (ColSphere(&moby->m_Position, 0x100, 0x100)) {
              VecCopy(&moby->m_Position, &g_CollisionPoint);
-\ No newline at end of file
 @@ -13295,8 +13314,8 @@
          break;
  
@@ -576,7 +532,6 @@
  
          MobyMoveWithGravity(moby, &props->m_0x10, props->m_0x0c, &props->m_0x14,
                              0xc, 0xc);
-\ No newline at end of file
 @@ -13948,9 +13967,9 @@
          func_800529E4(keyMoby, UPDATE_PROP_ROTMATRIX);
  
@@ -589,7 +544,6 @@
          }
        }
        }
-\ No newline at end of file
 @@ -20074,13 +20093,14 @@
            dragonProps->m_ShakeTimer = 188;
            func_800562A4(moby, 1);
@@ -608,7 +562,6 @@
              SpawnMobySparkle(moby, &D_8006E57C[2]);
            }
          }
-\ No newline at end of file
 @@ -23276,7 +23296,7 @@
            moby->m_Substate = 1;
          PlaySound(g_Spu.m_SoundTable->whirlwind, moby, 8,
@@ -618,7 +571,6 @@
            g_SpawnParticle(1, 6, moby, 0);
          VecSub(&delta, &g_Spyro.m_Position, &moby->m_Position);
          distance = VecMagnitude(&delta, 0);
-\ No newline at end of file
 @@ -24194,23 +24214,23 @@
        if (props->m_Lifetime != 0 && moby->m_WasDrawn) {
          Vector3D particlePosition;
@@ -656,7 +608,6 @@
        } else {
          MobyFree(moby);
        }
-\ No newline at end of file
 @@ -25155,7 +25175,13 @@
          }
  
@@ -671,7 +622,6 @@
              Vector3D zero;
              VecNull(&zero);
              g_SpawnParticle(1, 0, &props->m_0x00->m_Position, (int)&zero);
-\ No newline at end of file
 @@ -25384,8 +25410,8 @@
  
        case 2:
@@ -683,7 +633,6 @@
  
          if (props->m_0x54 < -600) {
            props->m_0x54 = -600;
-\ No newline at end of file
 @@ -25743,7 +25769,7 @@
          if (previousAngle < -8) {
            previousAngle = -8;
@@ -693,7 +642,6 @@
  
          if (ABS2(nextAngle) < 0x20) {
            if (moby->m_State == 4) {
-\ No newline at end of file
 @@ -26082,11 +26108,11 @@
  
        case 7:
@@ -708,7 +656,6 @@
            MobyMove(moby, props->m_0x08, props->m_0x0c, 0, 300, 1);
          }
  
-\ No newline at end of file
 @@ -26595,17 +26621,17 @@
            }
          }
@@ -735,7 +682,6 @@
        } else {
          MobyFree(moby);
        }
-\ No newline at end of file
 @@ -27618,7 +27644,7 @@
        case 0:
          break;
@@ -745,7 +691,6 @@
          break;
        case 2:
          target.x = D_800757C4 * 50 + 30;
-\ No newline at end of file
 @@ -27635,14 +27661,14 @@
          moby->m_Rotation.z += 8;
          break;
@@ -763,7 +708,6 @@
          if (props->m_0x10 <= 0) {
            moby->m_State = 4;
          }
-\ No newline at end of file
 @@ -27663,14 +27689,14 @@
          break;
        }
@@ -781,7 +725,6 @@
          if (props->m_0x10 <= 0) {
            props->m_0x0e =
                Atan2(moby->m_Position.x - 0x100, moby->m_Position.y - 120, 1);
-\ No newline at end of file
 @@ -27680,8 +27706,8 @@
          }
          break;
@@ -793,7 +736,6 @@
          moby->m_Position.x =
              0x100 +
              ((props->m_0x0c * (Cos(props->m_0x0e + props->m_0x10) << 6)) >> 18);
-\ No newline at end of file
 @@ -27689,7 +27715,7 @@
              120 + ((props->m_0x0c *
                      ((Sin(props->m_0x0e + props->m_0x10) * 5) << 3)) >>
@@ -803,7 +745,6 @@
          if (props->m_0x10 >= 0) {
            moby->m_State = 4;
          }
-\ No newline at end of file
 @@ -27728,14 +27754,14 @@
          break;
        }
@@ -821,7 +762,6 @@
        if (targetPitch < currentPitch && moby->m_SoundChannel != 0x7F) {
          g_Spu.m_ActiveSounds[moby->m_SoundChannel & 0x7F].m_PitchIncrease = -4;
        }
-\ No newline at end of file
 @@ -27794,7 +27820,7 @@
          vertices[0].z /= 3;
          VecAdd(&moby->m_Position, &vertices[0], &props->m_CollisionTriOffset);
@@ -831,7 +771,6 @@
            vertices[0].x = COSINE_8(moby->m_Rotation.z) >> 5;
            vertices[0].y = SINE_8(moby->m_Rotation.z) >> 5;
            vertices[0].z = 0x20;
-\ No newline at end of file
 @@ -27873,7 +27899,11 @@
          moby->m_Rotation.z += g_DeltaTime * 8;
  
@@ -844,7 +783,6 @@
          }
  
          for (i = 0; i < g_DeltaTime; i++) {
-\ No newline at end of file
 @@ -27970,16 +28000,16 @@
            g_AnimationFinished = 0;
            MOBY_ANIM_ADVANCE(moby, 4);
@@ -866,7 +804,6 @@
          break;
        }
        case 5: {
-\ No newline at end of file
 @@ -29051,7 +29081,7 @@
          if (DISTANCE_TO_SPYRO(letterProps->m_Parent) < 0x400) {
            int previousCos;
@@ -876,7 +813,6 @@
            moby->m_Rotation.z = moby->m_Rotation.z - FIXED_MUL(previousCos, 24) +
                                 FIXED_MUL(COSINE_8(moby->m_Substate), 24);
          } else {
-\ No newline at end of file
 @@ -29062,7 +29092,7 @@
            Vector3D centerOffset;
            Vector3D vec;
@@ -886,7 +822,6 @@
            angle = ANGLE_TO_SPYRO(letterProps->m_Parent->m_Position);
            forwardOffset.x = FIXED_MUL(COSINE_8(angle), 768);
            forwardOffset.y = FIXED_MUL(SINE_8(angle), 768);
-\ No newline at end of file
 @@ -29097,7 +29127,7 @@
                moby->m_Position.z + FIXED_MUL(COSINE_8(angle), 1536) + 0x600;
          }
@@ -896,7 +831,6 @@
          moby->m_Rotation.z =
              moby->m_FloorDistance + FIXED_MUL(COSINE_8(moby->m_Substate), 24);
        }
-\ No newline at end of file
 @@ -30967,10 +30997,10 @@
        Moby502Props *props = moby->m_Props;
  
@@ -912,7 +846,6 @@
            props->m_Velocity.x = 0;
            props->m_Velocity.y = 0;
            props->m_Velocity.z = 0;
-\ No newline at end of file
 @@ -30979,21 +31009,21 @@
            props->m_Velocity.z = -24;
          }
@@ -941,4 +874,3 @@
        } else {
          MobyFree(moby);
        }
-\ No newline at end of file

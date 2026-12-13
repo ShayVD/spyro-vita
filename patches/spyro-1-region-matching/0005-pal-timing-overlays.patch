@@ -2,7 +2,7 @@
 +++ b/src/overlays/moby_update.c
 @@ -331,8 +331,8 @@
          distance = OctDistance(&moby->m_Position, &PATH_CUR_POS(props->m_0x0c));
-         props->m_0x28 = (distance / props->m_0x24) >> 1;
+         props->m_0x28 = RT_TIME((distance / props->m_0x24) >> 1);
  
 -        if (props->m_0x28 >= 0x5B) {
 -          props->m_0x28 = 0x5A;
@@ -254,11 +254,10 @@
  
          // Apply gravity to Z velocity
 -        physicsProps->m_Velocity.z -= 6;
--
++        physicsProps->m_Velocity.z -= RT(6, 7);
+ 
 -        if (physicsProps->m_Velocity.z < -0x80) {
 -          physicsProps->m_Velocity.z = -0x80;
-+        physicsProps->m_Velocity.z -= RT(6, 7);
-+
 +        if (physicsProps->m_Velocity.z < -RT(0x80, 0x99)) {
 +          physicsProps->m_Velocity.z = -RT(0x80, 0x99);
          }
@@ -358,7 +357,7 @@
  
              VecAdd(&moby->m_Position, &moby->m_Position, &sparxChaseDelta);
              MobyRotateToAngle(moby,
-@@ -24173,9 +24173,9 @@
+@@ -24198,9 +24198,9 @@
  
          moby->m_Position.x += props->m_Velocity.x;
          moby->m_Position.y += props->m_Velocity.y;
@@ -371,7 +370,7 @@
          moby->m_Position.z += props->m_Velocity.z;
  
          moby->m_Rotation.x += props->m_AngularVelocity.x;
-@@ -25346,7 +25346,7 @@
+@@ -25375,7 +25375,7 @@
          break;
  
        case 1:
@@ -380,7 +379,7 @@
  
          MOBY_ANIM_CHANGE_CLEAR_FINISHED(moby, props->m_0x2c + 2);
  
-@@ -25362,7 +25362,7 @@
+@@ -25391,7 +25391,7 @@
        case 2:
          floorZ = MobyFloorHeight(moby);
          moby->m_Position.z += props->m_0x54;
@@ -389,7 +388,7 @@
  
          if (props->m_0x54 < -600) {
            props->m_0x54 = -600;
-@@ -26058,7 +26058,7 @@
+@@ -26087,7 +26087,7 @@
          break;
  
        case 7:
@@ -398,7 +397,7 @@
            moby->m_Rotation.z += props->m_0x10;
          }
  
-@@ -26076,7 +26076,7 @@
+@@ -26105,7 +26105,7 @@
          break;
  
        case 8:
@@ -407,7 +406,7 @@
            if (TICK_TIMER(props->m_0x04)) {
              moby->m_AnimationState.m_Frame = 0x0F;
            }
-@@ -26572,9 +26572,9 @@
+@@ -26601,9 +26601,9 @@
  
          moby->m_Position.x += props->m_Velocity.x;
          moby->m_Position.y += props->m_Velocity.y;
@@ -420,7 +419,7 @@
          }
          moby->m_Position.z += props->m_Velocity.z;
          moby->m_Rotation.x += props->m_AngularVelocity.x;
-@@ -27593,7 +27593,7 @@
+@@ -27622,7 +27622,7 @@
        case 0:
          break;
        case 1:
@@ -429,7 +428,7 @@
          break;
        case 2:
          target.x = D_800757C4 * 50 + 30;
-@@ -27607,7 +27607,7 @@
+@@ -27636,7 +27636,7 @@
                                props->m_0x00.y - moby->m_Position.y, 1);
          props->m_0x10 = 0x800;
          moby->m_State = 3;
@@ -438,7 +437,7 @@
          break;
        case 3:
          props->m_0x10 -= 0x40;
-@@ -27617,7 +27617,7 @@
+@@ -27646,7 +27646,7 @@
          moby->m_Position.y =
              props->m_0x00.y +
              FIXED_MUL(props->m_0x0c, Sin(props->m_0x0e + props->m_0x10));
@@ -447,7 +446,7 @@
          if (props->m_0x10 <= 0) {
            moby->m_State = 4;
          }
-@@ -27634,7 +27634,7 @@
+@@ -27663,7 +27663,7 @@
                                props->m_0x00.y - moby->m_Position.y, 1);
          props->m_0x10 = 0x800;
          moby->m_State = 6;
@@ -456,7 +455,7 @@
          break;
        }
        case 6:
-@@ -27645,7 +27645,7 @@
+@@ -27674,7 +27674,7 @@
          moby->m_Position.y =
              props->m_0x00.y +
              FIXED_MUL(props->m_0x0c, Sin(props->m_0x0e + props->m_0x10));
@@ -465,7 +464,7 @@
          if (props->m_0x10 <= 0) {
            props->m_0x0e =
                Atan2(moby->m_Position.x - 0x100, moby->m_Position.y - 120, 1);
-@@ -27664,7 +27664,7 @@
+@@ -27693,7 +27693,7 @@
              120 + ((props->m_0x0c *
                      ((Sin(props->m_0x0e + props->m_0x10) * 5) << 3)) >>
                     18);
@@ -474,22 +473,20 @@
          if (props->m_0x10 >= 0) {
            moby->m_State = 4;
          }
-@@ -27826,10 +27826,10 @@
+@@ -27855,10 +27855,10 @@
            VecSub(&props->m_0x00, &moby->m_Position, &g_Spyro.m_Position);
            props->m_0x00.z = 0;
            VecScaleToLength(&props->m_0x00, VecMagnitude(&props->m_0x00, 0),
 -                           0x50);
--        }
--
--        props->m_0x00.z += 0xA0;
 +                           RT(0x50, 0x60));
-+        }
-+
+         }
+ 
+-        props->m_0x00.z += 0xA0;
 +        props->m_0x00.z += RT(0xA0, 0xC0);
          props->m_0x0c = 0;
          moby->m_Substate = 2;
          moby->m_RenderRadius = 0x20;
-@@ -27843,7 +27843,7 @@
+@@ -27872,7 +27872,7 @@
          props->m_0x0c += g_DeltaTime;
          moby->m_Rotation.z += g_DeltaTime * 8;
  
@@ -498,7 +495,7 @@
            props->m_0x00.z -= (g_DeltaTime * 5) >> 1;
          }
  
-@@ -27931,7 +27931,7 @@
+@@ -27960,7 +27960,7 @@
          }
          angle = ANGLE_FROM(PATH_CUR_POS(props->m_0x00), moby->m_Position);
          func_80038638(moby, &PATH_NODE_POS(props->m_0x00, 0), props->m_0x0c,
@@ -507,7 +504,7 @@
                        4);
          break;
        }
-@@ -27943,22 +27943,22 @@
+@@ -27972,22 +27972,22 @@
          }
          moby->m_Rotation.x += props->m_0x0a;
          moby->m_Rotation.y += props->m_0x0b;
@@ -534,7 +531,7 @@
            moby->m_State = 1;
            MOBY_ANIM_CHANGE(moby, 1);
            continue;
-@@ -27968,7 +27968,7 @@
+@@ -27997,7 +27997,7 @@
        case 8: {
          MobyRotateToSpyro(moby, 4, 0, 0);
          if (g_AnimationFinished) {
@@ -543,7 +540,7 @@
            moby->m_State = 0;
            MOBY_ANIM_CHANGE(moby, 0);
            continue;
-@@ -30940,17 +30940,17 @@
+@@ -30972,17 +30972,17 @@
        if (props->m_Lifetime && moby->m_WasDrawn) {
          moby->m_Position.x += props->m_Velocity.x;
          moby->m_Position.y += props->m_Velocity.y;

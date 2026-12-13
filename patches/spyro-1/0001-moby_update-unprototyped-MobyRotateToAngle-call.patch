@@ -16,4 +16,3 @@
  #else
                MobyRotateToAngle(moby, props->m_0x14, 4, 0x10, 0);
  #endif
-\ No newline at end of file
