@@ -30,7 +30,7 @@
  * buffer and spans both, up to 0x600 under the HUD OT, where the HUD's
  * mobys and the sky and particle limit are (D54, D61, present.c
  * PortPolySpace): 0x37A00 bytes, 0x25A00 in reduced-space levels
- * (draw_room). Three guards, all only with the option on:
+ * (draw_room). Four guards, all only with the option on:
  *  - hard bounds: r_environment's six sector-list loops end their list early
  *    once the primitive pointer is within ENV_MARGIN of that top (a frame
  *    may then lack some scenery, never write past it), and r_moby's draw
@@ -43,7 +43,9 @@
  *    with 60 Hz logic in play before the draw passes a work budget
  *    (g_lod.budget, #180; off with the Vita's dd_budget=0 or the host's
  *    --lod-budget 0);
- *  - a new level or gamestate starts again at 1x, then grows.
+ *  - a new level or gamestate starts again at 1x, then grows;
+ *  - while a level loads in a level's gamestate (the balloon ride) every
+ *    draw is at 1x: the load rule, level_loading (D283).
  * (The first whole-game run had only the limiter and crashed entering
  * level 40 at 2x: one frame went past the buffer into the world OT.) Until
  * #203 the bound and the limiter kept to one buffer's size, as before D54:
@@ -66,6 +68,7 @@
 #include "environment.h"
 #include "gamepad.h"
 #include "graphics.h"
+#include "loaders.h" /* g_LoadStage: the load rule (D283) */
 #include "moby.h"
 #ifndef RENDER_PRES
 #include "psx_vcache.h" /* the game's copy only (records, dd_free #271) */
@@ -156,6 +159,8 @@ static struct {
   unsigned draws, cuts, near_full, near_cuts, env_cuts, moby_cuts, budget_cuts, budget_held;
   unsigned free_ok, free_cuts; /* dd_free (#271): draws over the budget let
                                   through, and back-offs past the 1x draw */
+  unsigned loading, loading_far; /* the load rule (D283): draws while a level
+                                    loads, and those beyond 1x */
   unsigned long long recs; /* ... and the records of the draws limit() saw */
   unsigned long long used, k, extra;
   unsigned used_max, cap, k_min, near_max, records_max, sector_max, after_env_max;
@@ -366,6 +371,24 @@ static unsigned records_now(void) {
 }
 #endif
 
+/* The load rule (D283): a level is loading in one of the level's own
+ * gamestates. The balloonist's ride (GS_Balloonist) draws through
+ * LoadLevel's stages 10 to 12 (balloonist.c state 5): the new level's
+ * models are in g_Models from stage 10, but g_LevelMobys is still the scene
+ * buffer the CD reads the new scene into at stage 11, set up only at stage
+ * 13. The original draws none of those mobys from up by the balloon, beyond
+ * its distance; pass 2's longer box took the far ones in, their face lists
+ * were garbage, and MobyDrawRecord's face loop ran off the end of the heap
+ * (the owner's Vita, PAL, Artisans to Peace Keepers at MAX; logs
+ * hw-crash-balloon-1032, run5 to run8). The title, the cutscenes and the
+ * credits (GS_TitleScreen on) aren't covered: LoadCutscene leaves
+ * g_LoadStage at 10 through all of them, and their draws keep the longer
+ * distance (D282). The presenter's copy reads its snapshot's g_LoadStage
+ * and g_Gamestate (pres_snap_names.h). */
+static int level_loading(void) {
+  return g_LoadStage >= 0 && g_Gamestate < GS_TitleScreen;
+}
+
 void port_lod_draw_begin(int shown) {
   const DB *db = P32_GET(g_CurDB) == &g_DB[0] ? &g_DB[1] : &g_DB[0]; /* GamestateDraw's */
   u32 lo = (u32)(uintptr_t)P32_ENC(port_poly_start(P32_GET(db->m_PolyBuf))); /* D54 */
@@ -403,6 +426,13 @@ void port_lod_draw_begin(int shown) {
     s_k = LOD_ONE;
     s_hold = 60;
     s_ref_ok = 0;
+  }
+  /* The load rule (D283): while a level loads in a level's gamestate
+   * (level_loading) every draw is at 1x, and the hold starts again each
+   * time. */
+  if (level_loading() && !g_lod.load_rule_off) {
+    s_k = LOD_ONE;
+    s_hold = 60;
   }
   if (s_k > scale_top() || s_k < LOD_ONE)
     s_k = s_k < LOD_ONE ? LOD_ONE : scale_top();
@@ -575,6 +605,10 @@ void port_lod_draw_end(int shown) {
       (u32)(uintptr_t)P32_ENC(P32_GET(D_800757B0)) - s_env_end > s_st.after_env_max)
     s_st.after_env_max = (u32)(uintptr_t)P32_ENC(P32_GET(D_800757B0)) - s_env_end;
   s_st.draws++;
+  if (level_loading()) {
+    s_st.loading++;
+    s_st.loading_far += k > LOD_ONE;
+  }
   s_st.used += (unsigned)used;
   s_st.k += (unsigned)k;
   if ((unsigned)used > s_st.used_max)
@@ -673,10 +707,19 @@ void port_lod_report(char *out, unsigned len) {
    * P backed off past it; then that reference's bytes and records, and the
    * window's records a draw. About 70 bytes: the line stays under 600
    * (budget_report). */
-  if ((s_st.free_ok || s_st.free_cuts) && n > 0 && (unsigned)n + 1 < len)
-    snprintf(out + n, len - (unsigned)n, "; free %u, past 1x %u (1x %u KB %u rec; %u rec/draw)",
+  if ((s_st.free_ok || s_st.free_cuts) && n > 0 && (unsigned)n + 1 < len) {
+    const int f = snprintf(out + n, len - (unsigned)n, "; free %u, past 1x %u (1x %u KB %u rec; %u rec/draw)",
              s_st.free_ok, s_st.free_cuts, (unsigned)s_ref_bytes / 1024, s_ref_recs,
              (unsigned)(s_st.recs / d));
+    n = f > 0 ? n + f : n;
+  }
+  /* the load rule (D283): only in a window with draws while a level loads
+   * (level_loading),
+   * so other lines are as before; L of them, F beyond 1x (0 with the rule;
+   * about 40 bytes, the line stays under 600) */
+  if (s_st.loading && n > 0 && (unsigned)n + 1 < len)
+    snprintf(out + n, len - (unsigned)n, "; loading %u draws, %u beyond 1x", s_st.loading,
+             s_st.loading_far);
   memset(&s_st, 0, sizeof s_st);
   memset(&s_bt, 0, sizeof s_bt);
 }

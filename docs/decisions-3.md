@@ -2450,3 +2450,34 @@ Runs in `runtime/autopilot/runs/merge-base` (main `a9db797` plus D166's two `vdm
   - Host ctest 38/38 (linux32), the Vita build exits 0, `tools/check_no_assets.sh` passes. **Not run:** the PS4 and PC builds (the PS4 row is the same two-line change as the Vita's), and hardware.
 
 - **Next free number:** take one with `autopilot.py claim-decision`.
+
+### D283. The balloon crash: no longer draw distance while a level loads (2026-12-11)
+
+The owner's Vita (PAL disc, PAL 60, `interp=4`, `draw_distance=400`, `native_draw` on) crashed boarding the Artisans balloonist to Peace Keepers (`logs/hw-crash-balloon-1032`: the log stops in the ride; the crash dump was not pulled, since finding it would have needed a listing of `ux0:data`).
+
+- **Cause.** The balloonist's ride (`GS_Balloonist`, `balloonist.c` state 5) calls `LoadLevel(1)` every frame while it draws. From stage 10, `g_Models` holds the new level's models, but `g_LevelMobys` is still the old moby list, inside the scene buffer that the stage-11 async CD read (`loaders.c`) overwrites with the new level's scene. The list is set up again only at stage 13. At 1x, the original draws none of those mobys from up by the balloon. The longer draw distance's pass 2 (`lod.c`, D49) drew the far ones. Their models and face lists were garbage, and `moby_hand.c` `MobyDrawRecord`'s face loop (`faces != end`) ran off into unmapped memory.
+- **Reproduced:**
+  - Vita3K with the owner's config: `logs/run7-v3k-balloon`, route `logs/run5-step-balloon-poke`, `Invalid read` at `0x92dc0000` on the game thread and the presenter.
+  - Bisected by config lines (`logs/run8-v3k-*`): it needs both `draw_distance` over 100 and `native_draw=1`. `draw_distance=100` or `native_draw=0` passes. Why `native_draw=0` survives the garbage isn't known; probably the old path's memory around it is benign.
+  - The host doesn't fault on the same route (`logs/run6-host-route-replay`).
+  - The host's trace shows the ride at k 512 (2x) through stages 11 to 13 (`logs/run13-host-pal-mutant`).
+- **Fix: the load rule.** `port_lod_draw_begin` keeps every draw at 1x while `level_loading()` holds, and starts the 60-draw hold again. `level_loading()` means `g_LoadStage >= 0` in a level's gamestate (`g_Gamestate < GS_TitleScreen`). After the load, the scale grows back as after a new level. The presenter's copy reads the same names from its snapshot.
+  - The title, the cutscenes and the credits are left out. `LoadCutscene` leaves `g_LoadStage` at 10 through all of them (`initialization.c`, `gamestates/update.c`), so an unqualified rule put the title and the intro at 1x, against D282. The title's own `LoadLevel` (an attract demo's level, stages 6 to 13 under the title) keeps the longer distance as before: no crash has been seen there.
+- **Counted:** the lod line gets `; loading N draws, M beyond 1x`, but only in windows with such draws, so every other line is unchanged.
+- **Tests:**
+  - `tests/lod` `lod_balloon_load`: US route B at `--draw-distance 4`. It requires at least one draw while a level loads, and none beyond 1x.
+  - `lod_balloon_load_mutant`: the same run with `--lod-no-load-rule` (`g_lod.load_rule_off`). It must report the broken rule.
+- **Found on the way.** A host run without `--save` boots from `save/<region>`, which an earlier run has written, and a new-game pad then stalls in the title. The host prints a warning, but it is easy to miss; the test gives every run its own card.
+
+- **Checked:**
+  - **Vita3K, the fixed VPK** (`logs/run8-v3k-fixed`; the owner's config lines, the PAL disc image, route `logs/run5-step-balloon-poke`): it reaches `frames=8800` and lands in Peace Keepers (gamestate 0 at vblank 8514), with no invalid reads or writes. The same route on the build before the fix logged 4,631 (`logs/run8-v3k-base`).
+  - **Host, the PAL route at the owner's settings with `--native-draw`** (`logs/run13-host-pal-{rule,mutant}`): with the rule, the balloon's load is 256 draws, all at 1x. With `--lod-no-load-rule` it's the same 256 draws, 195 of them at 2x.
+  - **`tests/lod`:** both tests pass (`logs/run13-ctest-lod.txt`, 93 s each).
+  - **Same answers:** `tools/host_checks.sh` with origin/develop's binary and the fix's (`logs/run15-{base,fix}-*`). All five runs (demo, whole, routeA, routeB, vcache) have identical shots, saves, audio, `vcache.txt` and traces. At 1x the rule can't run, since `port_lod_draw_begin` returns first. The vcache run's 2x attract demo loads under the title, which the rule leaves out.
+  - **Gates:**
+    - Host ctest: 40/40 pass (linux32; gte, pbp and pbp_made skipped as usual; `logs/run16-ctest-full.txt`).
+    - The Vita build exits 0 (`build/vita/spyro-vita.vpk`, SHA-1 `940d5e9223dd685a250e42324ef3e83e393a9cf5`).
+    - `tools/check_no_assets.sh` passes.
+  - **Not run:** hardware (the owner's yes comes first), and the PS4 and PC builds. `lod.c` is shared, and their builds don't read the new switch.
+
+- **Next free number:** take one with `autopilot.py claim-decision`.
