@@ -90,7 +90,6 @@
                       (rand() & 3) == 0) {
              SpawnMobySparkle(moby, &D_8006E57C[2]);
            }
-\ No newline at end of file
 @@ -20173,9 +20180,9 @@
                  MobyFree(moby);
                } else {
@@ -104,7 +103,6 @@
                  func_8002C924(moby);
                  VecNull(&g_Spyro.m_HeadLookTarget);
                  g_Spyro.m_ControlFlags =
-\ No newline at end of file
 @@ -20211,6 +20218,8 @@
        }
        break;
@@ -114,4 +112,3 @@
      case 251: { // Crystal Dragon fragment
        MobyUpdateDragonFragment(moby);
        break;
-\ No newline at end of file

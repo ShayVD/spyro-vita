@@ -2480,4 +2480,27 @@ The owner's Vita (PAL disc, PAL 60, `interp=4`, `draw_distance=400`, `native_dra
     - `tools/check_no_assets.sh` passes.
   - **Not run:** hardware (the owner's yes comes first), and the PS4 and PC builds. `lod.c` is shared, and their builds don't read the new switch.
 
+### D284. The patch series loses its bogus mid-file "No newline" markers: Ubuntu noble's updated GNU patch stopped reading at them (2026-12-13)
+
+- **Context:** on 2026-12-11 PR #303's "PS4 fpkg" CI job (run 48816178156) failed at configure: `patches/spyro-1-region-port/0005-pal-timing-overlays.patch` had 25 of 52 hunks rejected in `src/overlays/moby_update.c`. The job builds its image with apt-get, and now gets `patch` 2.7.6-7ubuntu0.24.04.1 (noble-security) instead of 2.7.6-7build3 (PR #301's passing run 46039796978). #303 doesn't touch `patches/`.
+- **Cause:** 0005 was not the problem. Eleven patches had a `\ No newline at end of file` line after every hunk, in the middle of the file (port/0014 68 of them, tick60/0001 213, the region 0009 and 0010 copies 137 and 3, and port/0006, 0011, 0013, region/0009, `patches/spyro-1/0001` a few each).
+  - The markers were never true: the hunks are mid-file, and the files' real last lines are elsewhere.
+  - 2.7.6-7build3 read each one as "the last context line has no newline", so the line didn't match and the hunk applied with fuzz 1. Nearly all of the port chain's 440 fuzzed hunks came from them.
+  - 2.7.6-7ubuntu0.24.04.1 stops reading the file's hunks at the first such marker **and still exits 0**. port/0014 applied 2 of its 68 hunks (`moby_update.c` kept 2 of its 81 `T60_SHARE`s), so the tree before 0005 was already wrong. 0005 was the first patch whose context needed the lost lines, and the first to fail.
+  - So any image that installs `patch` fresh (the PS4 job, a rebuilt `tools/tc` `spyro-host`) could have built a silently wrong tree wherever no later patch happened to fail.
+- **Decision:**
+  - The bogus markers are removed from all eleven patches. The only real one is kept: `spyro-1-region/0008`'s, at the end of `flight.c`, whose last line lacks a newline upstream and gets one from the patch. Removing a marker changes no `+`/`-` line.
+  - Both `0005-pal-timing-overlays.patch` copies (`spyro-1-region-port` and `spyro-1-region-matching`) are regenerated with `diff -u` from their own chain's trees just before and after them. They make the same changes; two hunks only list their `-`/`+` lines in a different order.
+- **Checked** (`ubuntu:24.04` arm64 containers, each patch version pinned; macOS's `patch 2.0-12u11-Apple` on the host):
+  - The port chain (`CMakeLists.txt`'s seven folders) and the matching chain (`tools/build_matching.sh`'s three) both apply with 2.7.6-7build3, 2.7.6-7ubuntu0.24.04.1 and macOS's patch. Each final tree is identical (`diff -r`, without `*.orig`/`*.rej`) to the old patches under 2.7.6-7build3.
+  - Fuzz fell from 440 hunks to 7 (port) and from 152 to 5 (matching). What is left (region/0003, 0007, 0009, p32off/0001-2) has no markers; those hunks' context really differs, and both GNU versions place them alike.
+  - macOS's patch writes a stray `dev/null` file into the copy from region/0001's new-file header, with the old patches as with the new ones. It is outside this change.
+  - The gates, logs in `logs/run-ckf-patchfix/`:
+    - `tools/build_matching.sh` prints `PSX.EXE SHA-1 OK`.
+    - linux32 host: built with the old patches, then with the new ones. `build/linux32/patched/spyro-1` is the same file for file (SHA-1s, without `*.orig`). The two `spyro` binaries differ only in the build-id and the `__TIME__` stamp.
+    - `tools/host_checks.sh` before and after (`logs/ckf-before-*`, `logs/ckf-after-*`): every screenshot, trace, WAV, save and `vcache.txt` is identical. The logs are identical except their own folder names, and `stdout.txt` except `tools/tc`'s Docker queue lines.
+    - ctest 38/38 (`gte`, `pbp` and `pbp_made` skipped, as their own conditions decide), and `tools/check_no_assets.sh` passes.
+    - **Not run:** the Vita, PC and PS4 builds locally. This PR's own CI job "PS4 fpkg" is the check with the new patch.
+- **Next:** none for the patches. A patch written by hand should end each hunk's last line with its newline; `grep -n '^\\ No newline' patches/*/*.patch` should only find `spyro-1-region/0008`.
+
 - **Next free number:** take one with `autopilot.py claim-decision`.

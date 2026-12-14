@@ -2,7 +2,7 @@
 +++ b/src/overlays/moby_update.c
 @@ -343,8 +343,8 @@
          distance = OctDistance(&moby->m_Position, &PATH_CUR_POS(props->m_0x0c));
-         props->m_0x28 = (distance / props->m_0x24) >> 1;
+         props->m_0x28 = RT_TIME((distance / props->m_0x24) >> 1);
  
 -        if (props->m_0x28 >= 0x5B) {
 -          props->m_0x28 = 0x5A;
@@ -254,11 +254,10 @@
  
          // Apply gravity to Z velocity
 -        T60_TICK_DO(physicsProps->m_Velocity.z -= 6);
--
++        T60_TICK_DO(physicsProps->m_Velocity.z -= RT(6, 7));
+ 
 -        if (physicsProps->m_Velocity.z < -0x80) {
 -          physicsProps->m_Velocity.z = -0x80;
-+        T60_TICK_DO(physicsProps->m_Velocity.z -= RT(6, 7));
-+
 +        if (physicsProps->m_Velocity.z < -RT(0x80, 0x99)) {
 +          physicsProps->m_Velocity.z = -RT(0x80, 0x99);
          }
@@ -358,7 +357,7 @@
  
              VecAdd(&moby->m_Position, &moby->m_Position, &sparxChaseDelta);
              MobyRotateToAngle(moby,
-@@ -24217,9 +24217,9 @@
+@@ -24242,9 +24242,9 @@
  
          moby->m_Position.x += T60_SHARE(props->m_Velocity.x); // 60 Hz: shares of the tick's move
          moby->m_Position.y += T60_SHARE(props->m_Velocity.y);
@@ -371,7 +370,7 @@
          moby->m_Position.z += T60_SHARE(props->m_Velocity.z);
  
          moby->m_Rotation.x += T60_SHARE(props->m_AngularVelocity.x); // 60 Hz: shares (short, signed)
-@@ -25396,7 +25396,7 @@
+@@ -25425,7 +25425,7 @@
          break;
  
        case 1:
@@ -380,7 +379,7 @@
  
          MOBY_ANIM_CHANGE_CLEAR_FINISHED(moby, props->m_0x2c + 2);
  
-@@ -25412,7 +25412,7 @@
+@@ -25441,7 +25441,7 @@
        case 2:
          floorZ = MobyFloorHeight(moby);
          moby->m_Position.z += T60_SHARE(props->m_0x54); // 60 Hz: this vblank's share
@@ -389,7 +388,7 @@
  
          if (props->m_0x54 < -600) {
            props->m_0x54 = -600;
-@@ -26108,7 +26108,7 @@
+@@ -26137,7 +26137,7 @@
          break;
  
        case 7:
@@ -398,7 +397,7 @@
            moby->m_Rotation.z += T60_SHARE(props->m_0x10); // 60 Hz: spin share
          }
  
-@@ -26126,7 +26126,7 @@
+@@ -26155,7 +26155,7 @@
          break;
  
        case 8:
@@ -407,7 +406,7 @@
            if (TICK_TIMER(props->m_0x04)) {
              moby->m_AnimationState.m_Frame = 0x0F;
            }
-@@ -26624,9 +26624,9 @@
+@@ -26653,9 +26653,9 @@
  
          moby->m_Position.x += T60_SHARE(props->m_Velocity.x); // 60 Hz: shared move
          moby->m_Position.y += T60_SHARE(props->m_Velocity.y);
@@ -420,7 +419,7 @@
          }
          moby->m_Position.z += T60_SHARE(props->m_Velocity.z);
          moby->m_Rotation.x += T60_SHARE8(props->m_AngularVelocity.x); // 60 Hz: spin
-@@ -27645,7 +27645,7 @@
+@@ -27674,7 +27674,7 @@
        case 0:
          break;
        case 1:
@@ -429,7 +428,7 @@
          break;
        case 2:
          target.x = D_800757C4 * 50 + 30;
-@@ -27659,7 +27659,7 @@
+@@ -27688,7 +27688,7 @@
                                props->m_0x00.y - moby->m_Position.y, 1);
          props->m_0x10 = 0x800;
          moby->m_State = 3;
@@ -438,7 +437,7 @@
          break;
        case 3:
          props->m_0x10 -= T60_SHARE(0x40); // 60 Hz: phase share
-@@ -27669,7 +27669,7 @@
+@@ -27698,7 +27698,7 @@
          moby->m_Position.y =
              props->m_0x00.y +
              FIXED_MUL(props->m_0x0c, Sin(props->m_0x0e + props->m_0x10));
@@ -447,7 +446,7 @@
          if (props->m_0x10 <= 0) {
            moby->m_State = 4;
          }
-@@ -27686,7 +27686,7 @@
+@@ -27715,7 +27715,7 @@
                                props->m_0x00.y - moby->m_Position.y, 1);
          props->m_0x10 = 0x800;
          moby->m_State = 6;
@@ -456,7 +455,7 @@
          break;
        }
        case 6:
-@@ -27697,7 +27697,7 @@
+@@ -27726,7 +27726,7 @@
          moby->m_Position.y =
              props->m_0x00.y +
              FIXED_MUL(props->m_0x0c, Sin(props->m_0x0e + props->m_0x10));
@@ -465,7 +464,7 @@
          if (props->m_0x10 <= 0) {
            props->m_0x0e =
                Atan2(moby->m_Position.x - 0x100, moby->m_Position.y - 120, 1);
-@@ -27716,7 +27716,7 @@
+@@ -27745,7 +27745,7 @@
              120 + ((props->m_0x0c *
                      ((Sin(props->m_0x0e + props->m_0x10) * 5) << 3)) >>
                     18);
@@ -474,22 +473,20 @@
          if (props->m_0x10 >= 0) {
            moby->m_State = 4;
          }
-@@ -27882,10 +27882,10 @@
+@@ -27911,10 +27911,10 @@
            VecSub(&props->m_0x00, &moby->m_Position, &g_Spyro.m_Position);
            props->m_0x00.z = 0;
            VecScaleToLength(&props->m_0x00, VecMagnitude(&props->m_0x00, 0),
 -                           0x50);
--        }
--
--        props->m_0x00.z += 0xA0;
 +                           RT(0x50, 0x60));
-+        }
-+
+         }
+ 
+-        props->m_0x00.z += 0xA0;
 +        props->m_0x00.z += RT(0xA0, 0xC0);
          props->m_0x0c = 0;
          moby->m_Substate = 2;
          moby->m_RenderRadius = 0x20;
-@@ -27899,7 +27899,7 @@
+@@ -27928,7 +27928,7 @@
          props->m_0x0c += g_DeltaTime;
          moby->m_Rotation.z += g_DeltaTime * 8;
  
@@ -498,7 +495,7 @@
  #if SPYRO_TICK60
            props->m_0x00.z -= g_DeltaTime == 1 ? T60_SHARE(5) : (g_DeltaTime * 5) >> 1; // 60 Hz: 5 a tick split 2 + 3 (the delta form gives 2 + 2)
  #else
-@@ -27991,7 +27991,7 @@
+@@ -28020,7 +28020,7 @@
          }
          angle = ANGLE_FROM(PATH_CUR_POS(props->m_0x00), moby->m_Position);
          func_80038638(moby, &PATH_NODE_POS(props->m_0x00, 0), props->m_0x0c,
@@ -507,7 +504,7 @@
                        4);
          break;
        }
-@@ -28003,22 +28003,22 @@
+@@ -28032,22 +28032,22 @@
          }
          moby->m_Rotation.x += T60_SHARE8(props->m_0x0a); // 60 Hz: u_char spin, signed
          moby->m_Rotation.y += T60_SHARE8(props->m_0x0b);
@@ -534,7 +531,7 @@
            moby->m_State = 1;
            MOBY_ANIM_CHANGE(moby, 1);
            continue;
-@@ -28028,7 +28028,7 @@
+@@ -28057,7 +28057,7 @@
        case 8: {
          MobyRotateToSpyro(moby, 4, 0, 0);
          if (g_AnimationFinished) {
@@ -543,7 +540,7 @@
            moby->m_State = 0;
            MOBY_ANIM_CHANGE(moby, 0);
            continue;
-@@ -31000,17 +31000,17 @@
+@@ -31032,17 +31032,17 @@
        if (props->m_Lifetime && moby->m_WasDrawn) {
          moby->m_Position.x += T60_SHARE(props->m_Velocity.x); // 60 Hz: shares of the tick's move
          moby->m_Position.y += T60_SHARE(props->m_Velocity.y);

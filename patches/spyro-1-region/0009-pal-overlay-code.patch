@@ -2337,7 +2337,6 @@
  
      break;
    }
-\ No newline at end of file
 @@ -519,7 +519,7 @@
      int randRes;
      int angle;
@@ -2347,7 +2346,6 @@
  
      props = moby->m_Props;
      func_8003A720(moby);
-\ No newline at end of file
 @@ -595,7 +595,7 @@
      props->m_0x08 = RT(350, 420);
      props->m_0x00 = AngleLerpClamped(ANGLE_FROM_SPYRO(moby->m_Position),
@@ -2357,7 +2355,6 @@
  
      break;
    }
-\ No newline at end of file
 @@ -1336,6 +1336,9 @@
    }
  
@@ -2368,7 +2365,6 @@
    case 426 ... 451: {    // Text A-Z
      func_8003A720(moby); // Reset the Moby first
  
-\ No newline at end of file
 @@ -1355,12 +1358,12 @@
      MobyUpdateCollision(moby);
  
@@ -2386,7 +2382,6 @@
        props->m_Velocity.z = RandRange(-RT(70, 83), RT(150, 180));
      }
  
-\ No newline at end of file
 --- a/src/overlays/particle_spawn.c
 +++ b/src/overlays/particle_spawn.c
 @@ -356,7 +356,7 @@

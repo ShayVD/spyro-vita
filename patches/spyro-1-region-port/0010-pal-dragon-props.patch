@@ -90,7 +90,6 @@
                       T60_TICK_AND((rand() & 3) == 0)) { // 60 Hz: one roll
              SpawnMobySparkle(moby, &D_8006E57C[2]);
            }
-\ No newline at end of file
 @@ -20217,9 +20224,9 @@
                  MobyFree(moby);
                } else {
@@ -104,7 +103,6 @@
                  func_8002C924(moby);
                  VecNull(&g_Spyro.m_HeadLookTarget);
                  g_Spyro.m_ControlFlags =
-\ No newline at end of file
 @@ -20255,6 +20262,8 @@
        }
        break;
@@ -114,4 +112,3 @@
      case 251: { // Crystal Dragon fragment
        MobyUpdateDragonFragment(moby);
        break;
-\ No newline at end of file
