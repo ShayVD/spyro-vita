@@ -386,7 +386,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "branch": "release/phase8-balloon-fix-d283",
       "commit": "5ffb8bac28ebf23bf0b1b71cfe4d7c5c69cafc35",
       "pr": 305,
-      "merged_at": null
+      "merged_at": "2026-12-14T17:25:21Z"
     }
   ]
 }
