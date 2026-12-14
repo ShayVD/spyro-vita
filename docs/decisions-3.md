@@ -2479,6 +2479,9 @@ The owner's Vita (PAL disc, PAL 60, `interp=4`, `draw_distance=400`, `native_dra
     - The Vita build exits 0 (`build/vita/spyro-vita.vpk`, SHA-1 `940d5e9223dd685a250e42324ef3e83e393a9cf5`).
     - `tools/check_no_assets.sh` passes.
   - **Not run:** hardware (the owner's yes comes first), and the PS4 and PC builds. `lod.c` is shared, and their builds don't read the new switch.
+- **Hardware (2026-12-14, the owner's yes).** The Vita3K crash route on the owner's Vita: their PAL disc, the config lines of `logs/run8-v3k-fixed`, virtual vblanks, frames=8800 (`runtime/autopilot/runs/vita/balloon-303/hw/`).
+  - **5ca2261, the build before the fix:** it crashed 168 s in, at vblank 7812 in the ride, right after the switch to Peace Keepers (level 20, gamestate 12), as on the owner's own run (`logs/hw-balloon-base`, with a crash dump).
+  - **develop e81d4b7, the fix and #304:** it reached Peace Keepers' play at vblank 8514 and frames=8800 (`logs/hw-balloon-fix`). It stays installed: eboot SHA-1 `7ddd7c8aa160`, read back identical (`logs/hw-put-e81d4b7`).
 
 ### D284. The patch series loses its bogus mid-file "No newline" markers: Ubuntu noble's updated GNU patch stopped reading at them (2026-12-13)
 
