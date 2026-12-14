@@ -188,12 +188,50 @@ python3 tools/oracle/route_pairs.py logs/run18-host-routeA-merged logs/run13-ora
 | `logs/run13-oracle-routeA`, `logs/run14-oracle-routeB` | **Final emulator captures**: trace, shots every 30 vblanks, samples per level and gamestate; `replay.txt` and `summary_replay.txt` |
 | `logs/run18-host-routeA-merged`, `logs/run19-host-routeB-merged` | **Final host runs** on the tree merged with main (hand-written pete and camera C, presentation): the same gamestate sequence at the same vblanks; shots at the emulator's offsets; `pairs.png` |
 
+## Every transition: the sweep (D285, 2026-12-14)
+
+The balloon crash (D283) needed a ride played at the owner's settings, and the tour only warps. So `--sweep` (`src/game/sweep.c`) plays every way the game moves between levels, from a new game, closed-loop on the game's own state, in one run. It takes over once the `--pad` script (the new game) is done and Artisans plays, with what the LEVELS OPEN cheat stores (typed in memory, since the PAL inventory has none) and 99 lives, then plays 70 steps in this order:
+
+1. Each homeworld, 10 to 60. For each level 11-15 ... 61-64:
+   - **in by its portal:** Spyro is poked down in front of the arch (its outline from `g_Portals`; `m_Center` is really the outline's first point, `loaders.c`), facing it, 700, 1,200, 1,700 then 300 units out, from both sides. The pad then steers him through the middle and jumps in near it. From there on it's the portal surface (`special_surfaces.c` type 6) and gamestate 1.
+   - **out:** by the exit vortex where the level has one. Spyro is held just above the vortex moby (class 9), inside the height window `moby_update.c` case 9 takes him from (`m_0x0c`, or 0x2000), until it holds him (`m_ControlFlags` 0x80008000). Otherwise by EXIT LEVEL: Start, Down to item 3, Cross (`update.c`), and in the flight results Down to item 1 and Cross (`flight.c`).
+   - Stone Hill (11) is entered twice: EXIT LEVEL first (the ground kind), then its vortex.
+   - The flight levels (15, 25, ..., 55) have no vortex: EXIT LEVEL and their results.
+   - Gnasty Gnorc (63) has no vortex before he is beaten: EXIT LEVEL (the boss kind). The five other bosses' levels (14, 24, 34, 44, 54) leave by their vortex.
+2. The homeworld's balloonist, to the next homeworld (10 → 20 → ... → 60). Spyro is poked 0x1400 out in front of him (the balloonist only arms once Spyro has been 0x1000 away), then 0x400 out and facing him (the trigger in `moby_update.c` case 187). The dialogue gets Cross, and the destination menu (`balloonist.c`, dialogue 30) Down until it shows the destination, then Cross. Everything else is the ride, `LoadLevel` while it draws, as in D283.
+3. The rides back, 60 → 50 → ... → 10.
+
+Whenever the sweep moves Spyro, the camera goes with him, behind and above: left where it was, it stayed in the ground, and mobys far from it (the balloonist) weren't updated. A try that falls far below the portal's foot is cut short, and Spyro goes back where the step began. A respawn that would just kill him again (a try put him outside the world) gets the same treatment. Each step logs `sweep: step K/70 KIND A -> B begins`, then `sweep: ok` or `sweep: FAIL ... why`, with a picture of every missed portal try and every failure. The last line is `sweep: done, 70 steps, F failed, S with stray stores`, and the run exits 0, 3 (a step failed) or 4 (a stray store).
+
+**Stray stores:** at each step's end, any byte of PS1 kernel RAM (`g_psx_kernel_ram`, where `PSX_KUSEG` sends the game's stores through small integers) that changed is listed. The flight results' known store ("What broke" 1 above) is allowed in a flight level's exit; anything else fails the run.
+
+**The load rule (D283):** the run has `--lod-stats 60`, and `tests/sweep/sweep_check.py` puts each `; loading N draws, M beyond 1x` line down to the step running then, as `tests/lod` counts them. Any draw beyond 1x while a level loads fails the row and names the steps. Rows with a longer draw distance must have such draws at all.
+
+**The matrix (`tests/sweep`, ctest label `sweep`):** one test per row. Each skips (exit 77) without `SPYRO_SWEEP=1`, so a plain ctest takes under a second for them (`logs/run9-sweep-matrix/ctest-skip.txt`):
+
+```bash
+tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+python3 tests/sweep/sweep_check.py --report build/linux32/sweep_us_owner/out.txt us_owner   # again, from the log
+```
+
+| Row | Disc | Settings | Steps ok | Loading draws (beyond 1x) | Ends at vblank | Run time |
+|---|---|---|---|---|---|---|
+| `sweep_us_1x` | US | defaults | 70/70 | 15,160 (0) | 73,296 | 797 s |
+| `sweep_us_owner` | US | the owner's | 70/70 | 14,510 (0) | 73,771 | 3,459 s |
+| `sweep_pal_1x` | PAL (PAL 60) | defaults | 70/70 | 14,200 (0) | 69,114 | 817 s |
+| `sweep_pal_owner` | PAL (PAL 60) | the owner's | 70/70 | 13,668 (0) | 69,547 | 3,445 s |
+| `sweep_mutant` | US | the owner's, `--lod-no-load-rule` | 70/70 | 14,510 (**10,095**) | 73,771 | 3,480 s |
+
+"The owner's" are the flags of their Vita config, as `logs/run5-step-balloon-poke` (D283) ran them: `--tick60 --interp --widescreen --draw-distance 4 --native-draw --vcache --free-camera --cam-invert-x --cam-invert-y --cam-speed 150 --no-cam-recentre`. Every row: 30 portal entries, 23 vortex exits, 7 EXIT LEVELs (11, the five flights, 63), 10 balloon rides, no stray stores, no crash. The mutant must fail, and does: `load rule broken in:` every step, the ten balloon rides among them (195 far draws each on the forward rides). Without the rule every portal flight and every flight home draws far while the next level loads, not only the rides. The rows ran in parallel in one container (`logs/run9-sweep-matrix`: `ctest.txt`, and per row `out.txt`, `cmd.txt`, `report.txt`).
+
+**Not covered:** the emulator side (the sweep is the host's; the routes above are what the oracle compares), the second balloonist ride kinds (dialogues 31 and 32 are handled but none of the rides met them), Gnasty's Loot's ending vortex (the tour's `end3`), and a hardware run of the same: these are presentation settings on the host's software renderer, so a draw from a garbage list shows here only as a draw beyond 1x, not as the Vita's crash.
+
 ## Limits
 
 - **The endings are reached by pokes.** A poke writes what the game's own code writes on beating Gnasty Gnorc and on entering Gnasty's Loot's vortex with 14000 gems (D31). From the cutscene on, everything is the game's code. Beating the game by play (pad scripts for the boss fight, every gem) is M4 work. The ending pokes don't set `g_LevelVortexExitFlags` as the real moby code does, so the saved "levels completed" flags are all 0.
 - **Traces can't be compared tick for tick here**, as they are for the attract demos. The PS1 drops frames while Spyro glides into a level and the host doesn't (D31); PCSX-Redux `a5d621af` has no CPU overclock setting that would stop it. `tools/oracle/level_diff.py` lines visits up by tick and shows where they part, typically on the first ticks.
 - **The late-game save was only checked on the host.** The emulator's fresh memory card is unformatted, and the scripted presses don't leave it a save slot. So its fairy scene is short (185 vblanks against the host's 434, as in M2's `cap5-fairy`) and nothing is written. Comparing a save across both sides needs a formatted card image for the oracle.
-- **Not covered by the tour:** gameplay beyond standing at each level's entrance. Portal entries, EXIT LEVEL, vortex exits and the balloonist are covered by the routes above, once each: one portal, one vortex, one ride, with pokes before the walks.
+- **Not covered by the tour:** gameplay beyond standing at each level's entrance. Portal entries, EXIT LEVEL, vortex exits and the balloonist are covered by the routes above once each, and by the transition sweep below all of them, on the host only (no emulator side).
 
 ## Stray accesses: stores and loads through small integers (2026-10-30)
 

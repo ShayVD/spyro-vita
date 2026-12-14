@@ -270,6 +270,9 @@ static void test_time_and_pad(const char *outdir) {
 void spyro_trace_vblank(int vblank) { (void)vblank; }
 void spyro_trace_close(void) {}
 void spyro_moby_dump(const char *path) { (void)path; }
+int spyro_sweep_vblank(int vblank) { (void)vblank; return -1; }
+int spyro_sweep_active(void) { return 0; }
+int spyro_sweep_done(int *code) { (void)code; return 0; }
 const uint16_t *port_present_frame(void) { return 0; }
 int port_present_frame_due(int v) {
   (void)v;

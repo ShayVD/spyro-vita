@@ -82,6 +82,17 @@ void host_vblank(void) {
   spyro_trace_vblank(v);
   host_serve_vblank(v);
   host_step_vblank(v);
+  {
+    int code;
+    if (spyro_sweep_done(&code)) {
+      host_log("sweep over at vblank %d, exiting %d", v, code);
+      host_audio_close();
+      spyro_trace_close();
+      host_log_flush();
+      fflush(stdout);
+      exit(code);
+    }
+  }
   if (g_host_opts.frames > 0 && v >= g_host_opts.frames) {
     host_log("--frames %d reached, exiting", g_host_opts.frames);
     host_audio_close();

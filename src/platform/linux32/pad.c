@@ -18,6 +18,7 @@
  * centred. With the sticks centred the game plays as with the digital pad. */
 #include "host.h"
 #include "psx_arena.h"
+#include "psx_hooks.h"
 #include "psx_pad.h"
 
 #include <ctype.h>
@@ -234,6 +235,11 @@ void host_pad_vblank(int vblank) {
   int tour = host_tour_vblank(vblank, done);
   if (tour >= 0)
     s_mask = (uint16_t)tour;
+  else if (done && host_tour_done() && spyro_sweep_active()) {
+    int sweep = spyro_sweep_vblank(vblank);
+    if (sweep >= 0)
+      s_mask = (uint16_t)sweep;
+  }
   else if (done && host_tour_done()) {
     static int s_after_logged;
     if (!s_after_logged && s_after.n) {
