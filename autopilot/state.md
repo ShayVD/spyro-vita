@@ -374,6 +374,13 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "commit": "af1b951ebd3dcc8c36153f3386ec406daa285141",
       "pr": 298,
       "merged_at": null
+    },
+    {
+      "pr": 300,
+      "branch": "release/phase8-d281-vc-fast-rec-7",
+      "head": "a6cf0ac3452fc638bfe1225b2dbef04c0cfd7a7d",
+      "opened": "2026-11-27",
+      "merged_at": null
     }
   ]
 }
@@ -631,3 +638,5 @@ continue.
 - 2026-11-27T15:29Z hw: #259 A/B done (10 runs, all at frames=). Artisans 6600-7800 game ms: 1 12.33/12.33, 3 11.85, 5 12.06, 7 11.71 (-0.62); Toasty real time late/300 8.78 (1) vs 5.89 (7). D280; candidate gain; default change asked of the owner; hardware_pending cleared.
 - 2026-11-27T15:40Z owner: "Yes, default to 7"; merged perf/259-vc-fast-rec-default-7 (D281: the Vita's vc_fast_rec defaults to 7; host keeps 1). Vita build 0, noassets 0. #259 stays open for #272.
 - 2026-11-27T15:52Z hw: the owner asked for the newest game on the Vita; put-eboot of develop 4c8ab8b (VPK 2e5669d874c1, eboot b2fa484aa22a, read back identical; sce_sys unchanged). No route run.
+- 2026-11-27T20:05Z hw: the owner asked for the fixed build on the Vita; put-eboot of develop 5ca2261 (#301 merged; VPK 8179f9ddcabc, eboot 52f2edc4798f, read back identical; LiveArea left as installed). No route run.
+- 2026-12-14T10:40Z hw: owner "when vita is free ... you install and test what you need". Balloon crash route (D283) on the Vita at 192.168.1.11: 5ca2261 crashed at vblank 7812 in the ride (logs/hw-balloon-base, dump); develop e81d4b7 reached Peace Keepers (8514) and frames=8800 (logs/hw-balloon-fix). e81d4b7 installed (eboot 7ddd7c8aa160, read back identical). The first run to the new IP uploaded the whole app, so sce_sys is now the committed assets/livearea art.

@@ -2428,5 +2428,82 @@ Runs in `runtime/autopilot/runs/merge-base` (main `a9db797` plus D166's two `vdm
 - **Checked:** the Vita build on the branch exits 0, and `tools/check_no_assets.sh` passes. No new hardware or Vita3K run: the build is D280's VPK with this default, and the session ran mode 7 on it.
 - **Next:** #259 (2x in Artisans at 60 Hz) stays open. The remaining ~0.3 ms is #272's work.
 
+### D282. The title's 60 fps flash: the presenter's frames lost the draw distance (#271's regression); PSX WOBBLE is now WOBBLE FIX (2026-11-27)
+
+- **Context:** the owner played develop's 4c8ab8b on the Vita (`logs/hw-owner-4c8ab8b-1618/`: the PAL disc, `widescreen=1 interp=4 wobble=1 draw_distance=400`). On the title screen, light seemed to flash on some textures. The log showed no pacing fault: 59.8 pictures a second, every frame at its vblank, the draw distance steady at x2.00. The owner also had PSX WOBBLE ON and read it as the wobble fix on.
+- **Reproduced in Vita3K** with the owner's lines (`CAPTURE=1`, window grabs at vblanks 600-607, the title's intro with the Insomniac sign; `logs/run1-flash-4c8ab8b`):
+  - Consecutive frames alternate. At one mountain face the pixel is 247,204,144 on odd vblanks and 182,173,119 on even ones; whole lit faces of the near mountains change brightness every other frame, a 30 Hz flash.
+  - `interp=0` (`run3-flash-interp0`) shows only 247 on every frame. So the real frames are right and the **in-between frames** are wrong.
+  - `wobble=0` (`run4-flash-wobble0`) flashes the same. `draw_distance=100` (`run5-flash-dd100`) doesn't flash: every frame is 182, 1x's look. The in-between frames were drawn at 1x while the real frames were at x2.
+- **Cause:** `pres_draw.c`'s `lod_begin` copies the game's LOD state (`lod.c`'s `LOD_STATE`) for the presenter into two 512-byte buffers, and returned silently when the state was bigger. #271 (dd_free, D272) added `s_ref_bytes`, `s_ref_ok`, `s_ref_recs`, `s_rec_mark` and `s_st`'s `free_ok`, `free_cuts`, `recs`. That made the state 516 bytes where 64-bit fields are 8-aligned (the Vita, the PC builds, the PS4) and exactly 512 on the i686 host, so the host's checks still passed. On the Vita every in-between frame kept the presenter's own LOD state: scale 1x, the original near/far switch, so near mountains got their far colours on every other frame.
+- **A regression, from #271:** `ded47d3` (Nov 26, before #271; the owner's previous build was built at 11:01 that day) doesn't flash (`run6-flash-ded47d3`: 247 on every frame). `e603aaa`, which has #271, is identical to 4c8ab8b (`run2-flash-e603aaa`). #283 (Encore's video), #245 (the HUD OT skip) and the wobble path are not involved.
+- **Fix** (`src/game/lod.h`, `lod.c`, `pres/pres_draw.c`): `LOD_STATE_MAX` (1024) in `lod.h`; `lod.c` `static_assert`s that its state fits; `lod_begin`'s copies are `LOD_STATE_MAX` bytes. A state that outgrows it now fails the build on every target instead of dropping the presenter's draw distance on some. The game's logic is unchanged; only the presenter's frames change.
+- **WOBBLE FIX:** the row was `PSX WOBBLE` (#177, D194), with ON meaning the PS1's wobble (`wobble=1`, `persp=0 subpixel=0`). The owner had it ON, saw textures still stretch into place and thought the fix was on. The row is now `WOBBLE FIX`, named after the fix: ON is `wobble=0` (the default), OFF is `wobble=1`, through the row's `values` (`{1, 0}`), on the Vita (`picture.c`) and the PS4 (`picture_ps4.c`). The `wobble=` key and its values don't change, so every `config.txt` reads as before and needs no `config_version` bump; a saved `wobble=1` now shows as WOBBLE FIX: OFF. The PC's menu (#279, D266) has `PERSPECTIVE` and `SUB-PIXEL` rows, named after the fix's halves with ON the fix, so it keeps them.
+
+- **Checked:**
+  - **The size:** a copy of `lod.c` with the bound at 512 fails its `static_assert` under the Vita's compiler (`arm-vita-eabi-gcc`, the build's own flags), so the state really is over 512 bytes there.
+  - **Vita3K, the fixed VPK** (`logs/run7-flash-fix`, the owner's lines): vblanks 600-607 are pixel-identical to `ded47d3`'s; 4c8ab8b differs from `ded47d3` only on the in-between vblanks (mean 3.7-5.2 a pixel, ~80,000 pixels over 24) and is identical on the real ones. On the title's START GAME screen (vblanks 2200-2205), the frame-to-frame change went from 13-22 to under 1 (mean a pixel). There, 4c8ab8b's in-between frames drew the mountains behind Spyro as black far-detail shapes.
+  - **The menu** (`logs/run9-menu-wobblefix`, `menu_test`): with the owner's `wobble=1` the log shows `WOBBLE FIX: OFF`. One press right saves `wobble=0` and compiles the persp/subpixel programs.
+  - **The wobble fix with the owner's other settings and the fix on:**
+    - Vita3K `logs/run10-fixon`: `wobble=0`, the title and Stone Hill's attract demo; `missed 0` in all 12 windows and no alternation between frames.
+    - Host `--vcache` at `--draw-distance 4 --tick60 --interp --widescreen` (`logs/run8-wob-*`): the PAL disc's title, new game and Artisans (8,000 frames), route T in Toasty (9,000) and route S in Stone Hill at 60 Hz (16,500); `missed 0` on all three. Their exempt vertices are the kinds nothing should place: T 732 with no projection, Stone Hill 318 portal faces. No gap found, so no issue was filed.
+  - Host ctest 38/38 (linux32), the Vita build exits 0, `tools/check_no_assets.sh` passes. **Not run:** the PS4 and PC builds (the PS4 row is the same two-line change as the Vita's), and hardware.
+
 - **Next free number:** take one with `autopilot.py claim-decision`.
 
+### D283. The balloon crash: no longer draw distance while a level loads (2026-12-11)
+
+The owner's Vita (PAL disc, PAL 60, `interp=4`, `draw_distance=400`, `native_draw` on) crashed boarding the Artisans balloonist to Peace Keepers (`logs/hw-crash-balloon-1032`: the log stops in the ride; the crash dump was not pulled, since finding it would have needed a listing of `ux0:data`).
+
+- **Cause.** The balloonist's ride (`GS_Balloonist`, `balloonist.c` state 5) calls `LoadLevel(1)` every frame while it draws. From stage 10, `g_Models` holds the new level's models, but `g_LevelMobys` is still the old moby list, inside the scene buffer that the stage-11 async CD read (`loaders.c`) overwrites with the new level's scene. The list is set up again only at stage 13. At 1x, the original draws none of those mobys from up by the balloon. The longer draw distance's pass 2 (`lod.c`, D49) drew the far ones. Their models and face lists were garbage, and `moby_hand.c` `MobyDrawRecord`'s face loop (`faces != end`) ran off into unmapped memory.
+- **Reproduced:**
+  - Vita3K with the owner's config: `logs/run7-v3k-balloon`, route `logs/run5-step-balloon-poke`, `Invalid read` at `0x92dc0000` on the game thread and the presenter.
+  - Bisected by config lines (`logs/run8-v3k-*`): it needs both `draw_distance` over 100 and `native_draw=1`. `draw_distance=100` or `native_draw=0` passes. Why `native_draw=0` survives the garbage isn't known; probably the old path's memory around it is benign.
+  - The host doesn't fault on the same route (`logs/run6-host-route-replay`).
+  - The host's trace shows the ride at k 512 (2x) through stages 11 to 13 (`logs/run13-host-pal-mutant`).
+- **Fix: the load rule.** `port_lod_draw_begin` keeps every draw at 1x while `level_loading()` holds, and starts the 60-draw hold again. `level_loading()` means `g_LoadStage >= 0` in a level's gamestate (`g_Gamestate < GS_TitleScreen`). After the load, the scale grows back as after a new level. The presenter's copy reads the same names from its snapshot.
+  - The title, the cutscenes and the credits are left out. `LoadCutscene` leaves `g_LoadStage` at 10 through all of them (`initialization.c`, `gamestates/update.c`), so an unqualified rule put the title and the intro at 1x, against D282. The title's own `LoadLevel` (an attract demo's level, stages 6 to 13 under the title) keeps the longer distance as before: no crash has been seen there.
+- **Counted:** the lod line gets `; loading N draws, M beyond 1x`, but only in windows with such draws, so every other line is unchanged.
+- **Tests:**
+  - `tests/lod` `lod_balloon_load`: US route B at `--draw-distance 4`. It requires at least one draw while a level loads, and none beyond 1x.
+  - `lod_balloon_load_mutant`: the same run with `--lod-no-load-rule` (`g_lod.load_rule_off`). It must report the broken rule.
+- **Found on the way.** A host run without `--save` boots from `save/<region>`, which an earlier run has written, and a new-game pad then stalls in the title. The host prints a warning, but it is easy to miss; the test gives every run its own card.
+
+- **Checked:**
+  - **Vita3K, the fixed VPK** (`logs/run8-v3k-fixed`; the owner's config lines, the PAL disc image, route `logs/run5-step-balloon-poke`): it reaches `frames=8800` and lands in Peace Keepers (gamestate 0 at vblank 8514), with no invalid reads or writes. The same route on the build before the fix logged 4,631 (`logs/run8-v3k-base`).
+  - **Host, the PAL route at the owner's settings with `--native-draw`** (`logs/run13-host-pal-{rule,mutant}`): with the rule, the balloon's load is 256 draws, all at 1x. With `--lod-no-load-rule` it's the same 256 draws, 195 of them at 2x.
+  - **`tests/lod`:** both tests pass (`logs/run13-ctest-lod.txt`, 93 s each).
+  - **Same answers:** `tools/host_checks.sh` with origin/develop's binary and the fix's (`logs/run15-{base,fix}-*`). All five runs (demo, whole, routeA, routeB, vcache) have identical shots, saves, audio, `vcache.txt` and traces. At 1x the rule can't run, since `port_lod_draw_begin` returns first. The vcache run's 2x attract demo loads under the title, which the rule leaves out.
+  - **Gates:**
+    - Host ctest: 40/40 pass (linux32; gte, pbp and pbp_made skipped as usual; `logs/run16-ctest-full.txt`).
+    - The Vita build exits 0 (`build/vita/spyro-vita.vpk`, SHA-1 `940d5e9223dd685a250e42324ef3e83e393a9cf5`).
+    - `tools/check_no_assets.sh` passes.
+  - **Not run:** hardware (the owner's yes comes first), and the PS4 and PC builds. `lod.c` is shared, and their builds don't read the new switch.
+- **Hardware (2026-12-14, the owner's yes).** The Vita3K crash route on the owner's Vita: their PAL disc, the config lines of `logs/run8-v3k-fixed`, virtual vblanks, frames=8800 (`runtime/autopilot/runs/vita/balloon-303/hw/`).
+  - **5ca2261, the build before the fix:** it crashed 168 s in, at vblank 7812 in the ride, right after the switch to Peace Keepers (level 20, gamestate 12), as on the owner's own run (`logs/hw-balloon-base`, with a crash dump).
+  - **develop e81d4b7, the fix and #304:** it reached Peace Keepers' play at vblank 8514 and frames=8800 (`logs/hw-balloon-fix`). It stays installed: eboot SHA-1 `7ddd7c8aa160`, read back identical (`logs/hw-put-e81d4b7`).
+
+### D284. The patch series loses its bogus mid-file "No newline" markers: Ubuntu noble's updated GNU patch stopped reading at them (2026-12-13)
+
+- **Context:** on 2026-12-11 PR #303's "PS4 fpkg" CI job (run 48816178156) failed at configure: `patches/spyro-1-region-port/0005-pal-timing-overlays.patch` had 25 of 52 hunks rejected in `src/overlays/moby_update.c`. The job builds its image with apt-get, and now gets `patch` 2.7.6-7ubuntu0.24.04.1 (noble-security) instead of 2.7.6-7build3 (PR #301's passing run 46039796978). #303 doesn't touch `patches/`.
+- **Cause:** 0005 was not the problem. Eleven patches had a `\ No newline at end of file` line after every hunk, in the middle of the file (port/0014 68 of them, tick60/0001 213, the region 0009 and 0010 copies 137 and 3, and port/0006, 0011, 0013, region/0009, `patches/spyro-1/0001` a few each).
+  - The markers were never true: the hunks are mid-file, and the files' real last lines are elsewhere.
+  - 2.7.6-7build3 read each one as "the last context line has no newline", so the line didn't match and the hunk applied with fuzz 1. Nearly all of the port chain's 440 fuzzed hunks came from them.
+  - 2.7.6-7ubuntu0.24.04.1 stops reading the file's hunks at the first such marker **and still exits 0**. port/0014 applied 2 of its 68 hunks (`moby_update.c` kept 2 of its 81 `T60_SHARE`s), so the tree before 0005 was already wrong. 0005 was the first patch whose context needed the lost lines, and the first to fail.
+  - So any image that installs `patch` fresh (the PS4 job, a rebuilt `tools/tc` `spyro-host`) could have built a silently wrong tree wherever no later patch happened to fail.
+- **Decision:**
+  - The bogus markers are removed from all eleven patches. The only real one is kept: `spyro-1-region/0008`'s, at the end of `flight.c`, whose last line lacks a newline upstream and gets one from the patch. Removing a marker changes no `+`/`-` line.
+  - Both `0005-pal-timing-overlays.patch` copies (`spyro-1-region-port` and `spyro-1-region-matching`) are regenerated with `diff -u` from their own chain's trees just before and after them. They make the same changes; two hunks only list their `-`/`+` lines in a different order.
+- **Checked** (`ubuntu:24.04` arm64 containers, each patch version pinned; macOS's `patch 2.0-12u11-Apple` on the host):
+  - The port chain (`CMakeLists.txt`'s seven folders) and the matching chain (`tools/build_matching.sh`'s three) both apply with 2.7.6-7build3, 2.7.6-7ubuntu0.24.04.1 and macOS's patch. Each final tree is identical (`diff -r`, without `*.orig`/`*.rej`) to the old patches under 2.7.6-7build3.
+  - Fuzz fell from 440 hunks to 7 (port) and from 152 to 5 (matching). What is left (region/0003, 0007, 0009, p32off/0001-2) has no markers; those hunks' context really differs, and both GNU versions place them alike.
+  - macOS's patch writes a stray `dev/null` file into the copy from region/0001's new-file header, with the old patches as with the new ones. It is outside this change.
+  - The gates, logs in `logs/run-ckf-patchfix/`:
+    - `tools/build_matching.sh` prints `PSX.EXE SHA-1 OK`.
+    - linux32 host: built with the old patches, then with the new ones. `build/linux32/patched/spyro-1` is the same file for file (SHA-1s, without `*.orig`). The two `spyro` binaries differ only in the build-id and the `__TIME__` stamp.
+    - `tools/host_checks.sh` before and after (`logs/ckf-before-*`, `logs/ckf-after-*`): every screenshot, trace, WAV, save and `vcache.txt` is identical. The logs are identical except their own folder names, and `stdout.txt` except `tools/tc`'s Docker queue lines.
+    - ctest 38/38 (`gte`, `pbp` and `pbp_made` skipped, as their own conditions decide), and `tools/check_no_assets.sh` passes.
+    - **Not run:** the Vita, PC and PS4 builds locally. This PR's own CI job "PS4 fpkg" is the check with the new patch.
+- **Next:** none for the patches. A patch written by hand should end each hunk's last line with its newline; `grep -n '^\\ No newline' patches/*/*.patch` should only find `spyro-1-region/0008`.
+
+- **Next free number:** take one with `autopilot.py claim-decision`.

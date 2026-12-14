@@ -19,3 +19,6 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D279 re-vendor Encore's ARM64 offset model (Encore #148) (2026-11-27T09:54:46Z)
 - D280 259 (2026-11-27T15:28:33Z)
 - D281 259 (2026-11-27T15:36:37Z)
+- D282 title flash: presenter LOD state copy (#271 regression) + WOBBLE FIX row (2026-11-27T16:52:52Z)
+- D283 balloon crash: no longer draw distance while a level loads (2026-12-11T13:29:19Z)
+- D284 patch series: bogus mid-file 'No newline' markers broke noble's GNU patch 2.7.6-7ubuntu0.24.04.1 (PS4 fpkg CI); markers dropped, PAL 0005 regenerated (2026-12-13T14:11:42Z)

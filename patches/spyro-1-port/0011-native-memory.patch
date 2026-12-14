@@ -121,7 +121,6 @@ diff --git a/src/overlays/moby_update.c b/src/overlays/moby_update.c
              continue;
            }
  
-\ No newline at end of file
 @@ -17093,7 +17097,11 @@
                 iter2++, iter++) {
              if (iter != moby && iter2->m_State < 0x80 &&
@@ -134,7 +133,6 @@ diff --git a/src/overlays/moby_update.c b/src/overlays/moby_update.c
                VecSub(&delta, &iter->m_Position, &moby->m_Position);
                distance = ABS2(delta.x) + ABS2(delta.y);
                if (distance < 0x6000) {
-\ No newline at end of file
 @@ -18699,7 +18707,11 @@
            }
  
@@ -147,7 +145,6 @@ diff --git a/src/overlays/moby_update.c b/src/overlays/moby_update.c
                  candidate2->m_Class != 417) {
                continue;
              }
-\ No newline at end of file
 @@ -27798,7 +27810,11 @@
  
          while (iter < g_DynMobys) {
@@ -160,7 +157,6 @@ diff --git a/src/overlays/moby_update.c b/src/overlays/moby_update.c
              VecSub(&vec, &iter->m_Position, &moby->m_Position);
              dist = ABS2(vec.x) + ABS2(vec.y);
              if (dist < 0x6000) {
-\ No newline at end of file
 diff --git a/src/overlays/balloonist.c b/src/overlays/balloonist.c
 --- a/src/overlays/balloonist.c
 +++ b/src/overlays/balloonist.c
