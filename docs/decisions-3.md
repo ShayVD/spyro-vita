@@ -2506,4 +2506,60 @@ The owner's Vita (PAL disc, PAL 60, `interp=4`, `draw_distance=400`, `native_dra
     - **Not run:** the Vita, PC and PS4 builds locally. This PR's own CI job "PS4 fpkg" is the check with the new patch.
 - **Next:** none for the patches. A patch written by hand should end each hunk's last line with its newline; `grep -n '^\\ No newline' patches/*/*.patch` should only find `spyro-1-region/0008`.
 
+### D285. Every level transition, at the settings players use, in one host run: `--sweep` and its ctest matrix (2026-12-14)
+
+- **Context:** the balloon crash (D283) got to the owner before any test caught it.
+  - The host's whole-game tour warps between levels at default settings. Routes A and B play one portal, one vortex, one EXIT LEVEL and one ride, also at default settings.
+  - The crash needed a ride, `draw_distance` over 100 and `native_draw`.
+  - The owner asked how to know everything works.
+- **Decision:** a closed-loop transition sweep on the host, `spyro --sweep` (`src/game/sweep.c`), and a settings matrix of it in ctest (`tests/sweep`).
+  - **What it plays:** 70 steps from a new game. docs/whole-game-host.md "Every transition" has the method.
+    - Every homeworld portal: 30 entries, levels 11-15 ... 61-64, Stone Hill twice.
+    - Every exit vortex: 23, every level but the flights and Gnasty Gnorc.
+    - EXIT LEVEL from a ground level (Stone Hill), from every flight level (with the flight results) and from a boss level (Gnasty Gnorc, who has no vortex before he is beaten).
+    - Every balloonist ride forward (10 → 20 → ... → 60) and back (60 → ... → 10).
+  - **Closed-loop, not a recorded pad script.** The sweep reads the game's state each vblank, as `--tour` does. It pokes Spyro (and the camera) in front of what he must use and drives the pad from there; the rest is the game's code.
+    - A recorded script drifts with the region (PAL timing), with 60 Hz logic and with the camera settings, so each matrix row would need its own.
+    - The closed loop plays the same 70 steps in every row, with no data per row.
+  - **Pokes stand in for walks**, as in routes A and B (D36):
+    - the arch's outline gives the portal's facing;
+    - the vortex's own height window gives where to hold Spyro;
+    - the balloonist's trigger (facing him, within 0x780, armed at 0x1000) gives where to put him.
+    - What the sweep stores itself is what the LEVELS OPEN and 99 LIVES cheats store (`cheats.c`), so it also runs on the PAL disc, whose inventory has no cheats.
+  - **The checks** (`tests/sweep/sweep_check.py`):
+    - spyro exits 0; any other exit code or a signal is a crash;
+    - every step is ok;
+    - no byte of PS1 kernel RAM changes outside a flight's results (stray stores through small integers; docs/whole-game-host.md);
+    - the D283 load rule: each `; loading N draws, M beyond 1x` line (`--lod-stats 60`, as in `tests/lod`) is put down to its step, and no draw may be beyond 1x. Rows with a longer draw distance must have such draws at all.
+  - **The matrix:**
+    - `sweep_us_1x`, `sweep_pal_1x`: the defaults.
+    - `sweep_us_owner`, `sweep_pal_owner`: the owner's Vita config, as `logs/run5-step-balloon-poke` ran it (60 Hz logic, interp, widescreen, `--draw-distance 4`, `--native-draw`, the vertex cache, their camera).
+    - `sweep_mutant`: `sweep_us_owner` with `--lod-no-load-rule`. A `spyro_mutant_test` that must report the broken rule in a balloon ride.
+  - **Opt-in:** label `sweep`. Each test skips (exit 77) unless `SPYRO_SWEEP=1`, so the normal ctest isn't slowed (0.85 s for all five). The rows take 13 to 58 minutes; run them with `tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5`.
+- **Found on the way.** All four were in the sweep itself, none in the game or the port.
+  - `Portal.m_Center` is the outline's first point, not its centre. `loaders.c` reads `m_PointCount` points starting at `m_Center`, then the sky. Its `unk_0x8` isn't the facing either. Aimed at them, Spyro walked into the arch's frame.
+  - A try that pokes Spyro outside the world can leave him there. Each respawn (`update.c` `func_8002EDF0`) reloads the scene, and he dies again where he is: 99 lives in 1,700 vblanks (`logs/run6-sweep-dev`). The sweep puts him back where the step began.
+  - After a long poke, a camera left behind stays in the ground, and mobys far from it aren't updated. So the balloonist never talked (`logs/run7-sweep-dev`). The sweep moves the camera with Spyro.
+  - In the flight results, Cross on item 0 flies the level again; item 1 leaves (`flight.c`).
+- **Checked** (`logs/run9-sweep-matrix`: develop 6635935 plus this change, all five rows in parallel in one container):
+  - **All four real rows:** 70/70 steps, no stray store, no crash.
+    - At the owner's settings, every loading draw is at 1x (14,510 US, 13,668 PAL).
+    - At the defaults the rule can't act, and all loading draws are at 1x (15,160 US, 14,200 PAL).
+  - **The mutant:** 10,095 of its 14,510 loading draws are beyond 1x, in every step, the ten rides among them (195 each on the forward rides), so the check names them.
+    - So without the rule, every portal flight and every flight home also draws far while the next level loads.
+    - The rule (D283) already covers those. Before this sweep, only the balloon ride was tested.
+  - A plain ctest skips the five in 0.85 s (`logs/run9-sweep-matrix/ctest-skip.txt`).
+  - `tools/check_no_assets.sh` passes.
+  - **Not run:**
+    - the Vita and Vita3K: this task allowed no hardware;
+    - the PC and PS4 builds: they don't link `sweep.c`, since nothing calls it there.
+  - **The full ctest** (`logs/run10-ctest-full`): 36 of 37 passed, with 8 skipped (`gte`, `pbp` and `pbp_made` as usual, and the five sweep rows without `SPYRO_SWEEP`).
+    - `savestate_globals` failed: it listed `sweep.c`'s statics as game globals that save states don't save.
+    - `sweep.c` now joins `trace.c` on `tools/savestate_globals.py`'s list of files whose state isn't the game's. The test passes again (`savestate_globals-rerun.txt`).
+- **Limits:**
+  - The host's software renderer doesn't crash on a garbage moby list the way the Vita did (D283). The sweep sees this class of bug as a draw beyond 1x while a level loads, not as the crash.
+  - The emulator isn't run; the routes are its comparison.
+  - The balloonist's yes/no dialogues (31, 32) are handled, but no ride met them.
+  - Gnasty's Loot's ending vortex stays the tour's `end3`.
+
 - **Next free number:** take one with `autopilot.py claim-decision`.

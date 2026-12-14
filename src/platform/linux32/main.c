@@ -46,6 +46,10 @@
  * --peek: log N words of PS1 RAM from hex ADDR with every shot.
  * --tour: after the pad script, visit levels with the level-warp cheat, run
  *   the credits or an ending (src/platform/linux32/tour.c).
+ * --sweep: after the pad script and the tour, play every portal, exit
+ *   vortex, EXIT LEVEL kind and balloonist ride (src/game/sweep.c, D285);
+ *   exits when done: 0 if every step went through, 3 if one failed, 4 if
+ *   the game stored through a small integer outside the known places.
  * --trace: one TSV row of game state per vblank (src/game/trace.c).
  * --cutscene-trace: in gamestate 14 and the title's flyby, the camera and
  *   the cutscene mobys each vblank (src/game/trace.c, D151).
@@ -369,6 +373,13 @@ static void cd_stats_report(void) {
   host_log_flush();
 }
 
+/* --sweep's pictures (src/game/sweep.c): NAME in the --shot-dir */
+static void sweep_shot(const char *name) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/%s", g_host_opts.shot_dir, name);
+  host_shot_display(path);
+}
+
 static void usage(void) {
   fprintf(stderr,
           "usage: spyro --disc DIR [--frames N] [--shot V1,V2,...] "
@@ -379,7 +390,7 @@ static void usage(void) {
           "[--serve PORT] [--trace FILE] [--cutscene-trace FILE]\n"
           "             [--anim-trace FILE]\n"
           "             [--step DIR] [--poke V:ADDR=VALUE]... [--hitch V:N]... [--moby-dump]\n"
-          "             [--tour LIST] [--tour-stay N] [--pad-after FILE]\n"
+          "             [--tour LIST] [--tour-stay N] [--pad-after FILE] [--sweep]\n"
           "             [--peek ADDR:N]... [--cheat V:NAME]... [--skip-logos]\n"
           "             [--widescreen | --widescreen-exact | --widescreen-logic] "
           "[--interp | --interp-no-anim | --interp-camera] [--interp-budget US]\n"
@@ -635,6 +646,8 @@ int main(int argc, char **argv) {
       TAKE();
       if (host_tour_set(val) != 0)
         usage();
+    } else if (strcmp(a, "--sweep") == 0) {
+      spyro_sweep_init(host_log, sweep_shot);
     } else if (strcmp(a, "--tour-stay") == 0) {
       TAKE();
       host_tour_set_stay(to_int(val));

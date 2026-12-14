@@ -48,6 +48,11 @@ struct Moby;
 void spyro_cutscene_trace_mid(const struct Moby *mobys, int n); /* --cutscene-trace's FILE.mid (D156) */
 void spyro_trace_close(void);
 void spyro_moby_dump(const char *path); /* level mobys as TSV (trace.c) */
+/* The transition sweep (src/game/sweep.c, --sweep, D285). */
+void spyro_sweep_init(void (*log)(const char *fmt, ...), void (*shot)(const char *name));
+int spyro_sweep_vblank(int vblank); /* buttons, or -1 */
+int spyro_sweep_active(void);
+int spyro_sweep_done(int *code); /* 1 when over; code 0, 3 or 4 */
 
 /* Function-level oracle replay (src/game/oracle_replay.c). */
 int spyro_replay(const char *dir, const char *only, const char *ignore, const char *fnmap);
