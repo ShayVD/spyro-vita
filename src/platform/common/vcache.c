@@ -168,7 +168,11 @@
  *    with no entry are all such is resolved from the frame's order, each
  *    drawn at its own key, as an ambiguous vertex is.
  * Left: 2D polygons, far mobys' clamped points among several, sky cuts
- * too far from their key or from an ambiguous end. (The particles'
+ * too far from their key or from an ambiguous end. (#302: a clamped point
+ * among several is placed where the key's places all lie within a few
+ * pixels, or one point's depth alone fits its polygon: res_several. Left of
+ * those: far mobys whose saturated points spread wider, and models close to
+ * the eye crossing the screen's edge, whose points have the same depths.) (The particles'
  * screen-facing quads: since #209 their renderer hands over each corner
  * as an offset from the projected centre, VCD_PARTICLES.)
  *
