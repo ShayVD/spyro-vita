@@ -40,7 +40,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "cmake/platform_common.cmake",
         "src/platform/vita/CMakeLists.txt"
       ],
-      "agent": ""
+      "agent": "aafbb543b5db2ec7e"
     },
     {
       "issue": 307,
@@ -53,7 +53,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/pad.c",
         "src/platform/vita/video.c"
       ],
-      "agent": ""
+      "agent": "a43d4ff4546456822"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
