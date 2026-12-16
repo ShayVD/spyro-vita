@@ -23,16 +23,45 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": "a69e32d28f01d858a"
     },
     {
-      "issue": 314,
-      "branch": "chore/314-vita-drop-sdl-init-audio-and-sdl-audio",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-314",
-      "started_at": "2026-12-16T08:05:56Z",
+      "issue": 310,
+      "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
+      "started_at": "2026-12-16T08:37:38Z",
+      "last_commit_at": null,
+      "files": [
+        "src/game/moby_hand.c",
+        "src/game/pete_render_hand.c",
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": ""
+    },
+    {
+      "issue": 311,
+      "branch": "test/311-extend-dark-hollow-route-h-to-the-fairy",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-311",
+      "started_at": "2026-12-16T08:37:45Z",
+      "last_commit_at": null,
+      "files": [
+        "tools/oracle/pads/route_dark_hollow.txt",
+        "tools/vita/hw-routes/dark-hollow.pad",
+        "autopilot/config.json",
+        "docs/host-build.md"
+      ],
+      "agent": ""
+    },
+    {
+      "issue": 295,
+      "branch": "perf/295-add-the-dd-free-dd-free-key-for-271-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-295",
+      "started_at": "2026-12-16T12:55:47Z",
       "last_commit_at": null,
       "files": [
         "src/platform/vita/main.c",
-        "src/platform/vita/vita.h"
+        "src/platform/linux32/main.c",
+        "src/platform/linux32/vblank.c"
       ],
-      "agent": "a19d5b7530b4e7eff"
+      "agent": "a981c2c64c06da3a0"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -142,6 +171,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         }
       },
       "owner_yes": "Yes, run #259"
+    },
+    {
+      "target": "vita",
+      "date": "2026-12-16",
+      "vpk": "runtime/autopilot/artifacts/vita/210da0c.vpk",
+      "sha1": "88f12d81536b4a8a53b9cefbb4a2747f79e03b6a",
+      "eboot_sha1": "afafb8c5e8804a9f76a3be45836421fecbee7b7c",
+      "commit": "210da0c",
+      "runs": "hw10a1, hw10a2, hw10t, hw10k, hw10h (runtime/autopilot/hw-session10.sh, hw-session10b.sh)",
+      "fps": {
+        "artisans_6600_7800_pics_per_s": 59.6,
+        "artisans_late_per_300": 0
+      },
+      "result": "D290: Artisans clamped among several 971->471, game 12.33->11.70 ms; boot/pad via Encore ok; audio 0 pushes lost, 0 dry in 18000 vblanks; Dark Hollow hedges, SELECT+START, crackle left to the owner",
+      "owner_yes": "yes, run the Vita checks on develop's build"
     }
   ],
   "perf_candidates": [
@@ -339,6 +383,27 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "default_taken": "SDL2 2.32 curve kept in pad.c (#284)",
       "switch": "none (today's behaviour)",
       "issue": 309
+    },
+    {
+      "issue": 315,
+      "date": "2026-12-16",
+      "decision": "no crackling on hardware (D290's session build)",
+      "owner_words": "sound is fine, no crackling",
+      "switch": null
+    },
+    {
+      "issue": 308,
+      "date": "2026-12-16",
+      "decision": "Encore side in its own session (PR to ShayVD/encore main); spyro-vita side here after it merges",
+      "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
+      "switch": null
+    },
+    {
+      "issue": 313,
+      "date": "2026-12-16",
+      "decision": "as #308",
+      "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
+      "switch": null
     }
   ],
   "attempts": {
@@ -692,3 +757,6 @@ continue.
 - 2026-12-16T07:30Z shared 5, vita 8: merged #307 (D287); #302 gate scripted PASS (tests 2978 s), its Vita build and routes pending; #285 gate queued; kb hits recorded for #307, #302, #285 (from their reports)
 - 2026-12-16T07:50Z shared 5, vita 8: merged #285 (D288); #302 Vita build and routes running
 - 2026-12-16T08:30Z shared 5, vita 8: merged #302 (D289; part one, 6273 -> 2990 on route H, 685 Vita3K shots identical); #310-#312 unblocked
+- 2026-12-16T11:25Z hardware session 10 (owner's yes): develop 210da0c, D290; dispatch resumed
+- 2026-12-16T12:00Z owner (relayed): #315 closed, no crackling; #309 closed, SDL curve kept; #308/#313 blocked on Encore PRs from their own sessions, then vendor Encore and finish here
+- 2026-12-16T13:00Z merged #314 (a line under D288); CLAUDE.md's Audio and CD line still says SDL2 audio on the Vita (the edit was refused by the permission check: left for the owner)
