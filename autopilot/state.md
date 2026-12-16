@@ -23,19 +23,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": "a69e32d28f01d858a"
     },
     {
-      "issue": 314,
-      "branch": "chore/314-vita-drop-sdl-init-audio-and-sdl-audio",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-314",
-      "started_at": "2026-12-16T08:05:56Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/main.c",
-        "src/platform/vita/vita.h"
-      ],
-      "agent": "a19d5b7530b4e7eff",
-      "reported": true
-    },
-    {
       "issue": 310,
       "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
@@ -759,3 +746,4 @@ continue.
 - 2026-12-16T08:30Z shared 5, vita 8: merged #302 (D289; part one, 6273 -> 2990 on route H, 685 Vita3K shots identical); #310-#312 unblocked
 - 2026-12-16T11:25Z hardware session 10 (owner's yes): develop 210da0c, D290; dispatch resumed
 - 2026-12-16T12:00Z owner (relayed): #315 closed, no crackling; #309 closed, SDL curve kept; #308/#313 blocked on Encore PRs from their own sessions, then vendor Encore and finish here
+- 2026-12-16T13:00Z merged #314 (a line under D288); CLAUDE.md's Audio and CD line still says SDL2 audio on the Vita (the edit was refused by the permission check: left for the owner)
