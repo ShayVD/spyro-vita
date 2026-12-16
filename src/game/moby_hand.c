@@ -158,8 +158,10 @@ static inline void VtxNext(Vtx *v, u32 raw, u32 delta, u32 shift) {
  * keys, so the vertex cache can't tell from the screen which point a face's
  * vertex is. While the cache records, each such projection is named for it
  * (vcache.c VCD_NAMED, who VCD_WHO_N: past psx_vcache.h's list) under the
- * moby drawn and the vertex's index, the moment it is made; each face drawn
- * then keeps its saturated vertices at their named projections, under its
+ * moby drawn and the vertex's index, the moment it is made, and once the
+ * record's transform is done its other vertices too (SatNameRest: a face's
+ * vertex that is not saturated may share a saturated one's key); each face
+ * drawn then keeps its vertices at their named projections, under its
  * vertices' keys mixed (VCD_PIECE_V, u/v 0: an untextured face has none the
  * walk could read) and the vertex's place in the primitive. Calls only:
  * nothing the game reads changes. */
@@ -178,6 +180,20 @@ static inline void SatName(u32 *sat, const NgteRtp *t, u32 i) {
     PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF, t->sxy, t->sxy, MOBY_NAME(s_sat_seq, i), 0,
                   0);
   }
+}
+
+/* #310: a record whose transform named a vertex: every other vertex named too,
+ * by its projection n - 1 - i back (the transform's, nothing projected
+ * since), so a face's vertex that shares a saturated point's key is found
+ * as well; xy the transform's screen words or clip words */
+static void SatNameRest(const u32 *xy, u32 n, int clip) {
+  u32 i;
+  for (i = 0; i < n; i++)
+    if (!((s_sat[i >> 5] >> (i & 31)) & 1)) {
+      const u32 k = clip ? (u32)((s32)xy[i] >> 5) : xy[i];
+      PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF, k, k, MOBY_NAME(s_sat_seq, i),
+                    (int)(n - 1u - i), 0);
+    }
 }
 
 /* Clip flags below a screen x/y word shifted left 5: above, below, left of
@@ -1054,6 +1070,10 @@ static u32 MobyDrawRecord(const MobyRecord *rec, u32 prim) {
       !TransformN(&P, &sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip, sat)
   ) {
     goto restore;
+  }
+  if (__builtin_expect(s_sat_any, 0)) { /* #310: the rest named too, every face kept */
+    SatNameRest((const u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), n, s.clip);
+    memset(s_sat, 0xFF, sizeof s_sat);
   }
 
   faces = PickFaces(&s, &c);
@@ -2356,6 +2376,10 @@ static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
       goto restore;
   } else if (!SpecTransform(&sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip, sat)) {
     goto restore;
+  }
+  if (__builtin_expect(s_sat_any, 0)) { /* #310: the rest named too, every face kept */
+    SatNameRest((const u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), n, s.clip);
+    memset(s_sat, 0xFF, sizeof s_sat);
   }
 
   faces = PickFaces(&s, &c);
