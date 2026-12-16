@@ -26,19 +26,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "reported": true
     },
     {
-      "issue": 297,
-      "branch": "chore/297-vendor-encore-s-targets-vita-runtime-log",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-297",
-      "started_at": "2026-12-16T15:23:36Z",
-      "last_commit_at": null,
-      "files": [
-        "third_party/encore/",
-        "src/platform/vita/CMakeLists.txt"
-      ],
-      "agent": "aab1abcb21de996fd",
-      "reported": true
-    },
-    {
       "issue": 287,
       "branch": "refactor/287-vita-on-encore-s-platform-interface",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
@@ -786,3 +773,4 @@ continue.
 - 2026-12-16T20:50Z #322 reported, gating; brief-common-r14.md's sweep line now TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ...; after #322 merges, apply runs/vita/issue-322-1/whole-game-host-sweep.patch on develop (docs/whole-game-host.md:213)
 - 2026-12-16T21:00Z Encore #163/#164/#165 merged (main c51130f); #308/#313/#319 unblocked: #308 also moves the Encore pin d265f963 -> c51130f (after #297), then #313 and #319. Parent session is building develop in MAIN for a --put-eboot (owner's yes there)
 - 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
+- 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
