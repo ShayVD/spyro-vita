@@ -25,18 +25,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": ""
     },
     {
-      "issue": 317,
-      "branch": "chore/317-tools-tc-a-guest-crash-can-leave-the",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-317",
-      "started_at": "2026-12-16T15:23:26Z",
-      "last_commit_at": null,
-      "files": [
-        "tools/tc"
-      ],
-      "agent": "a0d39a8a8e93df475",
-      "reported": true
-    },
-    {
       "issue": 297,
       "branch": "chore/297-vendor-encore-s-targets-vita-runtime-log",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-297",
@@ -767,3 +755,4 @@ continue.
 - 2026-12-16T19:40Z merged #311 (D292); dark-hollow route baseline: runs/vita/issue-311-1/dark-hollow (develop 210da0c)
 - 2026-12-16T19:55Z #319: Encore session started (owner's yes in the parent session); keep blocked until its Encore PR merges, then vendor + vblank.c here
 - 2026-12-16T20:10Z merged #295 (D293); filed #323 (hw A/B dd_free, needs-owner)
+- 2026-12-16T20:30Z merged #317 (D294). From now on run the sweep as tools/tc env TC_TIMEOUT=14400 ... (or TC_TIMEOUT=14400 tools/tc ...) until #322 lands
