@@ -102,6 +102,7 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Not in Encore's `tools/docker/queue.py`: it execs `docker run` with the flock fd, so releasing the lock when the container is gone would change the protocol other ports' vendored copies share.
 - **Measured** (`runtime/autopilot/runs/vita/issue-317-1/`, through the real queue): a hung client whose container was killed was freed 31.8 s after (before: still holding at 94 s); a TERM-ignoring command with `TC_TIMEOUT=5` ended rc 137; a guest NULL write and `kill -SEGV` of qemu-i386 ended rc 139 with the queue free; no false stop on `sleep 45` with `TC_STALE=10`. Host ctest 45/45 under the watcher (worker 955 s, gate 999 s); `noassets` ok.
 - **Follow-up:** the sweep runs longer than 7,200 s at `-j5`: its command needs `TC_TIMEOUT=14400` (or 0), and `docs/host-build.md` should describe the limits (#322). `tools/pc/tc` and `tools/ps4/tc` have neither limit.
+- **Done in #322:** the sweep's command is `TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest ...` (`tests/sweep/CMakeLists.txt`, `docs/whole-game-host.md`), and `docs/host-build.md` "Time limits" describes both limits. Both variables are read on the Mac, so they go in front of `tools/tc`; `tools/tc env TC_TIMEOUT=...` sets it too late and applies no limit (checked: the prefix form exits 124 at 3 s, the `env` form runs to the end).
 
 ### D295. Encore's `targets/vita/runtime/log` is vendored at the existing pin, and the `vpk_log.h` stopgap is gone (#297, after #283, 2026-12-16)
 

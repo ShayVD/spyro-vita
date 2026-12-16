@@ -210,7 +210,7 @@ Whenever the sweep moves Spyro, the camera goes with him, behind and above: left
 **The matrix (`tests/sweep`, ctest label `sweep`):** one test per row. Each skips (exit 77) without `SPYRO_SWEEP=1`, so a plain ctest takes under a second for them (`logs/run9-sweep-matrix/ctest-skip.txt`):
 
 ```bash
-tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure   # TC_TIMEOUT: docs/host-build.md, "Time limits"
 python3 tests/sweep/sweep_check.py --report build/linux32/sweep_us_owner/out.txt us_owner   # again, from the log
 ```
 
