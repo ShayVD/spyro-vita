@@ -47,7 +47,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "src/game/trace.c"
       ],
-      "agent": "ae3339bcdc64a4bba"
+      "agent": "ae3339bcdc64a4bba",
+      "reported": true
     },
     {
       "issue": 318,
