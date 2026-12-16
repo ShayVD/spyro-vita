@@ -383,6 +383,27 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "default_taken": "SDL2 2.32 curve kept in pad.c (#284)",
       "switch": "none (today's behaviour)",
       "issue": 309
+    },
+    {
+      "issue": 315,
+      "date": "2026-12-16",
+      "decision": "no crackling on hardware (D290's session build)",
+      "owner_words": "sound is fine, no crackling",
+      "switch": null
+    },
+    {
+      "issue": 308,
+      "date": "2026-12-16",
+      "decision": "Encore side in its own session (PR to ShayVD/encore main); spyro-vita side here after it merges",
+      "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
+      "switch": null
+    },
+    {
+      "issue": 313,
+      "date": "2026-12-16",
+      "decision": "as #308",
+      "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
+      "switch": null
     }
   ],
   "attempts": {
@@ -737,3 +758,4 @@ continue.
 - 2026-12-16T07:50Z shared 5, vita 8: merged #285 (D288); #302 Vita build and routes running
 - 2026-12-16T08:30Z shared 5, vita 8: merged #302 (D289; part one, 6273 -> 2990 on route H, 685 Vita3K shots identical); #310-#312 unblocked
 - 2026-12-16T11:25Z hardware session 10 (owner's yes): develop 210da0c, D290; dispatch resumed
+- 2026-12-16T12:00Z owner (relayed): #315 closed, no crackling; #309 closed, SDL curve kept; #308/#313 blocked on Encore PRs from their own sessions, then vendor Encore and finish here
