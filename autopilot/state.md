@@ -26,7 +26,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/host-build.md",
         "docs/translation-log.md"
       ],
-      "agent": "a64fa3b0a1f3f9e8e"
+      "agent": "a64fa3b0a1f3f9e8e",
+      "reported": true
     },
     {
       "issue": 285,
@@ -40,7 +41,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "cmake/platform_common.cmake",
         "src/platform/vita/CMakeLists.txt"
       ],
-      "agent": "aafbb543b5db2ec7e"
+      "agent": "aafbb543b5db2ec7e",
+      "reported": true
     },
     {
       "issue": 307,
@@ -53,7 +55,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/pad.c",
         "src/platform/vita/video.c"
       ],
-      "agent": "a43d4ff4546456822"
+      "agent": "a43d4ff4546456822",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -276,6 +279,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "target": "vita",
       "ab": "runs/vita/issue-259-2/hw/hw-session-259-2.sh: Artisans owner60 virtual vblanks vc_fast_rec 1,7,3,5,7,1,5,3 at MAX 400; Toasty real time 1 then 7; win = game ms below mode 1 by more than the two mode-1 runs spread",
       "result": "2026-11-27 hw (logs/hw-ap24*, runs/vita/issue-259-2/hw/RESULTS.md): Artisans 6600-7800 game ms mode 1 12.33/12.33, 3 11.85 (-0.48), 5 12.06 (-0.28), 7 11.71 (-0.62; heaviest window -0.79); spread 0.00. Toasty real time 1 vs 7: late per 300 8.78 vs 5.89, lod x1.00 vs x1.5 in 12000-12600 (one run each). Short of the 0.9 ms for 2x; default change is the owner's call."
+    },
+    {
+      "title": "Hardware check of #285 (held-level ring for every mixer)",
+      "expected": "no silent grains, no pushes that did not fit, no dry counts outside loads over minutes of play; mixer=3 and mixer=1",
+      "issue": 315,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "minutes of play without loads, read the audio N: lines; owner listens for crackle"
     }
   ],
   "owner_decisions": [
@@ -700,3 +712,4 @@ continue.
 - 2026-12-14T10:40Z hw: owner "when vita is free ... you install and test what you need". Balloon crash route (D283) on the Vita at 192.168.1.11: 5ca2261 crashed at vblank 7812 in the ride (logs/hw-balloon-base, dump); develop e81d4b7 reached Peace Keepers (8514) and frames=8800 (logs/hw-balloon-fix). e81d4b7 installed (eboot 7ddd7c8aa160, read back identical). The first run to the new IP uploaded the whole app, so sce_sys is now the committed assets/livearea art.
 - 2026-12-15T23:40Z shared 5, vita 8: resumed (env.sh refreshed from template, env-check ok); #302 labelled phase-8 p1 fix, scoped (Files/Done when/Notes), earlier session's WIP saved to runs/issue-302-prior and that session stood down; #276 closed (done in Encore aee773f); dispatched #302, #284; Vita3K: none
 - 2026-12-16T03:20Z shared 5, vita 8: merged #284 (D286; decisions-4.md started); filed #307, #308 (needs-owner), #309 (needs-owner, SDL stick curve kept); Vita3K now uses Cubeb audio (V3K_CONFIG) after CoreAudio crashes on every run; #302 still working
+- 2026-12-16T06:20Z shared 5, vita 8: #302 incomplete-but-useful (6273 -> 2990 clamped among several, same answers PASS) gating with intent to merge; follow-ups #310 (p1, renderers name projections), #311 (route H to the fairy + Vita3K twin), #312 (depths 4x apart); #307 and #285 done, gating (gates queued behind #302 on the locks); filed #313 (Encore G18, needs-owner), #314 (SDL audio cleanup), #315 (hardware check, needs-owner, queued in perf_candidates; no config.hw_routes so no hw key)
