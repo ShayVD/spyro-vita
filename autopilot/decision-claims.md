@@ -26,3 +26,5 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D286 #284 Vita input on Encore (2026-12-16T03:32:27Z)
 - D287 #307 Encore interface starts once in main.c (2026-12-16T07:45:02Z)
 - D288 #285 Vita audio through Encore's held-level ring (2026-12-16T08:03:33Z)
+- D289 #302 clamped point among several (2026-12-16T08:34:35Z)
+- D290 hardware session 10 (2026-12-16T11:17:10Z)

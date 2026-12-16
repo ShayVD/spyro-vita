@@ -1,0 +1,71 @@
+# Route H (#302): the pad-after script of a new game and `--tour 12` (the level-warp cheat from
+# Artisans to Dark Hollow, level 12), then Dark Hollow at 60 Hz logic, its vblanks counted from the
+# script's anchor (7,049 on the host: Dark Hollow's first play vblank is 6,933, and the pad-after
+# script starts when the tour's warp is done). Recorded in a `--step` session (tools/steer.py, --jump):
+# to the start's south hedge and along it, jumping; round the start's pool and along its north hedge
+# (y ~66,200; the camera close to the hedge across the screen); the camera turned all the way round both
+# ways; Spyro put in front of the first dragon's pedestal (47708, 64700; the hedge maze between is
+# skipped, as route S's poke does); the camera turned round both ways again (it carries him behind the
+# pedestal, beside the chest); then put on the pedestal: the dragon talk starts at +2,749 (9,798),
+# where the owner's (#302, the PAL disc, logs/hw-owner-90c3bd2-1724) began about 2,410 vblanks into
+# play. The hardware's scene: hundreds to thousands of vertices a window left ambiguous as "a clamped
+# point among several" (hedges large and close cross the 16:9 screen's edges) at the owner's 4x draw
+# distance. Used as (the owner's settings as the host has them; --vcache-every 300 for the Vita's
+# windows):
+#   spyro --disc disc/files --pad tools/oracle/pads/newgame_host.txt --tour 12 --tour-stay 300 \
+#     --pad-after tools/oracle/pads/route_dark_hollow.txt --tick60 --interp --frames 10500 --vcache \
+#     --widescreen --draw-distance 4 --log DIR/spyro.log --save DIR/save [VC_FNV=DIR/fnv.bin]
+@gs=0,level=12 +1 up
+@gs=0,level=12 +7 up+right
+@gs=0,level=12 +133 up
+@gs=0,level=12 +151 up+right
+@gs=0,level=12 +163 up
+@gs=0,level=12 +169 up+right
+@gs=0,level=12 +181 up+cross
+@gs=0,level=12 +189 up
+@gs=0,level=12 +219 up+cross
+@gs=0,level=12 +227 up
+@gs=0,level=12 +257 up+cross
+@gs=0,level=12 +265 up
+@gs=0,level=12 +295 up+cross
+@gs=0,level=12 +303 up
+@gs=0,level=12 +333 up+cross
+@gs=0,level=12 +341 up
+@gs=0,level=12 +371 up+cross
+@gs=0,level=12 +379 up
+@gs=0,level=12 +415 up+cross
+@gs=0,level=12 +421 up+left+cross
+@gs=0,level=12 +427 up+left
+@gs=0,level=12 +469 up
+@gs=0,level=12 +475 up+right
+@gs=0,level=12 +481 up+right+cross
+@gs=0,level=12 +493 up+right
+@gs=0,level=12 +499 up+left
+@gs=0,level=12 +517 up
+@gs=0,level=12 +529 up+cross
+@gs=0,level=12 +535 up+right+cross
+@gs=0,level=12 +541 up+right
+@gs=0,level=12 +553 up+right+cross
+@gs=0,level=12 +565 up+left
+@gs=0,level=12 +589 up
+@gs=0,level=12 +601 up+right
+@gs=0,level=12 +925 up
+@gs=0,level=12 +937 up+cross
+@gs=0,level=12 +949 up+right+cross
+@gs=0,level=12 +961 up+right
+@gs=0,level=12 +1009 none
+@gs=0,level=12 +1049 r1
+@gs=0,level=12 +1409 none
+@gs=0,level=12 +1449 l1
+@gs=0,level=12 +1809 none
+@gs=0,level=12 +1869 poke:80078a58=0000ba5c
+@gs=0,level=12 +1869 poke:80078a5c=0000fcbc
+@gs=0,level=12 +1869 poke:80078a60=00005208
+@gs=0,level=12 +1929 r1
+@gs=0,level=12 +2289 none
+@gs=0,level=12 +2329 l1
+@gs=0,level=12 +2689 none
+@gs=0,level=12 +2749 poke:80078a58=0000ba5c
+@gs=0,level=12 +2749 poke:80078a5c=000100a4
+@gs=0,level=12 +2749 poke:80078a60=00005208
+@gs=0,level=12 +2749 none
