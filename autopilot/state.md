@@ -20,7 +20,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/vblank.c",
         "src/platform/vita/CMakeLists.txt"
       ],
-      "agent": "a69e32d28f01d858a"
+      "agent": "a69e32d28f01d858a",
+      "reported": true
     },
     {
       "issue": 310,
@@ -48,7 +49,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "autopilot/config.json",
         "docs/host-build.md"
       ],
-      "agent": ""
+      "agent": "",
+      "reported": true
     },
     {
       "issue": 295,
@@ -760,3 +762,4 @@ continue.
 - 2026-12-16T11:25Z hardware session 10 (owner's yes): develop 210da0c, D290; dispatch resumed
 - 2026-12-16T12:00Z owner (relayed): #315 closed, no crackling; #309 closed, SDL curve kept; #308/#313 blocked on Encore PRs from their own sessions, then vendor Encore and finish here
 - 2026-12-16T13:00Z merged #314 (a line under D288); CLAUDE.md's Audio and CD line still says SDL2 audio on the Vita (the edit was refused by the permission check: left for the owner)
+- 2026-12-16T15:10Z #311 reported (route H to the fairy, Vita3K dark-hollow twin); gate running; filed #316 (--moby-dump segfault), #317 (tools/tc queue held after a guest crash), #318 (talk-end 713 invalid projections near, after #310)
