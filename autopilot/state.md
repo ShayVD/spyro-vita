@@ -52,6 +52,17 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/CMakeLists.txt"
       ],
       "agent": "aa7fe121cd0e1de7f"
+    },
+    {
+      "issue": 316,
+      "branch": "fix/316-host-moby-dump-segfaults-in-spyro-moby",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-316",
+      "started_at": "2026-12-16T21:54:41Z",
+      "last_commit_at": null,
+      "files": [
+        "src/game/trace.c"
+      ],
+      "agent": "ae3339bcdc64a4bba"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -774,3 +785,4 @@ continue.
 - 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
 - 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
 - 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+- 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
