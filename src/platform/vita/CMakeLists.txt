@@ -69,25 +69,10 @@ endif()
 # when the interface didn't start). enc_co.c isn't built (coroutines:
 # unused, and its ucontext isn't vendored). The backend logs through three vpk_log calls that video.c
 # implements into the game's own log; their header is Encore's
-# targets/vita/runtime/log/vpk_log.h once that is vendored, until then the
-# same three declarations written here.
+# targets/vita/runtime/log/vpk_log.h (vendored by #297; only the header,
+# vpk_log.c isn't built).
 set(ENCORE_CORE "${CMAKE_SOURCE_DIR}/third_party/encore/core")
 set(ENC_VITA_LOG "${ENCORE_VITA}/runtime/log")
-if(NOT EXISTS "${ENC_VITA_LOG}/vpk_log.h")
-  set(ENC_VITA_LOG "${CMAKE_CURRENT_BINARY_DIR}/encore_log")
-  file(CONFIGURE OUTPUT "${ENC_VITA_LOG}/vpk_log.h" @ONLY CONTENT [=[
-/* Written by src/platform/vita/CMakeLists.txt: the calls of Encore's
- * targets/vita/runtime/log/vpk_log.h that enc_vita.c makes (that directory
- * isn't vendored yet), with its signatures. src/platform/vita/video.c
- * defines them. */
-#ifndef VPK_LOG_H
-#define VPK_LOG_H
-int vpk_log_open(const char *path, const char *first_line);
-void vpk_log_write(const void *buf, int n);
-int vpk_log_flush(void);
-#endif
-]=])
-endif()
 add_library(encore_vita STATIC
   "${ENCORE_VITA}/encore/enc_vita.c"
   "${ENCORE_CORE}/src/enc_common.c"
