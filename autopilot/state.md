@@ -51,6 +51,19 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/gpu_gl.c"
       ],
       "agent": "ac4f14a74ed03ec0e"
+    },
+    {
+      "issue": 322,
+      "branch": "chore/322-sweep-and-host-build-docs-tc-timeout-for",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-322",
+      "started_at": "2026-12-16T20:54:08Z",
+      "last_commit_at": null,
+      "files": [
+        "tests/sweep/CMakeLists.txt",
+        "docs/host-build.md",
+        "runtime/autopilot/brief-common-r14.md"
+      ],
+      "agent": "ae350c82a6f12604c"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
