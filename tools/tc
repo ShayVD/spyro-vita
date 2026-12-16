@@ -75,7 +75,7 @@ exec timeout -k 10 -v "$t" "$@"'
 watch_client() {
   set +e
   local pid=$1 f=$2 stale=$3 v last= same=0 n
-  trap 'rm -f "$f"' EXIT
+  trap 'rm -f "$f"; exit 0' TERM HUP
   while kill -0 "$pid" 2>/dev/null; do
     sleep 1 2>/dev/null
     v=
@@ -94,6 +94,7 @@ watch_client() {
     fi
     break
   done
+  rm -f "$f"
 }
 
 cmd=("$@")
