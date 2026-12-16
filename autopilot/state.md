@@ -763,3 +763,4 @@ continue.
 - 2026-12-16T15:30Z merged #286 (D291); filed #319 (Encore G19, blocked), #320 (hw suspend/resume, needs-owner), #321 (vita.h comment)
 - 2026-12-16T19:15Z #295 and #317 reported, gating; #311 re-gate (timeout 7200) running; #317's first gate failed on its own crash-test core files in the worktree (removed, re-gated); filed #322 (sweep TC_TIMEOUT + host-build docs, after #317)
 - 2026-12-16T19:40Z merged #311 (D292); dark-hollow route baseline: runs/vita/issue-311-1/dark-hollow (develop 210da0c)
+- 2026-12-16T19:55Z #319: Encore session started (owner's yes in the parent session); keep blocked until its Encore PR merges, then vendor + vblank.c here
