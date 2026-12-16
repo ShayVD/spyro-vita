@@ -63,8 +63,11 @@ endif()
 # (enc_vita.c) and the core files it calls, as encore_vita with plain flags,
 # as Encore's own build_conformance.sh builds it (the PC's encore_pc, D247).
 # So far the game takes its video from it, in GLES mode (#283: video.c,
-# gpu_gl.c), and its input (#284: pad.c, enc_pad_read and enc_touch_read). enc_co.c isn't built (coroutines: unused, and its ucontext isn't
-# vendored). The backend logs through three vpk_log calls that video.c
+# gpu_gl.c), its input (#284: pad.c, enc_pad_read and enc_touch_read) and
+# its vblank timing (#286: vblank.c, enc_vblank_count and enc_vblank_wait;
+# vpk_vcount's include stays for vblank.c's vcount_test and its fallback
+# when the interface didn't start). enc_co.c isn't built (coroutines:
+# unused, and its ucontext isn't vendored). The backend logs through three vpk_log calls that video.c
 # implements into the game's own log; their header is Encore's
 # targets/vita/runtime/log/vpk_log.h once that is vendored, until then the
 # same three declarations written here.

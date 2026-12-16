@@ -28,3 +28,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D288 #285 Vita audio through Encore's held-level ring (2026-12-16T08:03:33Z)
 - D289 #302 clamped point among several (2026-12-16T08:34:35Z)
 - D290 hardware session 10 (2026-12-16T11:17:10Z)
+- D291 #286 vblank timing through Encore (2026-12-16T15:20:18Z)
