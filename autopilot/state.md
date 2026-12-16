@@ -11,21 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 310,
-      "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
-      "started_at": "2026-12-16T08:37:38Z",
-      "last_commit_at": null,
-      "files": [
-        "src/game/moby_hand.c",
-        "src/game/pete_render_hand.c",
-        "src/platform/common/vcache.c",
-        "docs/translation-log.md"
-      ],
-      "agent": "",
-      "reported": true
-    },
-    {
       "issue": 287,
       "branch": "refactor/287-vita-on-encore-s-platform-interface",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
@@ -52,6 +37,29 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/CMakeLists.txt"
       ],
       "agent": "aa7fe121cd0e1de7f"
+    },
+    {
+      "issue": 316,
+      "branch": "fix/316-host-moby-dump-segfaults-in-spyro-moby",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-316",
+      "started_at": "2026-12-16T21:54:41Z",
+      "last_commit_at": null,
+      "files": [
+        "src/game/trace.c"
+      ],
+      "agent": "ae3339bcdc64a4bba"
+    },
+    {
+      "issue": 318,
+      "branch": "fix/318-wobble-fix-713-invalid-projections-near",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
+      "started_at": "2026-12-16T22:18:22Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": "a78a0153ad4ef6570"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -774,3 +782,5 @@ continue.
 - 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
 - 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
 - 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+- 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
+- 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325

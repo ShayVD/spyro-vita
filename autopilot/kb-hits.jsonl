@@ -17,3 +17,5 @@
 {"date": "2026-12-16", "id": "audio-held-level-for-vblank-paced-mixer", "note": "set the shape (held-level ring for every mixer, correction in the consumer, WAV written before the ring) and showed that enc_audio_* on the Vita backend is the plain-ring anti-pattern; it also added the missing \"push that does not fit is counted\" counter.", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#285"}
 {"date": "2026-12-16", "id": "vita-vcount-16-bit-wraps", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#286"}
 {"date": "2026-12-16", "id": "vita3k-invalid-access-does-not-fail-run", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#311"}
+{"date": "2026-12-16", "id": "ps1-wobble-fix-name-screen-points-by-projection", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#310"}
+{"date": "2026-12-16", "id": "same-answers-hash-per-polygon", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#310"}
