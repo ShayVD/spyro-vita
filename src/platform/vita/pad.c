@@ -412,22 +412,16 @@ static void controls_apply(void) {
   g_port_controls.no_recentre = !g_vita_opts.cam_recentre;
 }
 
-/* Encore's platform interface is up from video.c with gpu=1 (#283); with
- * gpu=0 (SDL's renderer) the pad starts it, the same game folder. */
-static void enc_start(void) {
-  static const EncPlatformConfig cfg = {"spyro", "Spyro Vita", 0, NULL};
-  int r;
-  if (enc_platform_info())
-    return;
-  r = enc_platform_init(&cfg);
-  if (r != ENC_OK)
-    vita_log("pad: Encore's platform interface didn't start: %s", enc_error_name(r));
-}
-
+/* Encore's platform interface is up from main.c, with either renderer
+ * (#307). */
 void vita_pad_init(void) {
   EncPad p; /* only to say whether there is one: the axes take their first
                * values at the first poll, as SDL's did */
-  enc_start();
+  /* G17 (gap_ext): SDL2's joystick set both sampling modes, and
+   * sceCtrlPeekBufferPositive2 reads the extended one; Encore sets only
+   * sceCtrlSetSamplingMode. Without SDL's game controller (#307) nothing
+   * else sets it, so the PS TV's extra bytes come as before. */
+  sceCtrlSetSamplingModeExt(SCE_CTRL_MODE_ANALOG_WIDE);
   curve_init();
   if (enc_input_poll() != ENC_OK || enc_pad_read(0, &p) != ENC_OK || !p.connected)
     vita_log("pad: no game controller");
