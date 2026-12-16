@@ -47,8 +47,8 @@
 
 #include "encore/backend.h"
 
-#if ENC_PLATFORM_API != 2
-#error "this backend implements Encore platform API 2"
+#if ENC_PLATFORM_API != 4
+#error "this backend implements Encore platform API 4"
 #endif
 
 #if !SDL_VERSION_ATLEAST(3, 2, 0)
@@ -749,6 +749,7 @@ static struct {
   SDL_AudioStream *dev;
   int channels, volume, cap; /* cap: frames the queue may hold */
   int16_t scratch[4096];
+  unsigned refused, refused_frames; /* enc_audio_stats: for the life of the process */
 } A;
 
 int enc_audio_open(const EncAudioConfig *cfg) {
@@ -795,7 +796,19 @@ int enc_audio_push(const int16_t *pcm, int frames) {
     if (!SDL_PutAudioStreamData(A.dev, A.scratch, k * A.channels * 2)) break;
     done += k;
   }
+  if (done < frames) A.refused++, A.refused_frames += (unsigned)(frames - done);
   return done;
+}
+
+/* SDL's stream hides the device's grains: only the pushes are counted. EncAudioConfig.paced is taken and not acted
+ * on yet: the device's clock against the vblank's timer differs by its crystal's tens of ppm, not the Vita's ~1000,
+ * but a paced game's queue still runs dry or full after tens of minutes (a held level here is still to do). */
+int enc_audio_stats(EncAudioStats *st) {
+  if (!st) return ENC_ERR_ARG;
+  if (!A.dev) return ENC_ERR_STATE;
+  memset(st, 0, sizeof *st);
+  st->refused = A.refused, st->refused_frames = A.refused_frames;
+  return ENC_OK;
 }
 
 int enc_audio_set_volume(int percent) {
@@ -839,6 +852,8 @@ uint64_t enc_vblank_count(void) {
   if (!P.up) return 0;
   return now_us() * (uint64_t)P.vblank_hz / 1000000u;
 }
+
+uint64_t enc_vblank_peek(void) { return enc_vblank_count(); } /* the count is the clock's: any thread may read it */
 
 int enc_vblank_wait(void) {
   uint64_t next, at, now;

@@ -23,8 +23,8 @@
 
 #include "encore/backend.h"
 
-#if ENC_PLATFORM_API != 2
-#error "this backend implements Encore platform API 2"
+#if ENC_PLATFORM_API != 4
+#error "this backend implements Encore platform API 4"
 #endif
 
 #include <errno.h>
@@ -449,7 +449,7 @@ void enc_text_input_cancel(void) {
 /* ---- audio: a queue the fake speaker drains at the game's rate ------------------------------------------------- */
 
 static struct {
-  int open, channels, rate, volume;
+  int open, channels, rate, volume, dry; /* dry: it emptied and has not been fed since */
   int16_t *buf;
   int cap, head, count; /* frames */
   uint64_t played;
@@ -458,6 +458,11 @@ static struct {
   pthread_mutex_t lock;
   FILE *raw;
 } A = {0};
+/* enc_audio_stats: for the life of the process (an open clears A); under A.lock */
+static struct {
+  unsigned refused, refused_frames, underruns, grains, silent;
+  unsigned long long level_sum;
+} AS;
 
 static void *speaker(void *arg) { /* on the suspend-aware clock: it stands still, and so does the speaker */
   uint64_t start = clock_us(), consumed = 0;
@@ -465,10 +470,17 @@ static void *speaker(void *arg) { /* on the suspend-aware clock: it stands still
   while (!A.stop) {
     uint64_t due = (clock_us() - start) * (uint64_t)A.rate / 1000000u;
     pthread_mutex_lock(&A.lock);
+    if (consumed < due) { /* one wake is one grain */
+      AS.grains++, AS.level_sum += (unsigned)A.count;
+      if ((uint64_t)A.count < due - consumed) AS.silent++;
+    }
     while (consumed < due) {
       if (A.count) {
         if (A.raw) fwrite(A.buf + (size_t)A.head * A.channels, sizeof(int16_t), (size_t)A.channels, A.raw);
         A.head = (A.head + 1) % A.cap, A.count--, A.played++;
+        if (!A.count) A.dry = 1;
+      } else if (A.dry) {
+        A.dry = 0, AS.underruns++; /* it ran out with time left: an underrun (once, until it is fed again) */
       }
       consumed++; /* an empty queue is an underrun: the speaker plays silence and time moves on */
     }
@@ -513,8 +525,21 @@ int enc_audio_push(const int16_t *pcm, int frames) {
       A.buf[(size_t)at * A.channels + c] = (int16_t)((int)pcm[(size_t)i * A.channels + c] * A.volume / 100);
   }
   A.count += n;
+  if (n) A.dry = 0;
+  if (n < frames) AS.refused++, AS.refused_frames += (unsigned)(frames - n);
   pthread_mutex_unlock(&A.lock);
   return n;
+}
+
+int enc_audio_stats(EncAudioStats *st) {
+  if (!st) return ENC_ERR_ARG;
+  if (!A.open) return ENC_ERR_STATE;
+  memset(st, 0, sizeof *st); /* paced: the speaker runs on the vblank's clock, so there is nothing to correct */
+  pthread_mutex_lock(&A.lock);
+  st->refused = AS.refused, st->refused_frames = AS.refused_frames, st->underruns = AS.underruns;
+  st->grains = AS.grains, st->silent = AS.silent, st->level_sum = AS.level_sum;
+  pthread_mutex_unlock(&A.lock);
+  return ENC_OK;
 }
 
 int enc_audio_queued(void) {
@@ -582,6 +607,8 @@ uint64_t enc_vblank_count(void) {
   if (!H.up) return 0;
   return (clock_us() - H.t0) * (uint64_t)H.vblank_hz / 1000000u;
 }
+
+uint64_t enc_vblank_peek(void) { return enc_vblank_count(); } /* the count is the clock's: any thread may read it */
 
 int enc_vblank_wait(void) {
   uint64_t next, at;

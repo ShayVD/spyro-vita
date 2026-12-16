@@ -71,4 +71,13 @@ int enc_audio_ring_pull(EncAudioRing *r, short (*out)[2], int frames);
 /* held level: frames read per frame played, in parts per million from 1 */
 int enc_audio_ring_ppm(const EncAudioRing *r);
 
+/* A held-level config (rate_control 1, ENC_AUDIO_RING_MAX_FRAMES) for a producer paced by the vblank, from the
+ * frames a second the consumer plays and what to keep queued: prime = latency_ms of frames, low = 3/5 of prime,
+ * max = 441/256 (~1.72) of prime, window 16384, rise 2.0f (for 512-frame pulls).  latency_ms only raises it from
+ * spyro-vita's: below ~87 ms (and at 0) prime is 3840 frames at 44,100 (scaled to rate), whose low point covers a
+ * pull and the routine late vblanks; at 44,100 that is spyro-vita's {16384, 1, 2304, 3840, 6615, 16384, 2.0f}
+ * exactly.  prime stops at 7132 frames (max at 3/4 of the ring, so a catch-up of several vblanks still fits).
+ * enc_audio_open's backends use it for EncAudioConfig.paced. */
+void enc_audio_ring_paced_config(EncAudioRingConfig *c, int rate, int latency_ms);
+
 #endif /* ENC_AUDIO_RING_H */

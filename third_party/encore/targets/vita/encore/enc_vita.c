@@ -9,14 +9,17 @@
  *           everything (the game calls vglInit and vglSwapBuffers); core paces and keeps the aspect box.
  *   events  SUSPEND and RESUME from a power callback (a thread of its own sleeping in sceKernelDelayThreadCB),
  *           handed over at the next enc_input_poll: the app is frozen in between, so both come after the wake
- *   input   sceCtrl (analog wide), both touch panels through vpk_touch, sceMotion; no rumble (a PS TV's pads:
- *           later); text through the IME dialog, in GPU mode only (the system draws it with the GPU: core at its
- *           GXM present, vitaGL at vglSwapBuffers(GL_TRUE))
+ *   input   sceCtrl (analog wide, both sampling modes) as SDL2's Vita joystick read it (enc_vita_pad.h: Positive2,
+ *           port 1 then 0, so a PS TV DualShock's L2 / R2 / L3 / R3 and triggers come through), both touch panels
+ *           through vpk_touch, sceMotion; no rumble (a PS TV's pads: later); text through the IME dialog, in GPU
+ *           mode only (the system draws it with the GPU: core at its GXM present, vitaGL at vglSwapBuffers(GL_TRUE))
  *   audio   a BGM port at the game's rate (sceAudioOut takes 8-48 kHz there), fed from vpk_audio_ring
  *   files   ux0:data/<game>/ (DATA is the same folder: the player copies the disc image there); save/, config/,
  *           log/, cache/ inside it
  *   timing  sceKernelGetProcessTimeWide less the time spent suspended; the vblank is the display's (vpk_vcount
- *           widened) when the source runs at 60 Hz, timed otherwise
+ *           widened) when the source runs at 60 Hz, timed otherwise. Both leave a suspend out from the first
+ *           enc_vblank_count or enc_input_poll after the wake, whichever comes first (enc_vita_vblank.h, gap G19);
+ *           enc_vblank_peek reads the same count from any thread
  *
  * Status: compiled in CI with vitasdk; not yet run on a Vita (every run on hardware needs the owner's yes first).
  * API 2's GPU mode, power callback, motion and IME dialog are written from the SDK headers and samples, unproven.
@@ -40,14 +43,16 @@
 
 #include "encore/backend.h"
 #include "encore/platform.h"
+#include "enc_vita_pad.h"
+#include "enc_vita_vblank.h"
 #include "vpk_audio_out.h"
 #include "vpk_audio_ring.h"
 #include "vpk_log.h"
 #include "vpk_touch.h"
 #include "vpk_vcount.h"
 
-#if ENC_PLATFORM_API != 2
-#error "this backend implements Encore platform API 2"
+#if ENC_PLATFORM_API != 4
+#error "this backend implements Encore platform API 4"
 #endif
 
 #define FB_W 960
@@ -61,7 +66,6 @@ static struct {
   char root[128];
   EncPlatformInfo info;
   int source_hz;
-  VpkVcount vc;
   uint64_t t0;
   /* video */
   int video_open;
@@ -78,13 +82,15 @@ static struct {
   int ntouch[2];
   int motion_up;
   EncMotion motion;
-  /* suspend: the power thread counts, the game thread hands over at its poll */
+  /* suspend: the power thread counts; the game thread takes the time out at its first count or poll after the wake,
+   * and hands the events over at its poll */
   SceUID power_thread;
   volatile int power_stop, suspends, resumes;
   volatile uint64_t suspend_at, resume_at; /* raw process time */
   int seen_suspends, seen_resumes;
-  uint64_t clock_off;       /* time spent suspended: enc_time_us is the process time less this (atomic) */
-  uint64_t vbl_skip, last_vbl; /* the display's vblanks spent suspended, and the last count handed out */
+  int clock_resumes;  /* the RESUMEs clock_off has taken */
+  uint64_t clock_off; /* time spent suspended: enc_time_us is the process time less this (atomic) */
+  EncVitaVbl vbl;     /* the vblank count, less the vblanks spent suspended (enc_vita_vblank.h) */
 } V;
 
 /* ---- lifecycle ------------------------------------------------------------------------------------------------ */
@@ -107,12 +113,12 @@ static int power_cb(int notify_id, int count, int arg, void *user) {
   (void)notify_id, (void)count, (void)user;
   if (arg & SCE_POWER_CB_SYSTEM_SUSPEND) {
     V.suspend_at = sceKernelGetProcessTimeWide();
-    V.suspends++;
+    __atomic_store_n(&V.suspends, V.suspends + 1, __ATOMIC_RELEASE); /* after its time, for the game thread */
   }
   if (arg & (SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_AFTER_SYSTEM_RESUME)) {
     if (V.resumes < V.suspends) { /* one RESUME per SUSPEND, whichever bits come */
       V.resume_at = sceKernelGetProcessTimeWide();
-      V.resumes++;
+      __atomic_store_n(&V.resumes, V.resumes + 1, __ATOMIC_RELEASE);
     }
   }
   return 0;
@@ -134,6 +140,22 @@ static int power_main(SceSize args, void *argp) { /* callbacks run on the thread
 
 static uint64_t clock_off(void) { return __atomic_load_n(&V.clock_off, __ATOMIC_ACQUIRE); }
 
+static int resumes(void) { return __atomic_load_n(&V.resumes, __ATOMIC_ACQUIRE); }
+
+static uint64_t resume_gap(void) {
+  uint64_t s0 = V.suspend_at, r0 = V.resume_at;
+  return r0 > s0 ? r0 - s0 : 0;
+}
+
+/* The game thread, at its first count or poll after a wake (gap G19): the clock leaves out the time spent suspended,
+ * for each RESUME up to `upto`. The vblank count's own take follows it (enc_vita_vbl_take, or inside the count). */
+static void take_clock(int upto) {
+  while (V.clock_resumes < upto) {
+    V.clock_resumes++;
+    __atomic_store_n(&V.clock_off, clock_off() + resume_gap(), __ATOMIC_RELEASE);
+  }
+}
+
 int enc_platform_init(const EncPlatformConfig *cfg) {
   char path[192];
   if (!cfg || !cfg->game || !cfg->game[0] || strlen(cfg->game) >= sizeof V.game) return ENC_ERR_ARG;
@@ -147,6 +169,7 @@ int enc_platform_init(const EncPlatformConfig *cfg) {
   snprintf(path, sizeof path, "%s/log/%s.log", V.root, V.game);
   vpk_log_open(path, 0);
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+  sceCtrlSetSamplingModeExt(SCE_CTRL_MODE_ANALOG_WIDE); /* Positive2's extended buttons and triggers (G17) */
   vpk_touch_init();
   enc_event_reset();
   V.motion_up = sceMotionStartSampling() >= 0; /* a PS TV has no sensors */
@@ -420,18 +443,19 @@ int enc_video_gpu_present(void) {
 
 static void audio_drop(void);
 
-/* SUSPEND / RESUME as the power thread counted them: the clock and the vblank skip the gap, the audio queue goes */
+/* SUSPEND / RESUME as the power thread counted them: the clock and the vblank skip the gap (unless the game's count
+ * took it already), the audio queue goes */
 static void gather_suspends(void) {
-  while (V.seen_suspends < V.suspends || V.seen_resumes < V.resumes) {
+  while (V.seen_suspends < V.suspends || V.seen_resumes < resumes()) {
     if (V.seen_suspends < V.suspends && V.seen_suspends == V.seen_resumes) {
       V.seen_suspends++;
       audio_drop();
       enc_event_emit(ENC_EVENT_SUSPEND, 0, 0, 0);
-    } else if (V.seen_resumes < V.resumes) {
-      uint64_t s0 = V.suspend_at, r0 = V.resume_at, gap = r0 > s0 ? r0 - s0 : 0;
+    } else if (V.seen_resumes < resumes()) {
+      uint64_t gap = resume_gap();
       V.seen_resumes++;
-      __atomic_store_n(&V.clock_off, clock_off() + gap, __ATOMIC_RELEASE);
-      if (V.source_hz == 60) V.vbl_skip = vpk_vcount_widen(&V.vc, (unsigned)sceDisplayGetVcount()) - V.last_vbl;
+      take_clock(V.seen_resumes);
+      enc_vita_vbl_take(&V.vbl, (unsigned)V.seen_resumes, V.source_hz == 60, (unsigned)sceDisplayGetVcount());
       audio_drop();
       enc_event_emit(ENC_EVENT_RESUME, 0, 0, gap);
     } else
@@ -453,7 +477,7 @@ int enc_input_poll(void) {
       V.motion.time_us = enc_time_us();
     }
   }
-  if (sceCtrlPeekBufferPositive(0, &V.ctrl, 1) < 0) memset(&V.ctrl, 0, sizeof V.ctrl);
+  enc_vita_pad_sample(&V.ctrl);
   for (p = 0; p < 2; p++) {
     int n = vpk_touch_read(p == ENC_TOUCH_FRONT ? VPK_TOUCH_FRONT : VPK_TOUCH_BACK, V.touch[p], VPK_TOUCH_MAX);
     V.ntouch[p] = n > 0 ? n : 0;
@@ -461,23 +485,11 @@ int enc_input_poll(void) {
   return ENC_OK;
 }
 
-static int16_t stick(unsigned char v) { return (int16_t)(((int)v - 128) * 256); }
-
 int enc_pad_read(int port, EncPad *pad) {
-  static const struct { unsigned sce, enc; } map[] = {
-      {SCE_CTRL_UP, ENC_BTN_UP},          {SCE_CTRL_DOWN, ENC_BTN_DOWN},     {SCE_CTRL_LEFT, ENC_BTN_LEFT},
-      {SCE_CTRL_RIGHT, ENC_BTN_RIGHT},    {SCE_CTRL_CROSS, ENC_BTN_SOUTH},   {SCE_CTRL_CIRCLE, ENC_BTN_EAST},
-      {SCE_CTRL_SQUARE, ENC_BTN_WEST},    {SCE_CTRL_TRIANGLE, ENC_BTN_NORTH}, {SCE_CTRL_LTRIGGER, ENC_BTN_L1},
-      {SCE_CTRL_RTRIGGER, ENC_BTN_R1},    {SCE_CTRL_START, ENC_BTN_START},   {SCE_CTRL_SELECT, ENC_BTN_SELECT}};
-  unsigned i;
   if (!pad || port < 0 || port > 0) return ENC_ERR_ARG; /* one pad (a PS TV's extra pads: later) */
-  memset(pad, 0, sizeof *pad);
-  for (i = 0; i < sizeof map / sizeof map[0]; i++)
-    if (V.ctrl.buttons & map[i].sce) pad->buttons |= map[i].enc;
-  pad->lx = stick(V.ctrl.lx), pad->ly = stick(V.ctrl.ly);
-  pad->rx = stick(V.ctrl.rx), pad->ry = stick(V.ctrl.ry);
-  pad->connected = 1;
-  /* L2 / R2 / L3 / R3 and the menu come from the rear panel, by the game's own split (vpk_touch_quarters) */
+  enc_vita_pad_map(&V.ctrl, pad);
+  /* a handheld has no L2 / R2 / L3 / R3: a game takes them from the rear panel (vpk_touch_quarters); a PS TV
+   * DualShock's are its own. The menu is the port's own. */
   return ENC_OK;
 }
 
@@ -623,6 +635,8 @@ static void ime_draw(int buffer) {
 static VpkAudioRing ring;
 static VpkAudioOut out;
 static int audio_open, audio_channels, audio_port, audio_rate; /* audio_port: the port and its thread, kept after a close */
+static int audio_paced, audio_latency;                         /* the ring's mode, set by the first open */
+static unsigned audio_refused, audio_refused_frames;           /* the producer's (enc_audio_stats) */
 
 int enc_audio_open(const EncAudioConfig *cfg) {
   VpkAudioRingConfig rc;
@@ -630,16 +644,21 @@ int enc_audio_open(const EncAudioConfig *cfg) {
   if (!V.up) return ENC_ERR_STATE;
   if (!cfg || cfg->rate < 8000 || cfg->rate > 48000 || cfg->channels < 1 || cfg->channels > 2) return ENC_ERR_ARG;
   if (audio_open) return ENC_ERR_STATE;
-  if (audio_port) { /* reopened: the port from the first open, at its rate */
-    if (cfg->rate != audio_rate) return ENC_ERR_UNSUPPORTED;
+  if (audio_port) { /* reopened: the port from the first open, at its rate, and its ring in the same mode */
+    if (cfg->rate != audio_rate || !cfg->paced != !audio_paced) return ENC_ERR_UNSUPPORTED;
+    if (audio_paced && cfg->latency_ms != audio_latency) return ENC_ERR_UNSUPPORTED;
     vpk_audio_ring_clear(&ring);
     vpk_audio_out_volume(&out, 100);
     audio_channels = cfg->channels;
     audio_open = 1;
     return ENC_OK;
   }
-  memset(&rc, 0, sizeof rc);
-  rc.frames = 8192;
+  if (cfg->paced) { /* a producer paced by the vblank: the held level (kb audio-held-level-for-vblank-paced-mixer) */
+    enc_audio_ring_paced_config(&rc, cfg->rate, cfg->latency_ms);
+  } else {
+    memset(&rc, 0, sizeof rc);
+    rc.frames = 8192;
+  }
   vpk_audio_ring_init(&ring, &rc);
   memset(&oc, 0, sizeof oc);
   oc.port_type = SCE_AUDIO_OUT_PORT_TYPE_BGM; /* the BGM port takes the game's rate */
@@ -657,15 +676,14 @@ int enc_audio_open(const EncAudioConfig *cfg) {
   }
   audio_channels = cfg->channels;
   audio_port = 1, audio_rate = cfg->rate;
+  audio_paced = cfg->paced != 0, audio_latency = cfg->latency_ms;
   audio_open = 1;
   return ENC_OK;
 }
 
-int enc_audio_push(const int16_t *pcm, int frames) {
+static int audio_push(const int16_t *pcm, int frames) {
   short st[256][2];
   int done = 0;
-  if (!audio_open) return ENC_ERR_STATE;
-  if (frames < 0 || (frames && !pcm)) return ENC_ERR_ARG;
   if (audio_channels == 2) return vpk_audio_ring_push(&ring, pcm, frames);
   while (done < frames) { /* mono: doubled into stereo a chunk at a time */
     int i, n = frames - done < 256 ? frames - done : 256, got;
@@ -675,6 +693,34 @@ int enc_audio_push(const int16_t *pcm, int frames) {
     if (got < n) break;
   }
   return done;
+}
+
+int enc_audio_push(const int16_t *pcm, int frames) {
+  int done;
+  if (!audio_open) return ENC_ERR_STATE;
+  if (frames < 0 || (frames && !pcm)) return ENC_ERR_ARG;
+  done = audio_push(pcm, frames);
+  if (done < frames) { /* never waited on: counted */
+    audio_refused++;
+    audio_refused_frames += (unsigned)(frames - done);
+  }
+  return done;
+}
+
+int enc_audio_stats(EncAudioStats *st) {
+  if (!st) return ENC_ERR_ARG;
+  if (!audio_open) return ENC_ERR_STATE;
+  memset(st, 0, sizeof *st);
+  st->paced = audio_paced;
+  st->refused = audio_refused, st->refused_frames = audio_refused_frames;
+  st->underruns = ring.underruns, st->grains = ring.grains, st->silent = ring.silent;
+  st->trims = ring.trims, st->trimmed = ring.trimmed, st->level_sum = ring.level_sum;
+  if (audio_paced) {
+    st->low = (int)ring.low;
+    st->play_ppm = (int)(ring.rate * 1e6f);
+    st->clock_ppm = vpk_audio_ring_ppm(&ring);
+  }
+  return ENC_OK;
 }
 
 int enc_audio_queued(void) { return audio_open ? (int)vpk_audio_ring_level(&ring) : ENC_ERR_STATE; }
@@ -724,13 +770,26 @@ void enc_sleep_us(uint64_t us) {
   }
 }
 
+static uint64_t timed_count(void) { return (enc_time_us() - V.t0) * (uint64_t)V.source_hz / 1000000u; }
+
 uint64_t enc_vblank_count(void) {
+  int r;
   if (!V.up) return 0;
-  if (V.source_hz == 60)
-    V.last_vbl = vpk_vcount_widen(&V.vc, (unsigned)sceDisplayGetVcount()) - V.vbl_skip;
-  else
-    V.last_vbl = (enc_time_us() - V.t0) * (uint64_t)V.source_hz / 1000000u;
-  return V.last_vbl;
+  r = resumes();
+  take_clock(r); /* a wake the poll has not seen yet (G19); the count takes the vblanks' part */
+  if (V.source_hz == 60) return enc_vita_vbl_count(&V.vbl, (unsigned)r, (unsigned)sceDisplayGetVcount());
+  return enc_vita_vbl_timed(&V.vbl, (unsigned)r, timed_count());
+}
+
+static unsigned display_vcount(void) { return (unsigned)sceDisplayGetVcount(); }
+static unsigned resumes_u(void) { return (unsigned)resumes(); }
+
+uint64_t enc_vblank_peek(void) {
+  uint64_t last;
+  if (!V.up) return 0;
+  if (V.source_hz == 60) return enc_vita_vbl_peek(&V.vbl, display_vcount, resumes_u);
+  /* timed: the clock, unless a wake has come that the game thread has not taken (its clock_off is not yet off) */
+  return enc_vita_vbl_pending(&V.vbl, resumes_u(), &last) ? last : timed_count();
 }
 
 int enc_vblank_wait(void) {

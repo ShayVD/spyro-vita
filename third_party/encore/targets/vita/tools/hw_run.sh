@@ -40,7 +40,9 @@
 # ~/.cache/vita-port-kit) holding the run's PID makes a second run wait (up to HW_LOCK_WAIT seconds, default
 # 1800; then "hw_run: NOT RUN: ..." in hw-run.txt, exit 1). hw_ftp.py refuses to work for anyone else while
 # the lock is held; the runner's own calls pass (HW_LOCK_HELD). Run the script in the foreground. Exit status
-# 0 only when the run ended at frames= (and, with HW_KEEP_APP=1, the eboot.bin went back).
+# 0 only when the run ended at frames= (and, with HW_KEEP_APP=1, the eboot.bin went back); 4 (NOT ANSWERING in
+# hw-run.txt) when the Vita's command port or its FTP did not answer before anything was done: a script of runs
+# stops there (autopilot.py hw-plan's does).
 set -euo pipefail
 kit=$(cd "$(dirname "$0")" && pwd)
 : "${HW_GAME:?set HW_GAME to the hw.game file of the game (targets/vita/tools/hw.game.example)}"
@@ -299,7 +301,11 @@ if [ -n "$put_file" ]; then # FILE's eboot.bin, checked before waiting for the V
   [ -s "$tmp/put.bin" ] || { say "no eboot.bin in $put_file"; exit 1; }
 fi
 pid_lock
-help=$(v cmd help) || { say "no reply on $VITA_IP:${VITA_CMD_PORT:-1338}: is the Vita awake, with vitacompanion loaded? (tools/vita/hw_check.sh)"; exit 1; }
+# The console must answer on both ports before anything else: exit 4 (NOT ANSWERING) when it doesn't, so a
+# session script stops at the first such run instead of timing out on every one (crash-recomp 0.8.6: the command
+# port answered, FTP timed out, eight runs and the install each waited out their timeouts).
+help=$(v cmd help) || { say "NOT ANSWERING: no reply on $VITA_IP:${VITA_CMD_PORT:-1338}: is the Vita awake, with vitacompanion loaded? (tools/vita/hw_check.sh)"; exit 4; }
+v ls ux0: > /dev/null 2>&1 || { say "NOT ANSWERING: the command port replied but FTP on $VITA_IP:${VITA_FTP_PORT:-1337} did not: restart vitacompanion (or the Vita) and check with tools/vita/hw_check.sh"; exit 4; }
 has() { awk -v c="$1" '$1 == c { f = 1 } END { exit !f }' <<< "$help"; }
 if has quit; then quit="quit"; elif has kill; then quit="kill"; else
   say "vitacompanion's help has neither quit nor kill: it needs 1.05 or later"; say "$help"; exit 1

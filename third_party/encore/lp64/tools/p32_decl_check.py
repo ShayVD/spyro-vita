@@ -86,13 +86,13 @@ def all_units(build, skip):
             if not fn.endswith(".c") or fn in have or any(x.search(fn) for x in skip):
                 continue
             args = shlex.split(e["command"]) if "command" in e else list(e["arguments"])
-            new, skip = [], 0
+            new, drop = [], 0  # not `skip`: that is the --skip list, read again for the next unit
             for a in args:
-                if skip:
-                    skip -= 1
+                if drop:
+                    drop -= 1
                     continue
                 if a in ("-o", "-MF", "-MT", "-MQ"):
-                    skip = 1
+                    drop = 1
                     continue
                 if a in ("-c", "-MD", "-MMD") or a.startswith("-g"):
                     continue

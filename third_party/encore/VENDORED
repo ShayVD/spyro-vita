@@ -1,5 +1,5 @@
 # Encore (formerly vita-port-kit), vendored by tools/vendor.sh: do not edit these files here; change Encore and re-vendor.
-commit d265f963afa2fb0f742773792b22193efe1044fb
+commit c51130fc738c9fd78d9acde1f71287ae9eefe40d
 path lp64/runtime/low_image
 path targets/pc/runtime/winposix
 path core
