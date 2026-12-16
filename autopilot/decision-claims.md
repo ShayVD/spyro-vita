@@ -32,3 +32,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D292 #311 route H to the fairy, Vita3K dark-hollow (2026-12-16T19:18:37Z)
 - D293 #295 dd_free key (2026-12-16T20:22:08Z)
 - D294 #317 tools/tc time limit and heartbeat watcher (2026-12-16T20:51:45Z)
+- D295 #297 vendor Encore's runtime/log at the pin (2026-12-16T21:32:41Z)
