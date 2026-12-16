@@ -41,20 +41,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": "ac4f14a74ed03ec0e"
     },
     {
-      "issue": 322,
-      "branch": "chore/322-sweep-and-host-build-docs-tc-timeout-for",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-322",
-      "started_at": "2026-12-16T20:54:08Z",
-      "last_commit_at": null,
-      "files": [
-        "tests/sweep/CMakeLists.txt",
-        "docs/host-build.md",
-        "runtime/autopilot/brief-common-r14.md"
-      ],
-      "agent": "ae350c82a6f12604c",
-      "reported": true
-    },
-    {
       "issue": 308,
       "branch": "chore/308-encore-the-vita-input-backend-reads",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-308",
@@ -787,3 +773,4 @@ continue.
 - 2026-12-16T21:00Z Encore #163/#164/#165 merged (main c51130f); #308/#313/#319 unblocked: #308 also moves the Encore pin d265f963 -> c51130f (after #297), then #313 and #319. Parent session is building develop in MAIN for a --put-eboot (owner's yes there)
 - 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
 - 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
+- 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
