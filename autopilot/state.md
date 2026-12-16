@@ -40,18 +40,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": "aa7fe121cd0e1de7f"
     },
     {
-      "issue": 316,
-      "branch": "fix/316-host-moby-dump-segfaults-in-spyro-moby",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-316",
-      "started_at": "2026-12-16T21:54:41Z",
-      "last_commit_at": null,
-      "files": [
-        "src/game/trace.c"
-      ],
-      "agent": "ae3339bcdc64a4bba",
-      "reported": true
-    },
-    {
       "issue": 318,
       "branch": "fix/318-wobble-fix-713-invalid-projections-near",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
@@ -786,3 +774,4 @@ continue.
 - 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
 - 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
 - 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
+- 2026-12-16T23:30Z merged #316 (trace.c moby dump in a dragon talk; no decision)
