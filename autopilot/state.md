@@ -28,6 +28,30 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a64fa3b0a1f3f9e8e",
       "reported": true
+    },
+    {
+      "issue": 286,
+      "branch": "refactor/286-vita-on-encore-s-platform-interface",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-286",
+      "started_at": "2026-12-16T08:05:53Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/vblank.c",
+        "src/platform/vita/CMakeLists.txt"
+      ],
+      "agent": "a69e32d28f01d858a"
+    },
+    {
+      "issue": 314,
+      "branch": "chore/314-vita-drop-sdl-init-audio-and-sdl-audio",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-314",
+      "started_at": "2026-12-16T08:05:56Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/vita/vita.h"
+      ],
+      "agent": "a19d5b7530b4e7eff"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
