@@ -6,8 +6,8 @@
  * and the raw sectors libcd passed, read on the game thread). The mixer
  * thread replays the packets in order with its own copies of the voices,
  * which keep the ADPCM decoder state, and hands each vblank's samples to
- * psx_audio_out (SDL2 queue, audio.wav). The XA FIFO (xa.c) is only touched
- * there.
+ * psx_audio_out (audio.wav, then Encore's held-level ring for sceAudioOut:
+ * audio.c, #285). The XA FIFO (xa.c) is only touched there.
  *
  * Nothing the game reads comes from the mixer thread, and the mixer reads
  * only its packets and SPU RAM; SPU RAM writes (SpuWrite, SpuInit) wait for
@@ -20,8 +20,8 @@
  * psx_spu_mix_native from SPU RAM decoded to PCM where first played, with each XA
  * sector's PCM decoded on the read-ahead thread where it has it (the packet
  * holds the window's PCM, pinned until the mix has pushed it, and the raw
- * sector in case its history isn't the stream's), and out through
- * sceAudioOut (audio.c). The same samples as mixer=1. */
+ * sector in case its history isn't the stream's). The same samples as
+ * mixer=1, out the same way (audio.c). */
 #include "vita.h"
 #include "watchdog.h"
 #include "psx_cd.h"
@@ -334,7 +334,7 @@ static void cpu_report(int vblank) {
     vita_log("mixer %d: core 1 CPU per vblank (runClocks): mixer %u.%03u ms, xa read-ahead "
              "%u.%03u ms, audio out %u.%03u ms%s",
              vblank, d[0] / 100000, d[0] / 100 % 1000, d[1] / 100000, d[1] / 100 % 1000,
-             d[2] / 100000, d[2] / 100 % 1000, th[2] > 0 ? "" : " (SDL2's audio thread isn't counted)");
+             d[2] / 100000, d[2] / 100 % 1000, th[2] > 0 ? "" : " (no audio out thread)");
   }
   v0 = vblank;
   memcpy(t0, t, sizeof t0);
@@ -345,8 +345,7 @@ void vita_mixer_report(int vblank) {
   uint64_t us = s_mix_us;
   if (s_running)
     cpu_report(vblank);
-  if (s_native)
-    vita_audio_report(vblank); /* also the ring's dry, cut and short counts below */
+  vita_audio_report(vblank); /* also the ring's dry, cut and short counts below (#285: every mixer) */
   if (!n)
     return;
   vita_log("mixer %d: %u vblanks mixed, %u.%02u ms each, worst %u.%02u ms; game thread "
@@ -363,13 +362,12 @@ void vita_mixer_report(int vblank) {
              vblank, st->hits[0], st->hits[1], st->misses, s_xa_pcm, s_xa_raw, s_writes,
              (unsigned)(s_write_us / 1000), (unsigned)(s_write_us % 1000 / 10), st->written,
              g_vita_audio_short);
-    g_vita_audio_short = 0;
     memset(st, 0, sizeof *st);
     s_xa_pcm = s_xa_raw = 0;
   }
   s_writes = 0;
   s_write_us = 0;
-  g_vita_audio_dry = g_vita_audio_cleared = 0;
+  g_vita_audio_dry = g_vita_audio_cleared = g_vita_audio_short = 0;
   s_mix_us = 0;
   s_mix_worst = 0;
   s_mixes = 0;
