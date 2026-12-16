@@ -24,3 +24,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D284 patch series: bogus mid-file 'No newline' markers broke noble's GNU patch 2.7.6-7ubuntu0.24.04.1 (PS4 fpkg CI); markers dropped, PAL 0005 regenerated (2026-12-13T14:11:42Z)
 - D285 transition sweep (tests/sweep, --sweep) (2026-12-14T15:17:30Z)
 - D286 #284 Vita input on Encore (2026-12-16T03:32:27Z)
+- D287 #307 Encore interface starts once in main.c (2026-12-16T07:45:02Z)
