@@ -62,7 +62,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "tools/tc"
       ],
-      "agent": "a0d39a8a8e93df475"
+      "agent": "a0d39a8a8e93df475",
+      "reported": true
     },
     {
       "issue": 297,
@@ -775,3 +776,4 @@ continue.
 - 2026-12-16T13:00Z merged #314 (a line under D288); CLAUDE.md's Audio and CD line still says SDL2 audio on the Vita (the edit was refused by the permission check: left for the owner)
 - 2026-12-16T15:10Z #311 reported (route H to the fairy, Vita3K dark-hollow twin); gate running; filed #316 (--moby-dump segfault), #317 (tools/tc queue held after a guest crash), #318 (talk-end 713 invalid projections near, after #310)
 - 2026-12-16T15:30Z merged #286 (D291); filed #319 (Encore G19, blocked), #320 (hw suspend/resume, needs-owner), #321 (vita.h comment)
+- 2026-12-16T19:15Z #295 and #317 reported, gating; #311 re-gate (timeout 7200) running; #317's first gate failed on its own crash-test core files in the worktree (removed, re-gated); filed #322 (sweep TC_TIMEOUT + host-build docs, after #317)
