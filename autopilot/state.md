@@ -771,3 +771,4 @@ continue.
 - 2026-12-16T20:10Z merged #295 (D293); filed #323 (hw A/B dd_free, needs-owner)
 - 2026-12-16T20:30Z merged #317 (D294). From now on run the sweep as tools/tc env TC_TIMEOUT=14400 ... (or TC_TIMEOUT=14400 tools/tc ...) until #322 lands
 - 2026-12-16T20:50Z #322 reported, gating; brief-common-r14.md's sweep line now TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ...; after #322 merges, apply runs/vita/issue-322-1/whole-game-host-sweep.patch on develop (docs/whole-game-host.md:213)
+- 2026-12-16T21:00Z Encore #163/#164/#165 merged (main c51130f); #308/#313/#319 unblocked: #308 also moves the Encore pin d265f963 -> c51130f (after #297), then #313 and #319. Parent session is building develop in MAIN for a --put-eboot (owner's yes there)
