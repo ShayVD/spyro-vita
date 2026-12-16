@@ -47,6 +47,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/CMakeLists.txt"
       ],
       "agent": "aab1abcb21de996fd"
+    },
+    {
+      "issue": 287,
+      "branch": "refactor/287-vita-on-encore-s-platform-interface",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
+      "started_at": "2026-12-16T20:24:54Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/vita/log.c",
+        "src/platform/vita/savestate_vita.c",
+        "src/platform/vita/audio.c",
+        "src/platform/vita/gpu_gl.c"
+      ],
+      "agent": "ac4f14a74ed03ec0e"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
