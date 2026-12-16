@@ -14,7 +14,16 @@
 #    catch the broken rule in the balloon rides.
 # Long (20-60 min each under qemu) and opt-in: label "sweep", and each test
 # skips unless SPYRO_SWEEP=1 is in its environment:
-#   tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+#   TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+# TC_TIMEOUT: tools/tc stops its command after 7,200 s by default (D294, #317),
+# and with -j5 the rows run side by side for up to their 3 h TIMEOUT below, so
+# the whole run can pass 2 h and would be cut off (exit 124). 14,400 s is the
+# rows' 3 h plus an hour; with fewer -j than rows they run in turns, so allow
+# for that (or TC_TIMEOUT=0, no limit). It goes before tools/tc, on the Mac:
+# tools/tc reads it there to set the container's limit, and `tools/tc env
+# TC_TIMEOUT=...` would set it only inside, too late (docs/host-build.md,
+# "Time limits"). SPYRO_SWEEP=1 is the other way round: tools/tc passes no
+# environment into the container, so it goes through `env`.
 if(NOT TARGET spyro OR NOT EXISTS "${CMAKE_SOURCE_DIR}/disc/files/manifest.json")
   return()
 endif()
