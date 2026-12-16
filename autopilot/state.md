@@ -11,25 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 302,
-      "branch": "fix/302-wobble-fix-on-hardware-thousands-of",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-302",
-      "started_at": "2026-12-15T23:19:54Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/linux32/host.h",
-        "src/platform/linux32/main.c",
-        "src/platform/linux32/vblank.c",
-        "tools/oracle/pads/route_dark_hollow.txt",
-        "tests/vcache/",
-        "docs/host-build.md",
-        "docs/translation-log.md"
-      ],
-      "agent": "a64fa3b0a1f3f9e8e",
-      "reported": true
-    },
-    {
       "issue": 286,
       "branch": "refactor/286-vita-on-encore-s-platform-interface",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-286",
@@ -710,3 +691,4 @@ continue.
 - 2026-12-16T06:20Z shared 5, vita 8: #302 incomplete-but-useful (6273 -> 2990 clamped among several, same answers PASS) gating with intent to merge; follow-ups #310 (p1, renderers name projections), #311 (route H to the fairy + Vita3K twin), #312 (depths 4x apart); #307 and #285 done, gating (gates queued behind #302 on the locks); filed #313 (Encore G18, needs-owner), #314 (SDL audio cleanup), #315 (hardware check, needs-owner, queued in perf_candidates; no config.hw_routes so no hw key)
 - 2026-12-16T07:30Z shared 5, vita 8: merged #307 (D287); #302 gate scripted PASS (tests 2978 s), its Vita build and routes pending; #285 gate queued; kb hits recorded for #307, #302, #285 (from their reports)
 - 2026-12-16T07:50Z shared 5, vita 8: merged #285 (D288); #302 Vita build and routes running
+- 2026-12-16T08:30Z shared 5, vita 8: merged #302 (D289; part one, 6273 -> 2990 on route H, 685 Vita3K shots identical); #310-#312 unblocked
