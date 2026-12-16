@@ -18,3 +18,4 @@ path lp64/cmake
 path targets/pc/cmake
 path targets/pc/macos
 path targets/pc/tools
+path targets/vita/runtime/log
