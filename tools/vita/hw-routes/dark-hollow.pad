@@ -5,7 +5,10 @@
 # anchor is 116 vblanks after Dark Hollow's first play vblank on the host too: 7,049 and 6,933). Its pokes,
 # which a Vita pad script can't hold, are the route's poke=V:ADDR=VALUE config lines at the same vblanks:
 # Spyro put in front of the first dragon's pedestal at 8,525, on it at 9,405 (the dragon talk), and back in
-# front of it at 10,756, after the talk, for the fairy's cutscene (gamestate 11). Absolute vblanks: with virtual
+# front of it at 10,756, after the talk (9,406 to 10,628, as route H's +2,750 to +3,972), for the fairy's
+# cutscene (gamestate 11) from 10,773 (route H's +4,117); the run ends in its menu at 11,100. Its window at
+# 10,800 holds the talk's end and the fairy, as the owner's at 8,100 (#302's hw-owner-90c3bd2-1724): 713
+# vertices left ambiguous as "an invalid projection near" (the owner's 776). Absolute vblanks: with virtual
 # vblanks (no REALTIME=1) every run plays the same. In Vita3K (the autopilot's route, at the owner's settings of
 # #302: widescreen=1 interp=4 draw_distance=400 persp=1 subpixel=1):
 #   PAD=$PWD/tools/vita/hw-routes/dark-hollow.pad VPK=... HW_GAME=$PWD/tools/vita/hw.game \
