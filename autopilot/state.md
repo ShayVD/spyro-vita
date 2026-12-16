@@ -27,6 +27,33 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "agent": "a64fa3b0a1f3f9e8e"
+    },
+    {
+      "issue": 285,
+      "branch": "refactor/285-vita-on-encore-s-platform-interface",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-285",
+      "started_at": "2026-12-16T03:38:34Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/audio.c",
+        "src/platform/vita/mixer.c",
+        "cmake/platform_common.cmake",
+        "src/platform/vita/CMakeLists.txt"
+      ],
+      "agent": "aafbb543b5db2ec7e"
+    },
+    {
+      "issue": 307,
+      "branch": "refactor/307-vita-read-panel-wait-through-encore-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-307",
+      "started_at": "2026-12-16T03:38:34Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/vita/pad.c",
+        "src/platform/vita/video.c"
+      ],
+      "agent": "a43d4ff4546456822"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
