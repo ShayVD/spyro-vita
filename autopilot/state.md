@@ -189,6 +189,18 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       },
       "result": "D290: Artisans clamped among several 971->471, game 12.33->11.70 ms; boot/pad via Encore ok; audio 0 pushes lost, 0 dry in 18000 vblanks; Dark Hollow hedges, SELECT+START, crackle left to the owner",
       "owner_yes": "yes, run the Vita checks on develop's build"
+    },
+    {
+      "target": "vita",
+      "date": "2026-12-16",
+      "vpk": "runtime/autopilot/artifacts/vita/1f9b635.vpk",
+      "sha1": "870ba7e1aaa4",
+      "eboot_sha1": "b8b9d6ca552c258153f8114e5e41ff41ea60cd48",
+      "commit": "1f9b635",
+      "runs": "put-eboot only (logs/hw-put-1f9b635/), no routes; run by the parent session local_a25042ef",
+      "fps": null,
+      "result": "develop 1f9b635 (1237509 + #317, tools only) installed as the Vita eboot: READBACK IDENTICAL; sce_sys unchanged; lock released",
+      "owner_yes": "put the latest version on the vita (typed in the parent session, ~21:20Z)"
     }
   ],
   "perf_candidates": [
@@ -772,3 +784,4 @@ continue.
 - 2026-12-16T20:30Z merged #317 (D294). From now on run the sweep as tools/tc env TC_TIMEOUT=14400 ... (or TC_TIMEOUT=14400 tools/tc ...) until #322 lands
 - 2026-12-16T20:50Z #322 reported, gating; brief-common-r14.md's sweep line now TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ...; after #322 merges, apply runs/vita/issue-322-1/whole-game-host-sweep.patch on develop (docs/whole-game-host.md:213)
 - 2026-12-16T21:00Z Encore #163/#164/#165 merged (main c51130f); #308/#313/#319 unblocked: #308 also moves the Encore pin d265f963 -> c51130f (after #297), then #313 and #319. Parent session is building develop in MAIN for a --put-eboot (owner's yes there)
+- 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
