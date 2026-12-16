@@ -32,7 +32,36 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/main.c",
         "src/platform/vita/vita.h"
       ],
-      "agent": "a19d5b7530b4e7eff"
+      "agent": "a19d5b7530b4e7eff",
+      "reported": true
+    },
+    {
+      "issue": 310,
+      "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
+      "started_at": "2026-12-16T08:37:38Z",
+      "last_commit_at": null,
+      "files": [
+        "src/game/moby_hand.c",
+        "src/game/pete_render_hand.c",
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": ""
+    },
+    {
+      "issue": 311,
+      "branch": "test/311-extend-dark-hollow-route-h-to-the-fairy",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-311",
+      "started_at": "2026-12-16T08:37:45Z",
+      "last_commit_at": null,
+      "files": [
+        "tools/oracle/pads/route_dark_hollow.txt",
+        "tools/vita/hw-routes/dark-hollow.pad",
+        "autopilot/config.json",
+        "docs/host-build.md"
+      ],
+      "agent": ""
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -372,7 +401,13 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": null,
+  "hardware_pending": {
+    "target": "vita",
+    "since": "2026-12-16T10:03:42Z",
+    "commit": "210da0c498b8d55618107cdd74e806e0ec8ee4a1",
+    "step": "build",
+    "owner_yes": "yes, run the Vita checks on develop's build"
+  },
   "job": null,
   "batch": null,
   "lanes": [
