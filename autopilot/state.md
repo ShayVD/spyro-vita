@@ -53,6 +53,19 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "ae350c82a6f12604c",
       "reported": true
+    },
+    {
+      "issue": 308,
+      "branch": "chore/308-encore-the-vita-input-backend-reads",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-308",
+      "started_at": "2026-12-16T21:35:34Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/pad.c",
+        "third_party/encore/",
+        "src/platform/vita/CMakeLists.txt"
+      ],
+      "agent": "aa7fe121cd0e1de7f"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
