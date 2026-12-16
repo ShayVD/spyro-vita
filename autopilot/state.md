@@ -25,20 +25,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": ""
     },
     {
-      "issue": 295,
-      "branch": "perf/295-add-the-dd-free-dd-free-key-for-271-s",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-295",
-      "started_at": "2026-12-16T12:55:47Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/main.c",
-        "src/platform/linux32/main.c",
-        "src/platform/linux32/vblank.c"
-      ],
-      "agent": "a981c2c64c06da3a0",
-      "reported": true
-    },
-    {
       "issue": 317,
       "branch": "chore/317-tools-tc-a-guest-crash-can-leave-the",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-317",
@@ -764,3 +750,4 @@ continue.
 - 2026-12-16T19:15Z #295 and #317 reported, gating; #311 re-gate (timeout 7200) running; #317's first gate failed on its own crash-test core files in the worktree (removed, re-gated); filed #322 (sweep TC_TIMEOUT + host-build docs, after #317)
 - 2026-12-16T19:40Z merged #311 (D292); dark-hollow route baseline: runs/vita/issue-311-1/dark-hollow (develop 210da0c)
 - 2026-12-16T19:55Z #319: Encore session started (owner's yes in the parent session); keep blocked until its Encore PR merges, then vendor + vblank.c here
+- 2026-12-16T20:10Z merged #295 (D293); filed #323 (hw A/B dd_free, needs-owner)
