@@ -9,7 +9,39 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 302,
+      "branch": "fix/302-wobble-fix-on-hardware-thousands-of",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-302",
+      "started_at": "2026-12-15T23:19:54Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/linux32/host.h",
+        "src/platform/linux32/main.c",
+        "src/platform/linux32/vblank.c",
+        "tools/oracle/pads/route_dark_hollow.txt",
+        "tests/vcache/",
+        "docs/host-build.md",
+        "docs/translation-log.md"
+      ],
+      "agent": "a64fa3b0a1f3f9e8e"
+    },
+    {
+      "issue": 284,
+      "branch": "refactor/284-vita-on-encore-s-platform-interface",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-284",
+      "started_at": "2026-12-15T23:19:54Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/pad.c",
+        "src/platform/vita/menu.c",
+        "src/platform/vita/CMakeLists.txt"
+      ],
+      "agent": "a7313ff288604e62e"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -646,3 +678,4 @@ continue.
 - 2026-11-27T15:52Z hw: the owner asked for the newest game on the Vita; put-eboot of develop 4c8ab8b (VPK 2e5669d874c1, eboot b2fa484aa22a, read back identical; sce_sys unchanged). No route run.
 - 2026-11-27T20:05Z hw: the owner asked for the fixed build on the Vita; put-eboot of develop 5ca2261 (#301 merged; VPK 8179f9ddcabc, eboot 52f2edc4798f, read back identical; LiveArea left as installed). No route run.
 - 2026-12-14T10:40Z hw: owner "when vita is free ... you install and test what you need". Balloon crash route (D283) on the Vita at 192.168.1.11: 5ca2261 crashed at vblank 7812 in the ride (logs/hw-balloon-base, dump); develop e81d4b7 reached Peace Keepers (8514) and frames=8800 (logs/hw-balloon-fix). e81d4b7 installed (eboot 7ddd7c8aa160, read back identical). The first run to the new IP uploaded the whole app, so sce_sys is now the committed assets/livearea art.
+- 2026-12-15T23:40Z shared 5, vita 8: resumed (env.sh refreshed from template, env-check ok); #302 labelled phase-8 p1 fix, scoped (Files/Done when/Notes), earlier session's WIP saved to runs/issue-302-prior and that session stood down; #276 closed (done in Encore aee773f); dispatched #302, #284; Vita3K: none
