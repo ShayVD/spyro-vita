@@ -49,6 +49,19 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/host-build.md"
       ],
       "agent": ""
+    },
+    {
+      "issue": 295,
+      "branch": "perf/295-add-the-dd-free-dd-free-key-for-271-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-295",
+      "started_at": "2026-12-16T12:55:47Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/linux32/main.c",
+        "src/platform/linux32/vblank.c"
+      ],
+      "agent": "a981c2c64c06da3a0"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
