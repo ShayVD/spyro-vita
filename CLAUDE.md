@@ -35,7 +35,7 @@ A native PS Vita homebrew port of Spyro the Dragon (1998), released as a VPK. It
   - The executable on the disc is `SCUS_942.28`. It's the same file the decomp builds as `PSX.EXE` (SHA-1 verified).
   - Level overlays live inside `WAD.WAD`.
   - The `PETEXA*.STR` music streams are XA, stored as 2336-byte sectors (subheader + data).
-- **Audio and CD:** our own software SPU, XA decoder and file-based `libcd` (PsyCross's OpenAL libspu and image-based libcd don't cover Spyro), output through SDL2 audio on host and Vita.
+- **Audio and CD:** our own software SPU, XA decoder and file-based `libcd` (PsyCross's OpenAL libspu and image-based libcd don't cover Spyro), output through SDL2 audio on the host and, on the Vita, Encore's held-level ring to sceAudioOut (D288, #314).
 
 ## Builds
 1. **Matching build:** run `tools/build_matching.sh`. It builds a patched copy in `build/s1-matching` with Docker (native arm64; the decomp's own Makefile under `pipefail`) and checks the SHA-1. This is the oracle for symbols and layouts. It must stay green. Known upstream problems are in `docs/upstream-notes.md`.

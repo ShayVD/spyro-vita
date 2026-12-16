@@ -69,3 +69,26 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - **Gap G19:** Encore's suspend skip only works if `enc_input_poll` runs before the first `enc_vblank_count` after a resume; spyro's `psx_clock_due` reads the count first, so the first VSync after a resume still clamps the gap to 8 catch-up vblanks, as before. Encore's fix: take the skip inside `enc_vblank_count`, and add a display count a render thread may read (#319).
 - **Checked:** 2 of 402 stripped objects differ (`vblank.c` +128 B `.text`, `savestate.c`'s build stamp). Gate: host tests 1,183 s ok, `noassets` ok. Vita3K 8 routes 685/685 identical to `base-e603aaa` (these run `realtime=0`, which doesn't call `vcount()`). `REALTIME=1` title, demo60 and `vcount_test=1500` on base and branch: 57.6-59.8 vblanks/s, late counts inside the base runs' spread (demo60 base 2,367 and 2,410, branch 2,407), the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-286-1/`.
 - **Not checked:** a suspend and resume, and a real 18-minute wrap through Encore's widening (hardware, #320).
+
+### D292. Route H goes on to Dark Hollow's first fairy, with a Vita3K twin `dark-hollow` (#311, 2026-12-16)
+
+- **Why:** #302's owner log (`logs/hw-owner-90c3bd2-1724`) has its worst Dark Hollow window at vblank 8,100 (885 left ambiguous, 776 "an invalid projection near"), and route H stopped before it.
+- **Chosen:**
+  - Route H (`tools/oracle/pads/route_dark_hollow.txt`) presses nothing through the first dragon's talk (it ends at +3,972 vblanks after Dark Hollow's first play vblank), puts Spyro back in front of the pedestal at +4,100 with three pokes, and stands; the pad's fairy (class 110, `moby_update.c`) starts its cutscene at +4,117. The route now runs to 11,400 frames.
+  - Its Vita3K twin is the autopilot's `dark-hollow` route (`tools/vita/hw-routes/dark-hollow.pad`, `autopilot/config.json`) at the owner's settings. It reaches Dark Hollow through the options menu's LEVEL WARP (`menu_test=6500`) in place of `--tour`, plays route H's lines at 6,656+N, and takes route H's pokes as `poke=V:ADDR=VALUE` config lines, since the Vita pad parser has no `poke:` or anchors. It plays the same relative vblanks as the host route.
+- **Found:** both reproduce the owner's worst window as 713 "invalid projection near" (host window 11,100: 772 / 713 / 43 / 11; Vita3K 10,800: 784 / 713 / 43 / 23). They come from the end of the dragon talk, as the camera swings back to Spyro; the fairy's own window has none. Follow-up: #318.
+- **Checked:** host route H exit 0; Vita3K `dark-hollow` on develop 210da0c, two runs exit 0, `invalid_accesses=0`, 111 shots identical between them; gate: host tests 3,490 s ok, `noassets` ok. Runs in `runtime/autopilot/runs/vita/issue-311-1/`.
+- **Baseline:** `base-e603aaa` has no `dark-hollow` route; `issue-311-1/dark-hollow` (develop 210da0c) is its first reference.
+- **Also found:** `--moby-dump` segfaults during a dragon talk (#316); a guest crash under `tools/tc` could leave the Docker queue held (#317).
+
+### D293. #271's draw-distance rule can be switched at run time: `dd_free=` and `--dd-free` (#295, 2026-12-16)
+
+- **Why:** D272's rule (#271, `LodConfig.grow_free`) was on by default with no way to turn it off without a rebuild (`-DSPYRO_DD_FREE_DEFAULT=0`), so a hardware A/B of it needed two VPKs.
+- **Chosen:** `dd_free=0|1` in the Vita config (`src/platform/vita/main.c` `read_config`) and `--dd-free 0|1` on the host (`src/platform/linux32/main.c`) set `g_lod.grow_free`. The default stays 1. The start-up log line says which. The host's lod line buffer (`src/platform/linux32/vblank.c`) goes from 400 to 640 bytes, as on the Vita's `picture.c`: host lod lines reach 463 characters, and the old buffer cut the `free` suffix.
+- **Checked:**
+  - Vita3K owner60, stone60, toasty60: `dd_free=0` gives the same lod lines and shots as a `-DSPYRO_DD_FREE_DEFAULT=0` build (no `free` suffix); `dd_free=1` the same as the default. On owner60, `dd_free=0` also matches base-20d3514 (before #271).
+  - Gate: the default VPK's 8 routes are 685/685 identical to `base-e603aaa`; host tests 1,413 s ok; `noassets` ok.
+  - Host O60, S60, T: the same pairs match. Host ctest 45/45, the transition sweep 5/5 (on the branch; develop had moved only in Vita-only files and docs since).
+  - Runs in `runtime/autopilot/runs/vita/issue-295-1/`.
+- **Note:** `base-20d3514` and `base-e603aaa` predate D283, so stone60's and toasty60's lod lines differ from them in both modes (D283's load rule), not from this change. Lod-line comparisons need a baseline from current develop.
+- **Open:** the hardware A/B (`runs/vita/issue-295-1/hw/hw-session-295.sh`: `dd_free=1, 0, 0, 1` on the owner60 and o-toasty pads in real time) waits for the owner's yes (#323).

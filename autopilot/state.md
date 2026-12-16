@@ -25,32 +25,43 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": ""
     },
     {
-      "issue": 311,
-      "branch": "test/311-extend-dark-hollow-route-h-to-the-fairy",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-311",
-      "started_at": "2026-12-16T08:37:45Z",
+      "issue": 317,
+      "branch": "chore/317-tools-tc-a-guest-crash-can-leave-the",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-317",
+      "started_at": "2026-12-16T15:23:26Z",
       "last_commit_at": null,
       "files": [
-        "tools/oracle/pads/route_dark_hollow.txt",
-        "tools/vita/hw-routes/dark-hollow.pad",
-        "autopilot/config.json",
-        "docs/host-build.md"
+        "tools/tc"
       ],
-      "agent": "",
+      "agent": "a0d39a8a8e93df475",
       "reported": true
     },
     {
-      "issue": 295,
-      "branch": "perf/295-add-the-dd-free-dd-free-key-for-271-s",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-295",
-      "started_at": "2026-12-16T12:55:47Z",
+      "issue": 297,
+      "branch": "chore/297-vendor-encore-s-targets-vita-runtime-log",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-297",
+      "started_at": "2026-12-16T15:23:36Z",
+      "last_commit_at": null,
+      "files": [
+        "third_party/encore/",
+        "src/platform/vita/CMakeLists.txt"
+      ],
+      "agent": "aab1abcb21de996fd"
+    },
+    {
+      "issue": 287,
+      "branch": "refactor/287-vita-on-encore-s-platform-interface",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
+      "started_at": "2026-12-16T20:24:54Z",
       "last_commit_at": null,
       "files": [
         "src/platform/vita/main.c",
-        "src/platform/linux32/main.c",
-        "src/platform/linux32/vblank.c"
+        "src/platform/vita/log.c",
+        "src/platform/vita/savestate_vita.c",
+        "src/platform/vita/audio.c",
+        "src/platform/vita/gpu_gl.c"
       ],
-      "agent": "a981c2c64c06da3a0"
+      "agent": "ac4f14a74ed03ec0e"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -751,3 +762,7 @@ continue.
 - 2026-12-16T13:00Z merged #314 (a line under D288); CLAUDE.md's Audio and CD line still says SDL2 audio on the Vita (the edit was refused by the permission check: left for the owner)
 - 2026-12-16T15:10Z #311 reported (route H to the fairy, Vita3K dark-hollow twin); gate running; filed #316 (--moby-dump segfault), #317 (tools/tc queue held after a guest crash), #318 (talk-end 713 invalid projections near, after #310)
 - 2026-12-16T15:30Z merged #286 (D291); filed #319 (Encore G19, blocked), #320 (hw suspend/resume, needs-owner), #321 (vita.h comment)
+- 2026-12-16T19:15Z #295 and #317 reported, gating; #311 re-gate (timeout 7200) running; #317's first gate failed on its own crash-test core files in the worktree (removed, re-gated); filed #322 (sweep TC_TIMEOUT + host-build docs, after #317)
+- 2026-12-16T19:40Z merged #311 (D292); dark-hollow route baseline: runs/vita/issue-311-1/dark-hollow (develop 210da0c)
+- 2026-12-16T19:55Z #319: Encore session started (owner's yes in the parent session); keep blocked until its Encore PR merges, then vendor + vblank.c here
+- 2026-12-16T20:10Z merged #295 (D293); filed #323 (hw A/B dd_free, needs-owner)
