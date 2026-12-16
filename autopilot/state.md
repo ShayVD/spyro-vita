@@ -9,7 +9,53 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 302,
+      "branch": "fix/302-wobble-fix-on-hardware-thousands-of",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-302",
+      "started_at": "2026-12-15T23:19:54Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/linux32/host.h",
+        "src/platform/linux32/main.c",
+        "src/platform/linux32/vblank.c",
+        "tools/oracle/pads/route_dark_hollow.txt",
+        "tests/vcache/",
+        "docs/host-build.md",
+        "docs/translation-log.md"
+      ],
+      "agent": "a64fa3b0a1f3f9e8e"
+    },
+    {
+      "issue": 285,
+      "branch": "refactor/285-vita-on-encore-s-platform-interface",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-285",
+      "started_at": "2026-12-16T03:38:34Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/audio.c",
+        "src/platform/vita/mixer.c",
+        "cmake/platform_common.cmake",
+        "src/platform/vita/CMakeLists.txt"
+      ],
+      "agent": "aafbb543b5db2ec7e"
+    },
+    {
+      "issue": 307,
+      "branch": "refactor/307-vita-read-panel-wait-through-encore-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-307",
+      "started_at": "2026-12-16T03:38:34Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/vita/pad.c",
+        "src/platform/vita/video.c"
+      ],
+      "agent": "a43d4ff4546456822"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -299,7 +345,13 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "open"
     },
     "2026-11-26: #251 split into step 1 (#251) and #283-#288 (one area per PR, chained); #272 design split out as #282 (#272 depends on it). #264, #276, #279, #280, #281 run in their own sessions (pc-menu-279, pc-load-280, offset-vc-281, ps4-image-264, encore-zsh-276): left without a phase label so pick never takes them.",
-    "2026-11-27 08:40: owner: wait for the remaining work (#283 gate, #259 attempt 2) to finish, dispatch nothing new, then stop the loop, run the retro (Encore draft PR) and open the release PR to main."
+    "2026-11-27 08:40: owner: wait for the remaining work (#283 gate, #259 attempt 2) to finish, dispatch nothing new, then stop the loop, run the retro (Encore draft PR) and open the release PR to main.",
+    {
+      "question": "#309 Vita analog sticks: SDL curve or Encore linear",
+      "default_taken": "SDL2 2.32 curve kept in pad.c (#284)",
+      "switch": "none (today's behaviour)",
+      "issue": 309
+    }
   ],
   "attempts": {
     "161": 1,
@@ -646,3 +698,5 @@ continue.
 - 2026-11-27T15:52Z hw: the owner asked for the newest game on the Vita; put-eboot of develop 4c8ab8b (VPK 2e5669d874c1, eboot b2fa484aa22a, read back identical; sce_sys unchanged). No route run.
 - 2026-11-27T20:05Z hw: the owner asked for the fixed build on the Vita; put-eboot of develop 5ca2261 (#301 merged; VPK 8179f9ddcabc, eboot 52f2edc4798f, read back identical; LiveArea left as installed). No route run.
 - 2026-12-14T10:40Z hw: owner "when vita is free ... you install and test what you need". Balloon crash route (D283) on the Vita at 192.168.1.11: 5ca2261 crashed at vblank 7812 in the ride (logs/hw-balloon-base, dump); develop e81d4b7 reached Peace Keepers (8514) and frames=8800 (logs/hw-balloon-fix). e81d4b7 installed (eboot 7ddd7c8aa160, read back identical). The first run to the new IP uploaded the whole app, so sce_sys is now the committed assets/livearea art.
+- 2026-12-15T23:40Z shared 5, vita 8: resumed (env.sh refreshed from template, env-check ok); #302 labelled phase-8 p1 fix, scoped (Files/Done when/Notes), earlier session's WIP saved to runs/issue-302-prior and that session stood down; #276 closed (done in Encore aee773f); dispatched #302, #284; Vita3K: none
+- 2026-12-16T03:20Z shared 5, vita 8: merged #284 (D286; decisions-4.md started); filed #307, #308 (needs-owner), #309 (needs-owner, SDL stick curve kept); Vita3K now uses Cubeb audio (V3K_CONFIG) after CoreAudio crashes on every run; #302 still working

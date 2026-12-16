@@ -50,8 +50,9 @@ set_source_files_properties("${LINUX32_DIR}/gpu_soft.c" PROPERTIES
 add_executable(spyro_vita ${VITA_SRCS}
   "${LINUX32_DIR}/gpu_soft.c" "${LINUX32_DIR}/png.c"
   # Encore's Vita modules (third_party/encore/targets/vita/runtime, vendored):
-  # the sound port and its thread (audio.c, D107), the touch panels (pad.c,
-  # D109) and the work counters' lines (perfcount.c, D165)
+  # the sound port and its thread (audio.c, D107), the touch panels (the
+  # backend's enc_touch_read reads them; pad.c's tap judge, D109) and the work
+  # counters' lines (perfcount.c, D165)
   "${ENCORE_VITA}/runtime/audioout/vpk_audio_out.c"
   "${ENCORE_VITA}/runtime/touch/vpk_touch.c"
   "${ENCORE_VITA}/runtime/perfcount/vpk_perfcount.c")
@@ -62,7 +63,7 @@ endif()
 # (enc_vita.c) and the core files it calls, as encore_vita with plain flags,
 # as Encore's own build_conformance.sh builds it (the PC's encore_pc, D247).
 # So far the game takes its video from it, in GLES mode (#283: video.c,
-# gpu_gl.c). enc_co.c isn't built (coroutines: unused, and its ucontext isn't
+# gpu_gl.c), and its input (#284: pad.c, enc_pad_read and enc_touch_read). enc_co.c isn't built (coroutines: unused, and its ucontext isn't
 # vendored). The backend logs through three vpk_log calls that video.c
 # implements into the game's own log; their header is Encore's
 # targets/vita/runtime/log/vpk_log.h once that is vendored, until then the
@@ -95,7 +96,7 @@ target_include_directories(encore_vita PUBLIC "${ENCORE_CORE}/include" "${ENC_VI
 target_compile_options(encore_vita PRIVATE -std=gnu99 -O2 -Wall -Wextra -Wno-unused-parameter)
 target_include_directories(spyro_vita PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_SOURCE_DIR}/src/platform/common" "${LINUX32_DIR}"
-  "${ENCORE_VITA}/runtime/vcount")
+  "${ENCORE_VITA}/runtime/vcount" "${ENCORE_VITA}/runtime/touch")
 target_compile_options(spyro_vita PRIVATE ${SPYRO_OPT_FLAGS} ${SPYRO_GUARD_FLAGS}
   -Wall -Wno-unused-function)
 # Link list from duke-nukem-advance-tc-vita's Common.mak (D7): vitasdk's SDL2

@@ -25,7 +25,7 @@ static int s_requested;
 static uint16_t s_swallow; /* buttons hidden from the game until released */
 static uint16_t s_prev;
 
-int vita_pad_take_tap(void); /* pad.c: a tap on the front touch screen */
+int vita_pad_take_tap(void); /* pad.c: a tap on the front touch screen (ENC_BTN_MENU) */
 
 /* The question shown in place of the rows (vita_menu_ask, D136), and its
  * choice under the bar. */
@@ -37,10 +37,12 @@ void vita_menu_ask(const VitaMenuAsk *ask) {
   s_ask_sel = 0;
 }
 
-/* pad.c: a tap in the middle of the front touch screen (D46). */
+/* pad.c: a tap in the middle of the front touch screen (D46), or the
+ * platform's ENC_BTN_MENU (#284). */
 void vita_menu_request(void) { s_requested = 1; }
 
-/* pad.c, every vblank: the controller's buttons -> what the game sees. */
+/* pad.c, every vblank: the controller's buttons (enc_pad_read's, as PS1
+ * bits) -> what the game sees. */
 uint16_t vita_menu_filter(uint16_t m) {
   uint16_t pressed = m & ~s_prev;
   s_prev = m;
