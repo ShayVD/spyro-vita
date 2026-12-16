@@ -28,21 +28,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a64fa3b0a1f3f9e8e",
       "reported": true
-    },
-    {
-      "issue": 285,
-      "branch": "refactor/285-vita-on-encore-s-platform-interface",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-285",
-      "started_at": "2026-12-16T03:38:34Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/audio.c",
-        "src/platform/vita/mixer.c",
-        "cmake/platform_common.cmake",
-        "src/platform/vita/CMakeLists.txt"
-      ],
-      "agent": "aafbb543b5db2ec7e",
-      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -700,3 +685,4 @@ continue.
 - 2026-12-16T03:20Z shared 5, vita 8: merged #284 (D286; decisions-4.md started); filed #307, #308 (needs-owner), #309 (needs-owner, SDL stick curve kept); Vita3K now uses Cubeb audio (V3K_CONFIG) after CoreAudio crashes on every run; #302 still working
 - 2026-12-16T06:20Z shared 5, vita 8: #302 incomplete-but-useful (6273 -> 2990 clamped among several, same answers PASS) gating with intent to merge; follow-ups #310 (p1, renderers name projections), #311 (route H to the fairy + Vita3K twin), #312 (depths 4x apart); #307 and #285 done, gating (gates queued behind #302 on the locks); filed #313 (Encore G18, needs-owner), #314 (SDL audio cleanup), #315 (hardware check, needs-owner, queued in perf_candidates; no config.hw_routes so no hw key)
 - 2026-12-16T07:30Z shared 5, vita 8: merged #307 (D287); #302 gate scripted PASS (tests 2978 s), its Vita build and routes pending; #285 gate queued; kb hits recorded for #307, #302, #285 (from their reports)
+- 2026-12-16T07:50Z shared 5, vita 8: merged #285 (D288); #302 Vita build and routes running
