@@ -1,4 +1,6 @@
-/* Vita controls through SDL2's game controller API, as a PS1 pad on port 1
+/* Vita controls through Encore's platform interface (#284, #251 step 3):
+ * enc_input_poll once a poll, enc_pad_read for the buttons and sticks,
+ * enc_touch_read for both touch panels; made into a PS1 pad on port 1
  * (status 0, buttons active-low; the same buffer layout as
  * src/platform/linux32/pad.c). The Vita's buttons map one to one.
  * - analog=1 (default, decisions D46): a DualShock in analog mode (id 0x73)
@@ -11,21 +13,26 @@
  * neither, so the right stick's X axis is L2 (left) / R2 (right), unless
  * free_camera=1 (D47: the game's camera reads the right stick itself, in
  * analog mode), and with reartouch=1 the rear touch pad's left / right half
- * too (D27). A PS TV's DualShock L2/R2/L3/R3 work as themselves. A short
- * tap in the middle of the front touch screen opens the options menu, as
- * SELECT+START does (touch_menu=1, the default; D46). The controls are rows
- * of the options menu (menu.c, CONTROLS). Both touch panels are read with
- * sceTouch (touch_read). */
+ * too (D27). A PS TV's DualShock L2/R2/L3/R3 work as themselves (gap_ext).
+ * A short tap in the middle of the front touch screen opens the options
+ * menu, as SELECT+START does (touch_menu=1, the default; D46); so does
+ * ENC_BTN_MENU, should the backend ever report it. The controls are rows of
+ * the options menu (menu.c, CONTROLS).
+ *
+ * Until #284 this file read SDL2's game controller. Everything it saw then,
+ * it sees now: sdl_axis keeps SDL2's stick response curve and the way its
+ * axes start, so the game gets the same stick bytes and buttons as before
+ * from the same sceCtrl data. */
 #include "vita.h"
 #include "../../game/port_controls.h"
 #include "menu_opts.h"
 #include "psx_pad.h"
 
-#include <SDL2/SDL.h>
-#include <math.h>
+#include "encore/platform.h"
+#include "vpk_touch.h"
+
+#include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
-#include <psp2/touch.h>
-#include "../../../third_party/encore/targets/vita/runtime/touch/vpk_touch.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,50 +44,136 @@ enum {
   PSX_TRIANGLE = 0x1000, PSX_CIRCLE = 0x2000, PSX_CROSS = 0x4000, PSX_SQUARE = 0x8000,
 };
 
+/* EncPad's buttons (positions: SOUTH is Cross) as the PS1's. */
 static const struct {
-  SDL_GameControllerButton b;
+  uint32_t enc;
   uint16_t bit;
 } k_map[] = {
-    {SDL_CONTROLLER_BUTTON_A, PSX_CROSS},
-    {SDL_CONTROLLER_BUTTON_B, PSX_CIRCLE},
-    {SDL_CONTROLLER_BUTTON_X, PSX_SQUARE},
-    {SDL_CONTROLLER_BUTTON_Y, PSX_TRIANGLE},
-    {SDL_CONTROLLER_BUTTON_BACK, PSX_SELECT},
-    {SDL_CONTROLLER_BUTTON_START, PSX_START},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, PSX_L1},
-    {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, PSX_R1},
-    {SDL_CONTROLLER_BUTTON_LEFTSTICK, PSX_L3},
-    {SDL_CONTROLLER_BUTTON_RIGHTSTICK, PSX_R3},
-    {SDL_CONTROLLER_BUTTON_DPAD_UP, PSX_UP},
-    {SDL_CONTROLLER_BUTTON_DPAD_DOWN, PSX_DOWN},
-    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, PSX_LEFT},
-    {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, PSX_RIGHT},
+    {ENC_BTN_SOUTH, PSX_CROSS},   {ENC_BTN_EAST, PSX_CIRCLE},   {ENC_BTN_WEST, PSX_SQUARE},
+    {ENC_BTN_NORTH, PSX_TRIANGLE}, {ENC_BTN_SELECT, PSX_SELECT}, {ENC_BTN_START, PSX_START},
+    {ENC_BTN_L1, PSX_L1},         {ENC_BTN_R1, PSX_R1},         {ENC_BTN_L3, PSX_L3},
+    {ENC_BTN_R3, PSX_R3},         {ENC_BTN_UP, PSX_UP},         {ENC_BTN_DOWN, PSX_DOWN},
+    {ENC_BTN_LEFT, PSX_LEFT},     {ENC_BTN_RIGHT, PSX_RIGHT},
 };
 
 #define STICK_DEAD 16000
 
-static SDL_GameController *s_ctl;
+static EncPad s_enc;   /* the last enc_pad_read (pad_sample) */
+static int s_enc_ok;   /* it read a connected pad */
+static uint32_t s_enc_prev; /* its buttons the poll before (ENC_BTN_MENU's press) */
 static unsigned char *s_pad[2];
 static uint16_t s_last;
 static int s_settle; /* vblanks left reporting centred sticks (read_sticks) */
 
 void vita_menu_request(void); /* menu.c: open the menu at the next VSync */
 
-/* Touch, read with sceTouch for both panels: SDL's Vita touch exists only
- * with its video subsystem, which gpu=1 (vitaGL) doesn't start (main.c).
- * Positions are 0..1 across a panel's active area. The panels, their areas
- * and the tap below are Encore's touch module (targets/vita/runtime/touch,
+/* The sticks as SDL2's Vita joystick gave them (SDL 2.32, vitasdk), which
+ * the game and the thresholds here were tuned on (D46, D47): each raw
+ * sceCtrl byte (0..255) through a smoothstep curve (a cubic Bezier evaluated
+ * with whole-number lerps, so 127 and 128 are both 0 and the first steps
+ * out are 6, 23, 53 ...), then SDL's axis start: the first value is taken
+ * as is, and later ones within 409 of it are held back until the stick has
+ * really moved once. A changed byte only (the driver's cache starts at 0).
+ * The axes: SDL's 0-5, lx ly rx ry and a PS TV's lt rt. Not Encore's
+ * linear stick: 249 of the 256 bytes would reach the game differently. */
+enum { AX_LX, AX_LY, AX_RX, AX_RY, AX_LT, AX_RT, AX_N };
+typedef struct {
+  unsigned char raw;
+  unsigned char has_first, moved, sent_first;
+  int16_t first, value;
+} SdlAxis;
+static int16_t s_curve[256];
+static SdlAxis s_axes[AX_N];
+
+static int lerp_i(int a, int b, float t) { return (int)(a + (b - a) * t); }
+
+static void curve_init(void) {
+  int i;
+  for (i = 0; i < 128; i++) {
+    float t = (float)i / 127.0f;
+    /* control points' y 0, 0, 32767, 32767 (x is unused) */
+    int ab = lerp_i(0, 0, t), bc = lerp_i(0, 32767, t), cd = lerp_i(32767, 32767, t);
+    int y = lerp_i(lerp_i(ab, bc, t), lerp_i(bc, cd, t), t);
+    s_curve[128 + i] = (int16_t)y;
+    s_curve[127 - i] = (int16_t)-y;
+  }
+}
+
+static void sdl_axis(SdlAxis *a, unsigned char raw) {
+  int v;
+  if (raw == a->raw)
+    return;
+  a->raw = raw;
+  v = s_curve[raw];
+  if (!a->has_first ||
+      (!a->moved && (a->first <= -32767 || a->first == 32767) && abs(v) < 32767 / 4)) {
+    a->first = a->value = (int16_t)v; /* the first value, or a first one at an end replaced */
+    a->has_first = 1;
+  } else if (v == a->value) {
+    return;
+  } else {
+    a->moved = 1;
+  }
+  if (!a->sent_first) {
+    if (abs(v - a->value) <= 32767 / 80)
+      return; /* jitter around the first value */
+    a->sent_first = 1;
+  }
+  a->value = (int16_t)v;
+}
+
+/* Gap (#284; docs/pc-build.md's table, G17): Encore's Vita backend reads
+ * sceCtrlPeekBufferPositive on port 0 and leaves EncPad's L2/R2/L3/R3 and
+ * its triggers at 0. SDL2 read sceCtrlPeekBufferPositive2 (port 1, else 0),
+ * which has a PS TV DualShock's L3/R3 and its analog L2/R2 (lt, rt). Only
+ * those come from here; on a handheld they stay 0. */
+static SceCtrlData s_ext;
+
+static void gap_ext(void) {
+  if (sceCtrlPeekBufferPositive2(1, &s_ext, 1) < 0 && sceCtrlPeekBufferPositive2(0, &s_ext, 1) < 0)
+    memset(&s_ext, 0, sizeof s_ext);
+}
+
+/* Once a poll: the platform's pad (and the PS TV gap) into s_enc and the
+ * SDL-shaped axes. */
+static void pad_sample(void) {
+  s_enc_ok = enc_input_poll() == ENC_OK && enc_pad_read(0, &s_enc) == ENC_OK && s_enc.connected;
+  if (!s_enc_ok) {
+    memset(&s_enc, 0, sizeof s_enc);
+    return;
+  }
+  gap_ext();
+  if (s_ext.buttons & SCE_CTRL_L3)
+    s_enc.buttons |= ENC_BTN_L3;
+  if (s_ext.buttons & SCE_CTRL_R3)
+    s_enc.buttons |= ENC_BTN_R3;
+  /* Encore's sticks are the raw bytes, (b - 128) * 256 */
+  sdl_axis(&s_axes[AX_LX], (unsigned char)(s_enc.lx / 256 + 128));
+  sdl_axis(&s_axes[AX_LY], (unsigned char)(s_enc.ly / 256 + 128));
+  sdl_axis(&s_axes[AX_RX], (unsigned char)(s_enc.rx / 256 + 128));
+  sdl_axis(&s_axes[AX_RY], (unsigned char)(s_enc.ry / 256 + 128));
+  sdl_axis(&s_axes[AX_LT], s_ext.lt);
+  sdl_axis(&s_axes[AX_RT], s_ext.rt);
+}
+
+/* A trigger as L2/R2: SDL's game controller scaled the axis to 0..32767 and
+ * spyro took over 16384, which is any curve value over 0 (from byte 129;
+ * the curve jumps from 0 to 6). */
+static int trigger_on(const SdlAxis *a) { return a->value > 0; }
+
+/* Touch through enc_touch_read (both panels, as sampled by the last
+ * enc_input_poll). Positions are 0..1 across a panel's active area. The
+ * tap judge below is Encore's touch module (targets/vita/runtime/touch,
  * D109). */
-static void touch_init(void) { vpk_touch_init(); }
 
 /* A panel's fingers now: up to max (x, y) pairs and ids; returns how many. */
-static int touch_read(int port, float *xy, int *ids, int max) {
-  VpkTouchFinger f[4];
-  int i, n = vpk_touch_read(port, f, max < 4 ? max : 4);
+static int touch_read(int panel, float *xy, int *ids, int max) {
+  EncTouch t[4];
+  int i, n = enc_touch_read(panel, t, max < 4 ? max : 4);
   for (i = 0; i < n; i++) {
-    xy[2 * i] = f[i].u;
-    xy[2 * i + 1] = f[i].v;
-    ids[i] = f[i].id;
+    xy[2 * i] = t[i].x;
+    xy[2 * i + 1] = t[i].y;
+    ids[i] = t[i].id;
   }
   return n < 0 ? 0 : n;
 }
@@ -88,7 +181,9 @@ static int touch_read(int port, float *xy, int *ids, int max) {
 /* Front touch taps (touch_menu=, D46), judged once a poll: one finger, down
  * and up within TAP_US, moving less than TAP_MOVE, starting and ending in
  * the middle third of the screen. Anything else (a swipe, a hold, a second
- * finger, the edges) is no tap. The game never sees the front panel. */
+ * finger, the edges) is no tap. The game never sees the front panel. A tap
+ * is the port's ENC_BTN_MENU: the backend's own, if it ever sets it, counts
+ * as one (touch_poll). */
 #define TAP_US 300000
 #define TAP_MOVE 0.04f
 static int s_touch_menu = 1; /* a menu row's value (k_rows): config.txt touch_menu= */
@@ -136,16 +231,23 @@ static int synth_touch(int *n, float *xy) {
   return 1;
 }
 
-/* Once a poll: the front panel (or a pad= gesture) through the tap test. */
+/* Once a poll: the front panel (or a pad= gesture) through the tap test,
+ * and the backend's ENC_BTN_MENU (none on the Vita yet: enc_vita.c) pressed
+ * as a tap. */
 static void touch_poll(void) {
   float xy[8];
   int ids[4] = {0}, n;
   if (!synth_touch(&n, xy))
-    n = touch_read(SCE_TOUCH_PORT_FRONT, xy, ids, 4);
+    n = touch_read(ENC_TOUCH_FRONT, xy, ids, 4);
   if (s_touch_menu)
     touch_sample(n, xy, ids);
   else
     s_touch.down = 0;
+  if (s_enc.buttons & ~s_enc_prev & ENC_BTN_MENU) {
+    s_tap = 1;
+    vita_log("pad: the menu button");
+  }
+  s_enc_prev = s_enc.buttons;
 }
 
 /* menu.c: 1 once per tap (the menu closes on it, and drops one from before
@@ -290,18 +392,8 @@ static void fill(unsigned char *p, int connected, uint16_t mask, const unsigned 
     memcpy(p + 4, sticks, 4);
 }
 
-/* An SDL axis (-32768..32767) as a PS1 stick byte. */
+/* An axis (-32768..32767) as a PS1 stick byte. */
 static unsigned char stick_byte(int v) { return (unsigned char)((v + 32768) >> 8); }
-
-static void open_first(void) {
-  int i;
-  for (i = 0; i < SDL_NumJoysticks() && !s_ctl; i++)
-    if (SDL_IsGameController(i)) {
-      s_ctl = SDL_GameControllerOpen(i);
-      if (s_ctl)
-        vita_log("pad: %s", SDL_GameControllerName(s_ctl));
-    }
-}
 
 /* g_vita_opts' controls -> the game's camera (port_controls.h); at start
  * and from the menu. Turning analog on centres the sticks a few vblanks
@@ -320,12 +412,28 @@ static void controls_apply(void) {
   g_port_controls.no_recentre = !g_vita_opts.cam_recentre;
 }
 
+/* Encore's platform interface is up from video.c with gpu=1 (#283); with
+ * gpu=0 (SDL's renderer) the pad starts it, the same game folder. */
+static void enc_start(void) {
+  static const EncPlatformConfig cfg = {"spyro", "Spyro Vita", 0, NULL};
+  int r;
+  if (enc_platform_info())
+    return;
+  r = enc_platform_init(&cfg);
+  if (r != ENC_OK)
+    vita_log("pad: Encore's platform interface didn't start: %s", enc_error_name(r));
+}
+
 void vita_pad_init(void) {
-  open_first();
-  if (!s_ctl)
+  EncPad p; /* only to say whether there is one: the axes take their first
+               * values at the first poll, as SDL's did */
+  enc_start();
+  curve_init();
+  if (enc_input_poll() != ENC_OK || enc_pad_read(0, &p) != ENC_OK || !p.connected)
     vita_log("pad: no game controller");
+  else
+    vita_log("pad: %s pad 0 (Encore's platform interface)", enc_platform_info()->target);
   controls_apply();
-  touch_init();
   vita_log("pad: %s; free camera %d (invert x %d, y %d, speed %d%%), recentre %d, rear touch %d",
            g_vita_opts.analog ? "analog (DualShock)" : "digital", g_vita_opts.free_camera,
            g_vita_opts.cam_invert_x, g_vita_opts.cam_invert_y, g_vita_opts.cam_speed,
@@ -359,18 +467,11 @@ static const MenuOption k_rows[] = {
 };
 MENU_OPTION_LIST(g_menu_controls, k_rows);
 
+/* Once a vblank (vblank.c) and once a menu picture (menu.c): the devices
+ * sampled, the front panel's tap judged. */
 void vita_pad_poll(void) {
-  SDL_Event e;
+  pad_sample();
   touch_poll();
-  while (SDL_PollEvent(&e)) {
-    if (e.type == SDL_CONTROLLERDEVICEADDED && !s_ctl)
-      open_first();
-    else if (e.type == SDL_CONTROLLERDEVICEREMOVED && s_ctl &&
-             e.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(s_ctl))) {
-      SDL_GameControllerClose(s_ctl);
-      s_ctl = NULL;
-    }
-  }
 }
 
 /* The buttons. game: what the game gets (in analog mode the left stick
@@ -380,54 +481,49 @@ static uint16_t read_mask(int game) {
   uint16_t m = 0;
   size_t i;
   int x, y, analog = game && g_vita_opts.analog;
-  if (!s_ctl)
+  if (!s_enc_ok)
     return 0;
   for (i = 0; i < sizeof k_map / sizeof k_map[0]; i++)
-    if (SDL_GameControllerGetButton(s_ctl, k_map[i].b))
+    if (s_enc.buttons & k_map[i].enc)
       m |= k_map[i].bit;
-  if (SDL_GameControllerGetAxis(s_ctl, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16384)
+  if (trigger_on(&s_axes[AX_LT]))
     m |= PSX_L2;
-  if (SDL_GameControllerGetAxis(s_ctl, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16384)
+  if (trigger_on(&s_axes[AX_RT]))
     m |= PSX_R2;
-  x = SDL_GameControllerGetAxis(s_ctl, SDL_CONTROLLER_AXIS_LEFTX);
-  y = SDL_GameControllerGetAxis(s_ctl, SDL_CONTROLLER_AXIS_LEFTY);
+  x = s_axes[AX_LX].value;
+  y = s_axes[AX_LY].value;
   if (!analog) {
     if (x < -STICK_DEAD) m |= PSX_LEFT;
     if (x > STICK_DEAD) m |= PSX_RIGHT;
     if (y < -STICK_DEAD) m |= PSX_UP;
     if (y > STICK_DEAD) m |= PSX_DOWN;
   }
-  x = SDL_GameControllerGetAxis(s_ctl, SDL_CONTROLLER_AXIS_RIGHTX);
+  x = s_axes[AX_RX].value;
   if (!(analog && g_vita_opts.free_camera)) {
     if (x < -STICK_DEAD) m |= PSX_L2;
     if (x > STICK_DEAD) m |= PSX_R2;
   }
-  if (g_vita_opts.reartouch) { /* sceTouch: SDL has no touch with gpu=1 */
+  if (g_vita_opts.reartouch) {
     float xy[8];
-    int ids[4], j, n = touch_read(SCE_TOUCH_PORT_BACK, xy, ids, 4);
+    int ids[4], j, n = touch_read(ENC_TOUCH_REAR, xy, ids, 4);
     for (j = 0; j < n; j++)
       m |= xy[2 * j] < 0.5f ? PSX_L2 : PSX_R2;
   }
   return m;
 }
 
-/* The controller now, for the port's menu (menu.c). */
-uint16_t vita_pad_read(void) {
-  SDL_GameControllerUpdate();
-  return read_mask(0);
-}
+/* The controller at the last poll, for the port's menu (menu.c). */
+uint16_t vita_pad_read(void) { return read_mask(0); }
 
 /* Both sticks in the PS1's order, or centred while s_settle runs: the game
  * takes its first analog reading as the sticks' centre (gamepad.c,
  * PadVSync -> PadCaliInit), so a stick held when the pad turns analog
  * would be read as centred from then on. */
 static void read_sticks(unsigned char *sticks) {
-  static const SDL_GameControllerAxis axes[4] = {
-      SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, SDL_CONTROLLER_AXIS_LEFTX,
-      SDL_CONTROLLER_AXIS_LEFTY};
+  static const int axes[4] = {AX_RX, AX_RY, AX_LX, AX_LY};
   int i;
   for (i = 0; i < 4; i++) {
-    sticks[i] = s_ctl && !s_settle ? stick_byte(SDL_GameControllerGetAxis(s_ctl, axes[i])) : 0x80;
+    sticks[i] = s_enc_ok && !s_settle ? stick_byte(s_axes[axes[i]].value) : 0x80;
     if (s_script_sticks[i] != 0x80 && !s_settle)
       sticks[i] = s_script_sticks[i]; /* pad= */
   }
@@ -448,7 +544,6 @@ void vita_pad_vblank(void) {
   }
   if (vita_pad_take_tap())
     vita_menu_request(); /* a tap: the menu, as SELECT+START */
-  SDL_GameControllerUpdate();
   m = vita_menu_filter(read_mask(1)) | s_script; /* SELECT+START: the port's menu */
   if (m != s_last && g_vita_opts.stats > 1)
     vita_log("pad: buttons %04x", m);
