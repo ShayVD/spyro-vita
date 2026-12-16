@@ -9,7 +9,8 @@
  * hardware (J6). A full ring makes the caller wait for room, so no line is
  * lost or reordered; sceKernelExitProcess and the watchdog's crash dump
  * flush it first. log_sync=1 writes every line straight through, as
- * before. */
+ * before. Lines before the log opens (Encore's start, whose enc_path names
+ * the folder, #287) wait in a small buffer and go in first. */
 #include "vita.h"
 
 #include <psp2/io/fcntl.h>
@@ -28,8 +29,16 @@ static char s_ring[RING];
 static volatile uint32_t s_head, s_tail; /* bytes put, bytes written (wrap; differences) */
 static SceUID s_lock = -1, s_sema = -1;
 static int s_async;
+static char s_early[4096]; /* lines before vita_log_open (enc_platform_init's) */
+static int s_early_n;
+
+const char *vita_data_dir(void); /* main.c: ux0:data/spyro through enc_path (#287) */
 
 static void put(const char *buf, int n) {
+  if (s_fd < 0 && n > 0 && n <= (int)sizeof s_early - s_early_n) { /* not open yet: kept */
+    memcpy(s_early + s_early_n, buf, n);
+    s_early_n += n;
+  }
   if (s_fd < 0 || n <= 0)
     return;
   if (!s_async || n > RING) {
@@ -123,13 +132,20 @@ static int cookie_write(void *cookie, const char *buf, int n) {
 
 void vita_log_open(void) {
   FILE *f;
-  sceIoMkdir(VITA_DATA_DIR, 0777);
+  char log[160], prev[160];
+  /* the data folder's top, not Encore's log/ (gap G20, main.c's paths_init) */
+  snprintf(log, sizeof log, "%s/spyro.log", vita_data_dir());
+  snprintf(prev, sizeof prev, "%s/spyro-prev.log", vita_data_dir());
+  sceIoMkdir(vita_data_dir(), 0777);
   /* the last run's log kept beside it: the menu's RESTART NOW starts the
    * app again (D136), and so does a player after a crash */
-  sceIoRemove(VITA_DATA_DIR "/spyro-prev.log");
-  if (sceIoRename(VITA_DATA_DIR "/spyro.log", VITA_DATA_DIR "/spyro-prev.log") < 0)
-    sceIoRemove(VITA_DATA_DIR "/spyro.log");
-  s_fd = sceIoOpen(VITA_DATA_DIR "/spyro.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+  sceIoRemove(prev);
+  if (sceIoRename(log, prev) < 0)
+    sceIoRemove(log);
+  s_fd = sceIoOpen(log, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+  if (s_fd >= 0 && s_early_n > 0)
+    sceIoWrite(s_fd, s_early, s_early_n);
+  s_early_n = 0;
   f = funopen(NULL, NULL, cookie_write, NULL, NULL);
   if (f) {
     setvbuf(f, NULL, _IONBF, 0);

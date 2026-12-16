@@ -42,6 +42,8 @@
 #include <stdio.h>
 #include <string.h>
 
+const char *vita_data_dir(void); /* main.c: ux0:data/spyro through enc_path (#287) */
+
 #define RATE 44100
 #define GRAIN 512                 /* frames per sceAudioOutOutput: 11.6 ms */
 #define OUT_PRIORITY 0x68         /* ahead of the mixer (0x70): it only copies and waits */
@@ -160,7 +162,9 @@ SceUID vita_audio_out_thread(void) { return s_port >= 0 ? s_out_thread : 0; }
 void vita_audio_init(void) {
   vita_mixer_init();
   if (g_vita_opts.wav) {
-    s_wav = fopen(VITA_DATA_DIR "/audio.wav", "wb");
+    char path[160];
+    snprintf(path, sizeof path, "%s/audio.wav", vita_data_dir()); /* the data folder's top (G20) */
+    s_wav = fopen(path, "wb");
     if (s_wav)
       wav_header(s_wav, 0);
     else
