@@ -11,19 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 286,
-      "branch": "refactor/286-vita-on-encore-s-platform-interface",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-286",
-      "started_at": "2026-12-16T08:05:53Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/vblank.c",
-        "src/platform/vita/CMakeLists.txt"
-      ],
-      "agent": "a69e32d28f01d858a",
-      "reported": true
-    },
-    {
       "issue": 310,
       "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
@@ -763,3 +750,4 @@ continue.
 - 2026-12-16T12:00Z owner (relayed): #315 closed, no crackling; #309 closed, SDL curve kept; #308/#313 blocked on Encore PRs from their own sessions, then vendor Encore and finish here
 - 2026-12-16T13:00Z merged #314 (a line under D288); CLAUDE.md's Audio and CD line still says SDL2 audio on the Vita (the edit was refused by the permission check: left for the owner)
 - 2026-12-16T15:10Z #311 reported (route H to the fairy, Vita3K dark-hollow twin); gate running; filed #316 (--moby-dump segfault), #317 (tools/tc queue held after a guest crash), #318 (talk-end 713 invalid projections near, after #310)
+- 2026-12-16T15:30Z merged #286 (D291); filed #319 (Encore G19, blocked), #320 (hw suspend/resume, needs-owner), #321 (vita.h comment)
