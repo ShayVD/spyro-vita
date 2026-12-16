@@ -39,7 +39,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/menu.c",
         "src/platform/vita/CMakeLists.txt"
       ],
-      "agent": "a7313ff288604e62e"
+      "agent": "a7313ff288604e62e",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -331,7 +332,13 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "open"
     },
     "2026-11-26: #251 split into step 1 (#251) and #283-#288 (one area per PR, chained); #272 design split out as #282 (#272 depends on it). #264, #276, #279, #280, #281 run in their own sessions (pc-menu-279, pc-load-280, offset-vc-281, ps4-image-264, encore-zsh-276): left without a phase label so pick never takes them.",
-    "2026-11-27 08:40: owner: wait for the remaining work (#283 gate, #259 attempt 2) to finish, dispatch nothing new, then stop the loop, run the retro (Encore draft PR) and open the release PR to main."
+    "2026-11-27 08:40: owner: wait for the remaining work (#283 gate, #259 attempt 2) to finish, dispatch nothing new, then stop the loop, run the retro (Encore draft PR) and open the release PR to main.",
+    {
+      "question": "#309 Vita analog sticks: SDL curve or Encore linear",
+      "default_taken": "SDL2 2.32 curve kept in pad.c (#284)",
+      "switch": "none (today's behaviour)",
+      "issue": 309
+    }
   ],
   "attempts": {
     "161": 1,
