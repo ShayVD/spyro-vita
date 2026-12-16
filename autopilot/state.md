@@ -171,6 +171,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         }
       },
       "owner_yes": "Yes, run #259"
+    },
+    {
+      "target": "vita",
+      "date": "2026-12-16",
+      "vpk": "runtime/autopilot/artifacts/vita/210da0c.vpk",
+      "sha1": "88f12d81536b4a8a53b9cefbb4a2747f79e03b6a",
+      "eboot_sha1": "afafb8c5e8804a9f76a3be45836421fecbee7b7c",
+      "commit": "210da0c",
+      "runs": "hw10a1, hw10a2, hw10t, hw10k, hw10h (runtime/autopilot/hw-session10.sh, hw-session10b.sh)",
+      "fps": {
+        "artisans_6600_7800_pics_per_s": 59.6,
+        "artisans_late_per_300": 0
+      },
+      "result": "D290: Artisans clamped among several 971->471, game 12.33->11.70 ms; boot/pad via Encore ok; audio 0 pushes lost, 0 dry in 18000 vblanks; Dark Hollow hedges, SELECT+START, crackle left to the owner",
+      "owner_yes": "yes, run the Vita checks on develop's build"
     }
   ],
   "perf_candidates": [
@@ -401,13 +416,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": {
-    "target": "vita",
-    "since": "2026-12-16T10:03:42Z",
-    "commit": "210da0c498b8d55618107cdd74e806e0ec8ee4a1",
-    "step": "build",
-    "owner_yes": "yes, run the Vita checks on develop's build"
-  },
+  "hardware_pending": null,
   "job": null,
   "batch": null,
   "lanes": [
@@ -727,3 +736,4 @@ continue.
 - 2026-12-16T07:30Z shared 5, vita 8: merged #307 (D287); #302 gate scripted PASS (tests 2978 s), its Vita build and routes pending; #285 gate queued; kb hits recorded for #307, #302, #285 (from their reports)
 - 2026-12-16T07:50Z shared 5, vita 8: merged #285 (D288); #302 Vita build and routes running
 - 2026-12-16T08:30Z shared 5, vita 8: merged #302 (D289; part one, 6273 -> 2990 on route H, 685 Vita3K shots identical); #310-#312 unblocked
+- 2026-12-16T11:25Z hardware session 10 (owner's yes): develop 210da0c, D290; dispatch resumed
