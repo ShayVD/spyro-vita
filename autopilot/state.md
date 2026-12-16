@@ -51,6 +51,29 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/linux32/vblank.c"
       ],
       "agent": "a981c2c64c06da3a0"
+    },
+    {
+      "issue": 317,
+      "branch": "chore/317-tools-tc-a-guest-crash-can-leave-the",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-317",
+      "started_at": "2026-12-16T15:23:26Z",
+      "last_commit_at": null,
+      "files": [
+        "tools/tc"
+      ],
+      "agent": "a0d39a8a8e93df475"
+    },
+    {
+      "issue": 297,
+      "branch": "chore/297-vendor-encore-s-targets-vita-runtime-log",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-297",
+      "started_at": "2026-12-16T15:23:36Z",
+      "last_commit_at": null,
+      "files": [
+        "third_party/encore/",
+        "src/platform/vita/CMakeLists.txt"
+      ],
+      "agent": "aab1abcb21de996fd"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
