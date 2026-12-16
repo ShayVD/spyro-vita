@@ -23,7 +23,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/audio.c",
         "src/platform/vita/gpu_gl.c"
       ],
-      "agent": "ac4f14a74ed03ec0e"
+      "agent": "ac4f14a74ed03ec0e",
+      "reported": true
     },
     {
       "issue": 308,
