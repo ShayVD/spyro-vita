@@ -46,7 +46,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "third_party/encore/",
         "src/platform/vita/CMakeLists.txt"
       ],
-      "agent": "aab1abcb21de996fd"
+      "agent": "aab1abcb21de996fd",
+      "reported": true
     },
     {
       "issue": 287,
