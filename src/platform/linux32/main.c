@@ -87,7 +87,10 @@
  * --vcache: record the GTE's projections in the vertex cache the Vita's
  *   persp=/subpixel= use (decisions D39) and log its counters at exit. The
  *   pictures don't use it here; it is for checking that the game runs the
- *   same with it on, and for its hit rates.
+ *   same with it on, and for its hit rates. --vcache-every N (#302): every
+ *   N vblanks, the window's lines since the last as the Vita's report
+ *   (psx_vcache_stats_take: the psyx lines and a "vcache V window" line of
+ *   the Vita's clamps line's counts); the exit lines stay the whole run's.
  * --walk-lazy: hand each DrawOTag's list over to the OT walk from a copy
  *   (src/platform/common/walk.c, decisions D71), walked at the game
  *   thread's next gate instead of at once: the latest the Vita's parse
@@ -394,7 +397,7 @@ static void usage(void) {
           "             [--peek ADDR:N]... [--cheat V:NAME]... [--skip-logos]\n"
           "             [--widescreen | --widescreen-exact | --widescreen-logic] "
           "[--interp | --interp-no-anim | --interp-camera] [--interp-budget US]\n"
-          "             [--out960] [--present-stats] [--vcache] [--walk-lazy] [--tick60]\n"
+          "             [--out960] [--present-stats] [--vcache [--vcache-every N]] [--walk-lazy] [--tick60]\n"
           "             [--analog] [--free-camera] [--cam-invert-x] [--cam-invert-y] "
           "[--cam-speed PERCENT] [--no-cam-recentre]\n"
           "             [--state V:save|load:N]... [--state-hash FILE]\n"
@@ -785,6 +788,9 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--vcache") == 0) {
       psx_vcache_enable(2);
       s_vcache = 1;
+    } else if (strcmp(a, "--vcache-every") == 0) {
+      TAKE();
+      g_host_opts.vcache_every = to_int(val);
     } else if (strcmp(a, "--walk-lazy") == 0) {
       s_walk = 1;
     } else if (strcmp(a, "--dither") == 0) {
@@ -874,6 +880,8 @@ int main(int argc, char **argv) {
   atexit(present_report);
   atexit(tick60_atexit);
   atexit(vcache_report);
+  if (!s_vcache)
+    g_host_opts.vcache_every = 0; /* (#302: only with --vcache) */
   atexit(host_prof_draw_report);
   atexit(hand_check_report);
   atexit(walk_report);

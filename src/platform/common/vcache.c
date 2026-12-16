@@ -168,7 +168,11 @@
  *    with no entry are all such is resolved from the frame's order, each
  *    drawn at its own key, as an ambiguous vertex is.
  * Left: 2D polygons, far mobys' clamped points among several, sky cuts
- * too far from their key or from an ambiguous end. (The particles'
+ * too far from their key or from an ambiguous end. (#302: a clamped point
+ * among several is placed where the key's places all lie within a few
+ * pixels, or one point's depth alone fits its polygon: res_several. Left of
+ * those: far mobys whose saturated points spread wider, and models close to
+ * the eye crossing the screen's edge, whose points have the same depths.) (The particles'
  * screen-facing quads: since #209 their renderer hands over each corner
  * as an offset from the projected centre, VCD_PARTICLES.)
  *
@@ -857,12 +861,45 @@ static void sum_report(const VCacheStats k[2], VCacheStats *out) {
            out->far_full, VC_FAR, VC_LFAR);
 }
 
+/* #302: the vertices with a clamped point among several near ones that
+ * resolve placed (res_several), by way, per kind of frame (each written by
+ * its frame's own thread only); not in VCacheStats, so a line of their own:
+ * the run's at exit, the window's in a report */
+static unsigned s_sev[2][2];
+#ifndef VC_CLBOX
+#define VC_CLBOX 4.0f /* res_several's box, pixels (#302) */
+#endif
+
+static void sev_count(int pres, const int *amb, const int *sev, int n) {
+  int i;
+  for (i = 0; i < n; i++)
+    if (amb[i] && sev[i])
+      __atomic_fetch_add(&s_sev[pres][sev[i] - 1], 1u, __ATOMIC_RELAXED);
+}
+
+static void sev_line(int window) {
+  static unsigned last[2];
+  unsigned v[2], k;
+  for (k = 0; k < 2; k++) {
+    const unsigned t = __atomic_load_n(&s_sev[0][k], __ATOMIC_RELAXED) +
+                       __atomic_load_n(&s_sev[1][k], __ATOMIC_RELAXED);
+    v[k] = window ? t - last[k] : t;
+    if (window)
+      last[k] = t;
+  }
+  PsyX_Log("vcache clamped among several: %u vertices with a clamped point among several near "
+           "ones drawn at their key's places' box's centre (all within %g pixels), %u at the one "
+           "point whose depth fits their polygon's (#302)",
+           v[0], (double)VC_CLBOX, v[1]);
+}
+
 /* (the host's, on the game thread with no other: the counts of the frame
  * and walk in progress too, #179) */
 void psx_vcache_stats_sum(VCacheStats *out) {
   acc_publish(0);
   acc_publish(1);
   sum_report(g_vcache_stats, out);
+  sev_line(0);
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -885,6 +922,7 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
     base[k].peak = 0;
   }
   sum_report(win, sum);
+  sev_line(1);
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -4588,9 +4626,162 @@ static int res_place(const Table *tab, const Entry *en, unsigned r, float *x, fl
   return 1;
 }
 
+
+/* #302: a clamped point among several near ones (resolve, above: until
+ * #302 such a vertex stayed ambiguous, its polygon affine and the vertex at
+ * its key, which for a saturated projection lies tens of pixels from any of
+ * its points). Seen at a long draw distance (the owner's 4x, Dark Hollow):
+ * far mobys' vertices whose camera-space x or y saturated the GTE's IR1/IR2
+ * (MobyDraw, SpecDraw, a few pixels wide at depths near 52,000), many on one
+ * key, and models close to the eye crossing the 16:9 screen's edge (SX clamped
+ * at -1024 or 1023; SpyroDraw, the dragons). Two ways a place is given:
+ *  1. The key's places in the frame, every one (not only those near in the
+ *     order), lie in a box at most VC_CLBOX pixels wide and high: the vertex
+ *     is drawn at the box's centre, at most VC_CLBOX / 2 from its own point,
+ *     and the same for every polygon this way takes (so they don't crack
+ *     apart). Its depths stay those of the projections near the others, of
+ *     which the polygon's depth choice picks, as for any ambiguous key.
+ *  2. Else, of the points near in the order, exactly one has a depth under
+ *     4 times each of the polygon's found vertices' (each has a candidate
+ *     so): the vertex is drawn at that point's place (its oldest
+ *     projection's, as #192's), with that point's depths only.
+ * Otherwise it stays ambiguous (RW_CLAMP_SEV): no place can be told. All its
+ * points near the others usually have about the same depth (one far model,
+ * or one close one), so 2 rarely decides; what is left needs its renderer to
+ * name each vertex's projection (as SpyroDraw does while clipped, #242).
+ * Returns 1 or 2 (the way), 0 not placed; rc, rn: the depths (2 sets them),
+ * rp the place. pass: resolve's (0: only the places near an anchor). */
+#define SEV_PTS 8 /* the points near the others kept for way 2 (more: not placed) */
+
+/* the depths a log place gives (resolve's loop), added to d[] unless already there */
+static int sev_depths(const Entry *en, int rk, float x, float y, float w, int alt, const Table *tab,
+                      Cand *d, unsigned *nd, unsigned *cost) {
+  const Cand *const c = en->c;
+  const unsigned nc = T_N(en->tag);
+  unsigned m, j;
+  for (m = 0; m < (rk == 2 ? nc : 1u + (alt != 0)); m++) {
+    float wd;
+    if (rk == 2) {
+      if (c[m].dy == FAR_MARK || c[0].dy == FAR_MARK) {
+        float cx, cy;
+        cand_pos(tab, &c[m], &cx, &cy);
+        if (!near8(cx, cy, x, y))
+          continue;
+      } else if (c[m].dx - c[0].dx > 32 || c[0].dx - c[m].dx > 32 || c[m].dy - c[0].dy > 32 ||
+                 c[0].dy - c[m].dy > 32)
+        continue;
+      wd = c[m].w;
+    } else
+      wd = m ? flt(w * (1.0f / 16)) : w;
+    for (j = 0; j < *nd; j++)
+      if (same_depthb(&d[j].w, &wd, &cost[VCC_LOOK_DIV]))
+        break;
+    if (j < *nd)
+      continue;
+    if (*nd == RC_MAX)
+      return 0;
+    d[*nd].dx = d[*nd].dy = 0;
+    d[*nd].w = wd;
+    ++*nd;
+  }
+  return 1;
+}
+
+static int res_several(const Table *tab, const Entry *en, int k, const unsigned *anc, unsigned na,
+                       int pass, const Cand *const *fe, const unsigned *fen, const int *amb, int n,
+                       Cand *rc, unsigned *rn, float *rp, unsigned *cost, unsigned *seen) {
+  struct {
+    float x, y, ox, oy;
+    unsigned nd;
+    Cand d[RC_MAX];
+  } g[SEV_PTS];
+  float x0 = 0, x1 = 0, y0 = 0, y1 = 0, x, y, w;
+  unsigned r, a = 0, ng = 0, have = 0, t, m, fit = 0, gf = 0;
+  int alt, cl, rk, j;
+  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 1: the key's box */
+    ++*seen;
+    if (!res_place(tab, en, r, &x, &y, &w, &alt, &cl))
+      continue;
+    if (!have++) {
+      x0 = x1 = x;
+      y0 = y1 = y;
+    } else {
+      x0 = x < x0 ? x : x0;
+      x1 = x > x1 ? x : x1;
+      y0 = y < y0 ? y : y0;
+      y1 = y > y1 ? y : y1;
+    }
+  }
+  if (have && x1 - x0 <= VC_CLBOX && y1 - y0 <= VC_CLBOX) {
+    rp[0] = flt((x0 + x1) * 0.5f);
+    rp[1] = flt((y0 + y1) * 0.5f);
+    return 1;
+  }
+  if (!fe)
+    return 0;
+  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 2: the points near, by depth */
+    ++*seen;
+    if (!pass && na) { /* (resolve's walk of the chain and the anchors) */
+      while (a < na && anc[a] > r + VC_NEAR)
+        a++;
+      if (a == na)
+        break;
+      if (anc[a] + VC_NEAR < r)
+        continue;
+    }
+    if (!(rk = res_place(tab, en, r, &x, &y, &w, &alt, &cl)))
+      return 0;
+    for (t = 0; t < ng; t++)
+      if (near8(g[t].x, g[t].y, x, y))
+        break;
+    if (t == ng) {
+      if (ng == SEV_PTS)
+        return 0;
+      g[ng].x = x;
+      g[ng].y = y;
+      g[ng++].nd = 0;
+    }
+    g[t].ox = x; /* its oldest so far */
+    g[t].oy = y;
+    if (!sev_depths(en, rk, x, y, w, alt, tab, g[t].d, &g[t].nd, cost))
+      return 0;
+  }
+  for (t = 0; t < ng && fit < 2; t++) {
+    int ok = 0;
+    for (m = 0; m < g[t].nd && !ok; m++) {
+      ok = 1;
+      for (j = 0; j < n && ok; j++)
+        if (!amb[j] && fe[j] && fen[j]) {
+          unsigned q;
+          for (q = 0; q < fen[j]; q++)
+            if (under4b(&fe[j][q].w, &g[t].d[m].w))
+              break;
+          ok = q < fen[j];
+        }
+    }
+    if (ok) {
+      fit++;
+      gf = t;
+    }
+  }
+  if (fit != 1 || !g[gf].nd)
+    return 0;
+  for (m = 0; m < g[gf].nd; m++)
+    rc[m] = g[gf].d[m];
+  *rn = g[gf].nd;
+  rp[0] = g[gf].ox;
+  rp[1] = g[gf].oy;
+  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r], ++*seen) /* its oldest (#192's) */
+    if (res_place(tab, en, r, &x, &y, &w, &alt, &cl) && near8(g[gf].x, g[gf].y, x, y)) {
+      rp[0] = x;
+      rp[1] = y;
+    }
+  return 2;
+}
+
 static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int n,
                    Cand rc[4][RC_MAX], unsigned *rn, float rp[4][2], int *rx, unsigned *cost,
-                   int *one, int *why) {
+                   int *one, int *why, const Cand *const *fe, const unsigned *fen, int *sev) {
   unsigned anc[32], na = 0, a;
   int i;
   *one = 1;
@@ -4618,6 +4809,7 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
     if (!amb[i])
       continue;
     rx[i] = 0;
+    sev[i] = 0;
     /* The projections near the others in the order, or all of them if none
      * is (a second pass). #192: the whole chain, however long; only those
      * taken are kept, and only to count the points. */
@@ -4694,9 +4886,15 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
     if (pts != 1 || !near)
       *one = 0;
     if (cl) { /* a clamped point near: drawn at its place, if the order names it alone */
-      if (!onept) {
-        *why = RW_CLAMP_SEV;
-        return 0;
+      if (!onept) { /* #302: among several */
+        if (!(sev[i] = res_several(tab, en, ks[i], anc, na, pass, fe, fen, amb, n, rc[i], &rn[i],
+                                   rp[i], cost, &seen))) {
+          *why = RW_CLAMP_SEV;
+          return 0;
+        }
+        rx[i] = 1;
+        cost[VCC_LOOK_LINES] += seen;
+        continue;
       }
       rx[i] = 1;
       rp[i][0] = fx;
@@ -4840,7 +5038,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
   int rwhy = -1; /* ... why not, when resolve ran (#197, RW_*) */
   /* ... those whose order named a clamped point alone, and its place (#192) */
   float rp[4][2];
-  int rx[4] = {0, 0, 0, 0};
+  int rx[4] = {0, 0, 0, 0}, sev[4] = {0, 0, 0, 0}; /* (#302: res_several's way) */
   VCacheVert dv = {0, 0, 1};
   /* vertices with no entry their renderer handed over (#189): its
    * hand-over, and those used */
@@ -5047,7 +5245,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     }
     derive_place(tab, gen, xy, slotf, none, &lk, cost, &pv, &slot, &dr, 0, NULL, NULL);
     ks[none] = slot ? (int)slot - 1 : -1; /* its projection's places: one more of the polygon's */
-    if (resolve(tab, gen, ks, amb, n, rc, rn, rp, rx, cost, &one, &rwhy)) {
+    if (resolve(tab, gen, ks, amb, n, rc, rn, rp, rx, cost, &one, &rwhy, e, en, sev)) {
       rwhy = RW_SPREAD;
       for (i = 0; i < n; i++) {
         e2[i] = amb[i] ? rc[i] : e[i];
@@ -5078,6 +5276,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
       st->resolved += (unsigned)nambig;
       st->res_order += one ? (unsigned)nambig : 0;
       st->res_der += (unsigned)nambig;
+      sev_count(pres, amb, sev, n);
       st->derived++;
       st->der_snap += der_snap != 0;
     } else {
@@ -5094,7 +5293,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     for (i = 0; i < n; i++)
       if (!amb[i])
         ks[i] = (int)((ref[i] & VREF_SLOT) - 1);
-    if (resolve((Table *)ptab, gen, ks, amb, n, rc, rn, rp, rx, cost, &one, &rwhy)) {
+    if (resolve((Table *)ptab, gen, ks, amb, n, rc, rn, rp, rx, cost, &one, &rwhy, e, en, sev)) {
       rwhy = RW_SPREAD;
       for (i = 0; i < n; i++) {
         e2[i] = amb[i] ? rc[i] : e[i];
@@ -5115,6 +5314,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         st->hits += (unsigned)nambig;
         st->resolved += (unsigned)nambig;
         st->res_order += one ? (unsigned)nambig : 0;
+        sev_count(pres, amb, sev, n);
       } else
         memset(pick, 0, sizeof pick);
     }
@@ -5139,7 +5339,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         } else if (!amb[i])
           ks[i] = e[i] && !hk[i] ? (int)((ref[i] & VREF_SLOT) - 1) : -1;
       }
-      if (resolve((Table *)ptab, gen, ks, amb, n, rc, rn, rp, rx, cost, &one, &why2)) {
+      if (resolve((Table *)ptab, gen, ks, amb, n, rc, rn, rp, rx, cost, &one, &why2, e, en, sev)) {
         for (i = 0; i < n; i++) {
           e2[i] = amb[i] ? rc[i] : e[i];
           en2[i] = amb[i] ? rn[i] : en[i];
@@ -5163,6 +5363,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         st->resolved += (unsigned)nambig;
         st->res_order += one ? (unsigned)nambig : 0;
         st->res_alias += (unsigned)na;
+        sev_count(pres, amb, sev, n);
         nnone = 0;
         none = -1;
       } else {
@@ -5286,12 +5487,14 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         int ks2[4], one, why2;
         for (i = 0; i < n; i++)
           ks2[i] = ares[i] ? ks[i] : ow[i] ? oent[i] : e[i] && !hk[i] ? (int)((ref[i] & VREF_SLOT) - 1) : -1;
-        if (resolve((Table *)ptab, gen, ks2, ares, n, rc, rn, rp, rx, cost, &one, &why2)) {
+        if (resolve((Table *)ptab, gen, ks2, ares, n, rc, rn, rp, rx, cost, &one, &why2, NULL, NULL,
+                    sev)) {
           for (i = 0; i < n; i++)
             if (ares[i]) {
               e2[i] = rc[i];
               en2[i] = rn[i];
             }
+          sev_count(pres, ares, sev, n);
         } else {
           /* none: the moved corner is still found at its own point, and the
            * polygon drawn affine with its ambiguous corners at their keys

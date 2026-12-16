@@ -28,11 +28,15 @@ typedef struct {
   int npeeks;          /* --peek ADDR:N: log N words of PS1 RAM with every shot */
   struct { uint32_t addr; int n; } peeks[8];
   int lod_stats;       /* --lod-stats N: a draw-distance line every N vblanks */
+  int vcache_every;    /* --vcache-every N: the vcache window lines every N vblanks (#302) */
   int ncheats;         /* --cheat V:NAME[:LEVEL]: the options menu's cheats */
   struct { int vblank, cheat, level; } cheats[8];
 } HostOpts;
 
 extern HostOpts g_host_opts;
+
+/* --vcache-every N: the Vita's window lines since the last window (#302) */
+void host_vcache_window(int vblank);
 
 /* log.c */
 void host_log_open(const char *path); /* also log to this file */
