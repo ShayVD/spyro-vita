@@ -35,7 +35,7 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - **G9** needs no interface call on the Vita: the held-level ring drops the oldest frames above its max back to prime after a stall, and loading a save state clears it (`vita_audio_clear`).
 - **Checked:** against develop 2 of 400 stripped objects differ (`audio.c`, `mixer.c`), `.text` −202 B. Gate: host tests 1,067 s ok, `noassets` ok. Vita3K, 8 routes against `base-e603aaa`: 685 shots identical (`shots_cmp` 0/0/0). The 2,700-vblank title WAV is byte-identical (`28e90498…`, 7,938,044 bytes) for the linux32 host, develop's VPK, and the branch with mixer=3 and mixer=1. `tools/mixer_ab.sh` demo 26/26 (WAV `5c3949b6…`, as in D84) and gems 20/20 identical. Host ctest's `audio_ring`: 0 underruns in 10 simulated minutes at 59.94 Hz. Runs in `runtime/autopilot/runs/vita/issue-285-1/`.
 - **Not checked:** underruns over minutes on a device, and mixer=0-2 on hardware. In Vita3K with Cubeb the output thread stalls after 3 grains on develop too, so the ring fills and pushes are lost (the new counter shows it). That needs a hardware run (#315, the owner's yes). Encore's rule that queued audio is dropped at RESUME isn't applied to this ring yet; #288 wires the events.
-- **Left:** `SDL_INIT_AUDIO` and SDL-audio comments in `main.c`/`vita.h` (#314).
+- **Left:** `SDL_INIT_AUDIO` and SDL-audio comments in `main.c`/`vita.h` (#314). Done by #314 (2026-12-16): `SDL_Init(g_vita_gpu ? 0 : SDL_INIT_VIDEO)`, SDL is now only gpu=0's video; the `main.c`/`vita.h` audio and pad comments describe Encore's ring and pad. Gate: host tests 2,945 s ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, title WAV `28e90498…` with mixer=3 and mixer=1.
 
 ### D289. The wobble fix places a vertex with a clamped point among several near ones: a 4-pixel box's centre, else the one near point whose depth fits (#302, 2026-12-16)
 
@@ -46,3 +46,59 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - **The box size** is a trade-off measured on the debug data: 1 px covers ~13% of events, 2 px 32%, 4 px 64% (chosen), 8 px 75%.
 - **Checked:** route H, whole run: clamped among several 6,273 → 2,990 (box 3,204, depth 63); left ambiguous 6,471 → 3,192; "depths 4x apart" unchanged. Same answers (the kit's `same_answers_pairs.py`) on S, Si, P, Pf, T, D, D60 and H: no polygon handled before changed (newly handled S 739, Si 1,494, H 1,288). Gate: host tests 2,978 s ok, `noassets` ok. Vita3K, 8 routes against `base-e603aaa`: 685 shots identical; counters no worse (owner60 `vc.invalid` 86.5 → 60.7, `vc.clamped` 55.2 → 42.5 a frame; `vc.div`/`probe`/`lines` also move because the baseline predates D281). Runs in `runtime/autopilot/runs/vita/issue-302-1/`.
 - **Left** (filed): far mobys whose saturated points spread wider than 4 px and the dragon's close-ups (SX clamped at -1024, every near point at one depth) need the renderers to name each vertex's projection (#310, `moby_hand.c`, `pete_render_hand.c`; kb `ps1-wobble-fix-name-screen-points-by-projection`); route H to the fairy and a Vita3K twin (#311); polygons found whole with depths 4x apart, drawn affine (#312). Not checked on the Vita: the owner's eye on Dark Hollow.
+
+### D290. Hardware session 10 on develop 210da0c: D289 halves the clamped points in Artisans on the Vita at no cost; D286-D288 boot, read the pad and play sound with no audio gaps (2026-12-16)
+
+- **Why:** the owner's yes in the coordinator's conversation, "yes, run the Vita checks on develop's build", for #302/D289 (wobble fix at the owner's settings), #284/#307 (input and start-up) and #285 (audio). Results in `runtime/hw-210da0c/RESULTS.md`; scripts `runtime/autopilot/hw-session10.sh`, `hw-session10b.sh`; logs `logs/hw-hw10a1`, `hw10a2`, `hw10t`, `hw10k`, `hw10h`.
+- **Found:**
+  - **Artisans** (pause-ws pad, ap20-art keys: 16:9, interp=4, wobble fix, draw distance 400, virtual vblanks), against ap24a1 (bb41e76, the same route and keys): vertices left as a clamped point among several 971 → 471 (the box rule placed 451), left ambiguous 1,000 → 512, polygons found whole 99.796 → 99.800%. Its two runs gave identical counts. Vblanks 6,600-7,800: game thread 12.33 → 11.70 ms, busy 77.0 → 75.5%, 0 late in both.
+  - **Dark Hollow** at the owner's settings (the K route's menu test ends there): standing at the start for 3,500 vblanks, 0 clamped among several and 56 left ambiguous. The owner's 90c3bd2 log also had none at the start: its 9,239 came while walking the hedges, which no pad route reaches yet (#311).
+  - **Start-up and pad** (title.cfg, the owner's PAL disc): Encore's interface came up once, `vita pad 0 (Encore's platform interface)`, the title screen at vblank 437, the run ended at frames=2700. The pad routes drove the game as before, and menu_test opened the menu twice.
+  - **Audio** (the K route in real time, 18,000 vblanks, mixer=3): 0 pushes didn't fit and the queue never ran dry in 60 windows; grains of silence only in the first window (boot); the ring's low point never under 793 frames; the mixer took 0.26 ms a vblank.
+  - Develop's eboot is left on the Vita, READBACK IDENTICAL (afafb8c5…); the owner's files were back after every run.
+- **Not covered (the owner, by hand):** Dark Hollow along the hedges to the dragon and the fairy; SELECT+START (a pad script's buttons are ORed in after `vita_menu_filter`, so it can't test the combination); listening for crackle (#315).
+
+### D291. The Vita's vblank timing goes through Encore's `enc_vblank_count` and `enc_vblank_wait` (#286, #251 step 5, 2026-12-16)
+
+- **Why:** #251 moves the Vita onto Encore's platform interface one area per PR (D247); timing is step 5.
+- **Chosen:**
+  - `vblank.c`'s `vcount()` (D28's `psx_clock_due`) reads `enc_vblank_count()`: the display's counter widened by Encore's `vpk_vcount` (D90, kb `vita-vcount-16-bit-wraps`), less the vblanks spent suspended. `wait_display()` calls `enc_vblank_wait()`, `sceDisplayWaitVblankStart` at the backend's 60 Hz.
+  - `vcount_test=N` and a failed `enc_platform_init` keep the local widening: Encore reads the counter itself, so the test can't move it, and Encore's widening is the same `vpk_vcount_widen` that `tests/vcount` covers.
+  - The render thread's 16-bit view (`vita_display_vcount`, `vita_vblank_past_due`, D112) follows Encore's count through `s_vc_offset`, because `enc_vblank_count` updates backend state and isn't for a second thread. The game thread takes the offset again whenever the two disagree, which only happens after a suspend.
+  - G11 and G12 don't arise on the Vita: the source opens at the display's 60 Hz, so the backend never paces on a clock of its own, and the display's wait can't be refused.
+  - **Gap G19:** Encore's suspend skip only works if `enc_input_poll` runs before the first `enc_vblank_count` after a resume; spyro's `psx_clock_due` reads the count first, so the first VSync after a resume still clamps the gap to 8 catch-up vblanks, as before. Encore's fix: take the skip inside `enc_vblank_count`, and add a display count a render thread may read (#319).
+- **Checked:** 2 of 402 stripped objects differ (`vblank.c` +128 B `.text`, `savestate.c`'s build stamp). Gate: host tests 1,183 s ok, `noassets` ok. Vita3K 8 routes 685/685 identical to `base-e603aaa` (these run `realtime=0`, which doesn't call `vcount()`). `REALTIME=1` title, demo60 and `vcount_test=1500` on base and branch: 57.6-59.8 vblanks/s, late counts inside the base runs' spread (demo60 base 2,367 and 2,410, branch 2,407), the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-286-1/`.
+- **Not checked:** a suspend and resume, and a real 18-minute wrap through Encore's widening (hardware, #320).
+
+### D292. Route H goes on to Dark Hollow's first fairy, with a Vita3K twin `dark-hollow` (#311, 2026-12-16)
+
+- **Why:** #302's owner log (`logs/hw-owner-90c3bd2-1724`) has its worst Dark Hollow window at vblank 8,100 (885 left ambiguous, 776 "an invalid projection near"), and route H stopped before it.
+- **Chosen:**
+  - Route H (`tools/oracle/pads/route_dark_hollow.txt`) presses nothing through the first dragon's talk (it ends at +3,972 vblanks after Dark Hollow's first play vblank), puts Spyro back in front of the pedestal at +4,100 with three pokes, and stands; the pad's fairy (class 110, `moby_update.c`) starts its cutscene at +4,117. The route now runs to 11,400 frames.
+  - Its Vita3K twin is the autopilot's `dark-hollow` route (`tools/vita/hw-routes/dark-hollow.pad`, `autopilot/config.json`) at the owner's settings. It reaches Dark Hollow through the options menu's LEVEL WARP (`menu_test=6500`) in place of `--tour`, plays route H's lines at 6,656+N, and takes route H's pokes as `poke=V:ADDR=VALUE` config lines, since the Vita pad parser has no `poke:` or anchors. It plays the same relative vblanks as the host route.
+- **Found:** both reproduce the owner's worst window as 713 "invalid projection near" (host window 11,100: 772 / 713 / 43 / 11; Vita3K 10,800: 784 / 713 / 43 / 23). They come from the end of the dragon talk, as the camera swings back to Spyro; the fairy's own window has none. Follow-up: #318.
+- **Checked:** host route H exit 0; Vita3K `dark-hollow` on develop 210da0c, two runs exit 0, `invalid_accesses=0`, 111 shots identical between them; gate: host tests 3,490 s ok, `noassets` ok. Runs in `runtime/autopilot/runs/vita/issue-311-1/`.
+- **Baseline:** `base-e603aaa` has no `dark-hollow` route; `issue-311-1/dark-hollow` (develop 210da0c) is its first reference.
+- **Also found:** `--moby-dump` segfaults during a dragon talk (#316); a guest crash under `tools/tc` could leave the Docker queue held (#317).
+
+### D293. #271's draw-distance rule can be switched at run time: `dd_free=` and `--dd-free` (#295, 2026-12-16)
+
+- **Why:** D272's rule (#271, `LodConfig.grow_free`) was on by default with no way to turn it off without a rebuild (`-DSPYRO_DD_FREE_DEFAULT=0`), so a hardware A/B of it needed two VPKs.
+- **Chosen:** `dd_free=0|1` in the Vita config (`src/platform/vita/main.c` `read_config`) and `--dd-free 0|1` on the host (`src/platform/linux32/main.c`) set `g_lod.grow_free`. The default stays 1. The start-up log line says which. The host's lod line buffer (`src/platform/linux32/vblank.c`) goes from 400 to 640 bytes, as on the Vita's `picture.c`: host lod lines reach 463 characters, and the old buffer cut the `free` suffix.
+- **Checked:**
+  - Vita3K owner60, stone60, toasty60: `dd_free=0` gives the same lod lines and shots as a `-DSPYRO_DD_FREE_DEFAULT=0` build (no `free` suffix); `dd_free=1` the same as the default. On owner60, `dd_free=0` also matches base-20d3514 (before #271).
+  - Gate: the default VPK's 8 routes are 685/685 identical to `base-e603aaa`; host tests 1,413 s ok; `noassets` ok.
+  - Host O60, S60, T: the same pairs match. Host ctest 45/45, the transition sweep 5/5 (on the branch; develop had moved only in Vita-only files and docs since).
+  - Runs in `runtime/autopilot/runs/vita/issue-295-1/`.
+- **Note:** `base-20d3514` and `base-e603aaa` predate D283, so stone60's and toasty60's lod lines differ from them in both modes (D283's load rule), not from this change. Lod-line comparisons need a baseline from current develop.
+- **Open:** the hardware A/B (`runs/vita/issue-295-1/hw/hw-session-295.sh`: `dd_free=1, 0, 0, 1` on the owner60 and o-toasty pads in real time) waits for the owner's yes (#323).
+
+### D294. `tools/tc` bounds how long a command can hold the Docker queue (#317, 2026-12-16)
+
+- **Why:** on 2026-12-16 a qemu guest segfault (#316) left its `docker run` client hung with no container, holding the machine-wide Docker queue (`~/.cache/spyro-vita/docker.lock`) for 2 h 20 min despite an outer `perl alarm`; every gate and worker waited, and #314's first gate timed out.
+- **Chosen** (`tools/tc` only; both apply only when a command is given, not to a bare shell):
+  - Inside the container the command runs as `exec timeout -k 10 -v ${TC_TIMEOUT:-7200} CMD` (`--foreground` on a tty; `TC_TIMEOUT=0` = no limit). A hung guest gets TERM, then KILL 10 s later, and exits 124 or 137; the container ends and the queue is freed. The exec chain, PID, signals and the command's own exit code are otherwise unchanged.
+  - The container writes a heartbeat counter to `build/.tc/hb.*` every 5 s. Before the exec, `tools/tc` starts a watcher for the client's PID (which becomes run.sh, queue.py, then `docker run`; the watcher holds no lock fd). If the heartbeat stops for `TC_STALE` (default 120; 0 = off) of the watcher's own 1 s polls while the client still runs, it says why on stderr and sends TERM, then KILL 10 s later. Polls, not wall time, so a sleeping Mac doesn't trip it; no heartbeat at all (still queued) means no action. It removes the heartbeat file when the client exits.
+  - Not in Encore's `tools/docker/queue.py`: it execs `docker run` with the flock fd, so releasing the lock when the container is gone would change the protocol other ports' vendored copies share.
+- **Measured** (`runtime/autopilot/runs/vita/issue-317-1/`, through the real queue): a hung client whose container was killed was freed 31.8 s after (before: still holding at 94 s); a TERM-ignoring command with `TC_TIMEOUT=5` ended rc 137; a guest NULL write and `kill -SEGV` of qemu-i386 ended rc 139 with the queue free; no false stop on `sleep 45` with `TC_STALE=10`. Host ctest 45/45 under the watcher (worker 955 s, gate 999 s); `noassets` ok.
+- **Follow-up:** the sweep runs longer than 7,200 s at `-j5`: its command needs `TC_TIMEOUT=14400` (or 0), and `docs/host-build.md` should describe the limits (#322). `tools/pc/tc` and `tools/ps4/tc` have neither limit.

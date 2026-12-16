@@ -1,13 +1,18 @@
 /* Vita time (decisions D28). By default the game's vblanks follow the
- * display's own counter (sceDisplayGetVcount, widened from its 16 bits by
- * Encore's vpk_vcount.h, targets/vita/runtime/vcount, D90): VSync(0) waits for the next
- * real vblank if the game is early, and if it is late runs every vblank it
- * missed (pad, CD, SPU, the game's VSync callback), as the PS1's interrupt
- * would have, so the game's delta time keeps its speed and the audio stays
- * continuous; the picture is shown once per VSync call. realtime=0 keeps the
- * linux32 host's virtual time (D17: VSync(0) is exactly one vblank), so
- * scripted test runs replay exactly. The clock, its catch-up arithmetic and
- * VSync itself are shared with linux32 (common/clock.c, libetc.c, D104).
+ * display's own counter, read through Encore's platform interface (#286):
+ * enc_vblank_count is sceDisplayGetVcount widened from its 16 bits by
+ * Encore's vpk_vcount (targets/vita/runtime/vcount, D90) less the vblanks
+ * spent suspended, and enc_vblank_wait is sceDisplayWaitVblankStart (the
+ * backend's source runs at the display's 60 Hz: gpu_gl.c opens the video
+ * at refresh_hz 60, and without a video open it is 60 too). VSync(0) waits
+ * for the next real vblank if the game is early, and if it is late runs
+ * every vblank it missed (pad, CD, SPU, the game's VSync callback), as the
+ * PS1's interrupt would have, so the game's delta time keeps its speed and
+ * the audio stays continuous; the picture is shown once per VSync call.
+ * realtime=0 keeps the linux32 host's virtual time (D17: VSync(0) is
+ * exactly one vblank), so scripted test runs replay exactly. The clock, its
+ * catch-up arithmetic and VSync itself are shared with linux32
+ * (common/clock.c, libetc.c, D104).
  * Also PsyX's scene hooks (isbg clears), the same as linux32's. */
 #include "../../game/tick60.h"
 #include "vita.h"
@@ -21,6 +26,8 @@
 #include "psx_hooks.h"
 
 #include <assert.h> /* PsyCross headers use static_assert */
+#include "encore/platform.h"
+
 #include <psp2/display.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -200,12 +207,36 @@ static void hold(void) {
   s_hold = 0;
 }
 
-/* The display's vcount, widened (D90). vcount_test=N (tests) moves its 16
- * bits so they wrap N vblanks after the first read, not up to 18 minutes on. */
+/* The display's vblanks as the game counts them (D28, D90).
+ *  - By default Encore's enc_vblank_count (#286), which widens the
+ *    display's 16 bits itself (kb vita-vcount-16-bit-wraps) and leaves out
+ *    the vblanks spent suspended (platform.h's suspend rule).
+ *  - vcount_test=N (tests) and a platform interface that didn't start
+ *    (main.c's enc_start) widen the display's counter here, as before #286:
+ *    vcount_test moves its 16 bits so they wrap N vblanks after the first
+ *    read, not up to 18 minutes on. Encore reads the display's counter
+ *    itself, so its own widening can't be moved; it is the same
+ *    vpk_vcount_widen (tests/vcount on the host).
+ * s_vc_offset: what the display's 16 bits need added to be this count's
+ * low 16 bits, for the render thread (vita_display_vcount below): the test
+ * offset, or with Encore the vblanks it left out (0 until a suspend). Only
+ * the game thread writes it. */
 static volatile unsigned s_vc_offset;
+
+static int enc_up(void) { return g_vita_opts.vcount_test <= 0 && enc_platform_info() != NULL; }
 
 static int vcount(void) {
   unsigned raw = (unsigned)sceDisplayGetVcount();
+  if (enc_up()) {
+    unsigned count = (unsigned)enc_vblank_count();
+    /* the render thread's view: the display's 16 bits less the vblanks
+     * Encore skipped. Taken afresh only when the counter didn't move
+     * across Encore's own read (raw then is the value Encore read). */
+    if (((raw + s_vc_offset - count) & 0xffffu) != 0 &&
+        (unsigned)sceDisplayGetVcount() == raw)
+      s_vc_offset = (count - raw) & 0xffffu;
+    return (int)count;
+  }
   if (!s_vc.valid && g_vita_opts.vcount_test > 0) {
     s_vc_offset = 0x10000u - (unsigned)g_vita_opts.vcount_test - raw;
     vita_log("vcount_test: the display's 16-bit vcount wraps in %d vblanks (D90)",
@@ -234,7 +265,14 @@ int vita_vblank_past_due(int due) {
       (int16_t)(uint16_t)(raw - (unsigned)psx_clock_display_due(base, due)));
 }
 
-static void wait_display(void) { sceDisplayWaitVblankStart(); }
+/* The display's next vblank: Encore's enc_vblank_wait (#286), which at the
+ * source's 60 Hz is sceDisplayWaitVblankStart, a wait the display really
+ * does (the PC's gaps G11 and G12 don't arise: the backend never paces on a
+ * clock of its own here, and no driver can refuse the wait). */
+static void wait_display(void) {
+  if (!enc_up() || enc_vblank_wait() != ENC_OK)
+    sceDisplayWaitVblankStart();
+}
 
 /* VSync(0) (libetc.c): one vblank with realtime=0; otherwise up to the
  * display's, every one missed after a late tick (psx_clock_due). */

@@ -122,8 +122,9 @@
  *                       for its mix; 0 the game thread, as before. 3
  *                       (default, D88): the native mix on that thread (D84:
  *                       SPU RAM decoded to PCM once, NEON, XA decoded on the
- *                       read-ahead thread, sceAudioOut instead of SDL2's
- *                       audio; the same samples); 4: 3 in lockstep
+ *                       read-ahead thread; the same samples); 4: 3 in
+ *                       lockstep. Every mixer's sound goes through Encore's
+ *                       held-level ring to sceAudioOut (D288)
  *       render_thread=0 GL on the game thread, as before D63 (default 1:
  *                       with gpu=1, every GL call on a render thread of its
  *                       own on core 2, the game thread on core 0; D68)
@@ -341,6 +342,12 @@
  *                       draw keeps under LOD_BUDGET_60, 48 KB of primitives,
  *                       as the default was until #212 (D175); dd_budget=N
  *                       (2-1024): under N KB
+ *       dd_free=0       with a 60 Hz budget, a draw over it holds the
+ *                       longer distance back as before #271. The default,
+ *                       1, still lets the scale grow while each draw writes
+ *                       no more bytes and vertex-cache records than the
+ *                       last 1x draw, and backs off as soon as it writes
+ *                       more (the owner's decision of 2026-11-26; lod.c)
  *       tex_cache=0     with gpu=1, sample textures from VRAM with the
  *                       palette lookup per pixel instead of the decoded
  *                       atlas (default 1; the same pixels; D41)
@@ -770,6 +777,8 @@ static void read_config(void) {
                      : kb > 0                      ? (kb > 1024 ? 1024 : kb) * 1024
                                                    : 0;
     }
+    else if (!strcmp(line, "dd_free")) /* #271: 0 the 60 Hz budget alone, as before */
+      g_lod.grow_free = atoi(v) != 0;
     else if (!strcmp(line, "state_test"))
       vita_savestate_config(v);
     else if (vita_watchdog_config(line, v))
@@ -1092,11 +1101,10 @@ int main(int argc, char **argv) {
   vita_log("renderer: %s", g_vita_gpu ? "GPU (vitaGL, gpu=1)" : "software (gpu=0)");
 
   SDL_SetMainReady();
-  /* with gpu=1 vitaGL owns the GXM display; SDL is only the audio (the pad
-   * is Encore's, #284, #307) */
-  /* mixer=3, 4 send the audio to sceAudioOut themselves (audio.c, D84) */
-  if (SDL_Init((g_vita_gpu ? 0 : SDL_INIT_VIDEO) | (g_vita_opts.mixer >= 3 ? 0 : SDL_INIT_AUDIO)) !=
-      0) {
+  /* SDL is only gpu=0's video: with gpu=1 vitaGL owns the GXM display, the
+   * pad is Encore's (#284, #307), and every mixer sends its audio through
+   * Encore's held-level ring to sceAudioOut (audio.c, D84, D288) */
+  if (SDL_Init(g_vita_gpu ? 0 : SDL_INIT_VIDEO) != 0) {
     vita_log("SDL_Init failed: %s", SDL_GetError());
     vita_exit(1);
   }

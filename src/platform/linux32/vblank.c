@@ -89,7 +89,7 @@ void host_vblank(void) {
     }
   }
   if (g_host_opts.lod_stats && v % g_host_opts.lod_stats == 0) {
-    char line[400];
+    char line[640]; /* as the Vita's (picture.c, D214): with dd_free's part (#271) */
     port_lod_report(line, sizeof line);
     if (line[0])
       host_log("lod %d: %s", v, line);

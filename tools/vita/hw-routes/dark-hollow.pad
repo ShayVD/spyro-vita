@@ -1,0 +1,77 @@
+# The dark-hollow route (#311), the Vita3K twin of the host's route H (tools/oracle/pads/route_dark_hollow.txt,
+# #302): the pause route's boot, title and New Game (pause-ws.pad's first lines, Artisans play from 6,349), the
+# menu's LEVEL WARP to Dark Hollow at 6,500 (autopilot/config.json's menu_test and menu_keys: WARP TO two steps on
+# from Artisans home, then X twice; Dark Hollow's play from 6,540), then route H's lines at 6,656 + N (route H's
+# anchor is 116 vblanks after Dark Hollow's first play vblank on the host too: 7,049 and 6,933). Its pokes,
+# which a Vita pad script can't hold, are the route's poke=V:ADDR=VALUE config lines at the same vblanks:
+# Spyro put in front of the first dragon's pedestal at 8,525, on it at 9,405 (the dragon talk), and back in
+# front of it at 10,756, after the talk (9,406 to 10,628, as route H's +2,750 to +3,972), for the fairy's
+# cutscene (gamestate 11) from 10,773 (route H's +4,117); the run ends in its menu at 11,100. Its window at
+# 10,800 holds the talk's end and the fairy, as the owner's at 8,100 (#302's hw-owner-90c3bd2-1724): 713
+# vertices left ambiguous as "an invalid projection near" (the owner's 776). Absolute vblanks: with virtual
+# vblanks (no REALTIME=1) every run plays the same. In Vita3K (the autopilot's route, at the owner's settings of
+# #302: widescreen=1 interp=4 draw_distance=400 persp=1 subpixel=1):
+#   PAD=$PWD/tools/vita/hw-routes/dark-hollow.pad VPK=... HW_GAME=$PWD/tools/vita/hw.game \
+#     bash third_party/encore/targets/vita/tools/v3k_run.sh OUT 1500 <the dark-hollow route's config lines>
+2 none
+2 none
+1902 start
+1908 none
+2102 cross
+2108 none
+2402 cross
+2408 none
+2602 cross
+2608 none
+2802 cross
+2808 none
+6657 up
+6663 up+right
+6789 up
+6807 up+right
+6819 up
+6825 up+right
+6837 up+cross
+6845 up
+6875 up+cross
+6883 up
+6913 up+cross
+6921 up
+6951 up+cross
+6959 up
+6989 up+cross
+6997 up
+7027 up+cross
+7035 up
+7071 up+cross
+7077 up+left+cross
+7083 up+left
+7125 up
+7131 up+right
+7137 up+right+cross
+7149 up+right
+7155 up+left
+7173 up
+7185 up+cross
+7191 up+right+cross
+7197 up+right
+7209 up+right+cross
+7221 up+left
+7245 up
+7257 up+right
+7581 up
+7593 up+cross
+7605 up+right+cross
+7617 up+right
+7665 none
+7705 r1
+8065 none
+8105 l1
+8465 none
+8585 r1
+8945 none
+8985 l1
+9345 none
+9405 none
+10656 up
+10696 none
