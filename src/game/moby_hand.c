@@ -30,7 +30,7 @@
 #define RENDER_READABLE 1 /* render_hand.h: no GTE data registers, scratchpad or spill area (D124) */
 #include "render_hand.h"
 #include "region.h"
-#include "psx_vcache.h" /* PSX_VC_DERIVE (#243: the sprites) */
+#include "psx_vcache.h" /* PSX_VC_DERIVE (#243: the sprites; #310: saturated vertices) */
 
 extern char D_8006FCF4[];       /* the moby renderers' tables (TBL_*) */
 extern char D_800757B0[];       /* the primitive buffer's next free byte */
@@ -152,6 +152,55 @@ static inline void VtxNext(Vtx *v, u32 raw, u32 delta, u32 shift) {
     VtxLoad(v, raw);
 }
 
+/* #310: a vertex whose projection saturated (the GTE's FLAG: IR1 or IR2
+ * saturated, SZ3 or the divide overflowed, SX2 or SY2 saturated) lands on a
+ * key other clamped points share: a far moby's vertices pile onto a few
+ * keys, so the vertex cache can't tell from the screen which point a face's
+ * vertex is. While the cache records, each such projection is named for it
+ * (vcache.c VCD_NAMED, who VCD_WHO_N: past psx_vcache.h's list) under the
+ * moby drawn and the vertex's index, the moment it is made, and once the
+ * record's transform is done its other vertices too (SatNameRest: a face's
+ * vertex that is not saturated may share a saturated one's key); each face
+ * drawn then keeps its vertices at their named projections, under its
+ * vertices' keys mixed (VCD_PIECE_V, u/v 0: an untextured face has none the
+ * walk could read) and the vertex's place in the primitive. Calls only:
+ * nothing the game reads changes. */
+#define VCD_NAMED VCD_WHO_N
+#define NGTE_SAT ((1u << 24) | (1u << 23) | (1u << 18) | (1u << 17) | (1u << 14) | (1u << 13))
+#define MOBY_NAME(seq, j) (0x40000000u | ((seq) & 0xFFFFu) << 9 | (u32)(j)) /* (j < 0x200) */
+/* A record's names (on its draw's stack: no state outlives the call): the
+ * vertices named by index, the names' seq (the record's address and which
+ * draw: a moby's names are its own in the frame), whether one was named */
+typedef struct {
+  u32 bits[0x200 / 32];
+  u32 seq;
+  int any;
+} SatState;
+
+/* the projection t of vertex i just made: named if it saturated */
+static inline void SatName(SatState *ss, const NgteRtp *t, u32 i) {
+  if (__builtin_expect(ss != NULL, 0) && (t->flag & NGTE_SAT)) {
+    ss->bits[i >> 5] |= 1u << (i & 31);
+    ss->any = 1;
+    PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF, t->sxy, t->sxy, MOBY_NAME(ss->seq, i), 0,
+                  0);
+  }
+}
+
+/* #310: a record whose transform named a vertex: every other vertex named too,
+ * by its projection n - 1 - i back (the transform's, nothing projected
+ * since), so a face's vertex that shares a saturated point's key is found
+ * as well; xy the transform's screen words or clip words */
+static void SatNameRest(const SatState *ss, const u32 *xy, u32 n, int clip) {
+  u32 i;
+  for (i = 0; i < n; i++)
+    if (!((ss->bits[i >> 5] >> (i & 31)) & 1)) {
+      const u32 k = clip ? (u32)((s32)xy[i] >> 5) : xy[i];
+      PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF, k, k, MOBY_NAME(ss->seq, i),
+                    (int)(n - 1u - i), 0);
+    }
+}
+
 /* Clip flags below a screen x/y word shifted left 5: above, below, left of
  * and right of the screen. */
 static inline u32 ClipFlags(u32 sxy) {
@@ -183,7 +232,7 @@ static inline void SetFarColour(u32 c) {
 /* Transform, native: the projection read after the record's set-up; the
  * last four RTPS and the vertex left in V0 go to the sync. */
 static inline int TransformN(const NgteProj *P, NgteSync *sync, VtxStream cur, u32 n, u32 shift,
-                             u32 *xy, u32 *depth, int clip) {
+                             u32 *xy, u32 *depth, int clip, SatState *sat) {
   u32 all_out = ~0u, raw = *cur.word++, delta = raw & 1, i = 0;
   Vtx v;
   VtxLoad(&v, raw);
@@ -191,6 +240,7 @@ static inline int TransformN(const NgteProj *P, NgteSync *sync, VtxStream cur, u
   do {
     const u32 vxy = v.x + (v.y << 16), vz = v.z;
     const NgteRtp t = ngte_rtps_w(P, vxy, vz);
+    SatName(sat, &t, i); /* #310 */
     if (i + 4 >= n)
       ngte_rtps_rec(sync, vxy, vz, NGTE_RD_SZ3);
     raw = StreamNext(&cur, delta);
@@ -214,7 +264,7 @@ static inline int TransformN(const NgteProj *P, NgteSync *sync, VtxStream cur, u
  * after the last; V0's vertex (the blend after the last) goes to SYNC for a
  * sprite's projection. */
 static inline int TransformBlendN(NgteSync *sync, VtxStream cur, VtxStream next, u32 n, u32 progress,
-                                  u32 shift, u32 *xy, u32 *depth, int clip) {
+                                  u32 shift, u32 *xy, u32 *depth, int clip, SatState *sat) {
   const NgteProj P = ngte_proj_get();
   const int ir0 = (s16)progress;
   u32 all_out = ~0u, i = 0;
@@ -231,6 +281,7 @@ static inline int TransformBlendN(NgteSync *sync, VtxStream cur, VtxStream next,
   raw = StreamNext(&cur, delta);
   do {
     const NgteRtp t = ngte_rtps_w(&P, vxy, vz);
+    SatName(sat, &t, i); /* #310 */
     nraw = StreamNext(&next, ndelta);
     VtxNext(&v, raw, delta, shift);
     delta = raw & 1;
@@ -273,7 +324,30 @@ typedef struct {
   /* #243, for the vertex cache: the record's vertices (each projected once,
    * in order, before the faces) and the sprites' projections since */
   u32 nvert, nspr;
+  /* #310: the record named its vertices (every face's are kept), and the
+   * names' seq */
+  int sat;
+  u32 seq;
 } FaceCtx;
+
+/* #310: a face drawn (n vertices at byte offsets iv, index * 4, and screen
+ * words xy, in the primitive's order) of a record that named its vertices:
+ * each kept at its name */
+static void SatKeep(const FaceCtx *c, u32 n, const u32 *iv, const u32 *xy) {
+  u32 an = 0, k;
+  for (k = 0; k < n; k++)
+    an ^= VCD_PIECE_V(xy[k], 0, k);
+  for (k = 0; k < n; k++)
+    PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF | VCD_KEEP, xy[k], xy[k],
+                    MOBY_NAME(c->seq, iv[k] >> 2), 0, (int)VCD_CORNER(an, k));
+}
+#define SAT_KEEP(c, n, ...)                                                                        \
+  do {                                                                                             \
+    if (__builtin_expect((c)->sat, 0)) {                                                   \
+      const u32 kv_[] = {__VA_ARGS__};                                                             \
+      SatKeep((c), (n), kv_, kv_ + (n));                                                           \
+    }                                                                                              \
+  } while (0)
 
 /* Put the next primitive (size bytes, an ND_K_* kind) at the end of a
  * bucket's chain. With native_draw=1 (decisions D82, native_draw.h) it goes
@@ -345,6 +419,7 @@ HAND_INLINE void EmitTriangle(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2
     key = (u32)((s32)sum >> c->zshift) + FACE_ZOFF(cw);
     if ((s32)key < 0)
       return;
+    SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x10), AT32(p + 0x18)); /* #310 */
     if ((r = nd_open(3)) != NULL) {
       nd_mk_g3(r, col0 + 0x30000000u, AT32(p + 0x8), col1, AT32(p + 0x10), col2, AT32(p + 0x18));
       LinkRec(c, (key << 3) + c->buckets, 0x1C, r);
@@ -359,6 +434,7 @@ HAND_INLINE void EmitTriangle(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2
     key = (u32)((s32)sum >> c->zshift) + FACE_ZOFF(cw);
     if ((s32)key < 0)
       return;
+    SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20)); /* #310 */
     tex2 = tex[-1];
     if ((r = nd_open(3)) != NULL) {
       /* the record from the values (D86); the xy the face loop stored */
@@ -406,6 +482,8 @@ HAND_INLINE void EmitQuad(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2, u3
     sum += zoff;
     if ((s32)sum < 0)
       return;
+    SAT_KEEP(c, 4, i0, i1, i2, i3, AT32(p + 0x8), AT32(p + 0x10), AT32(p + 0x18),
+             AT32(p + 0x20)); /* #310 */
     if ((r = nd_open(4)) != NULL) {
       nd_mk_g4(r, col0 + 0x38000000u, AT32(p + 0x8), col1, AT32(p + 0x10), col2, AT32(p + 0x18),
                col3, AT32(p + 0x20));
@@ -420,6 +498,8 @@ HAND_INLINE void EmitQuad(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2, u3
     sum += zoff;
     if ((s32)sum < 0)
       return;
+    SAT_KEEP(c, 4, i0, i1, i2, i3, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20),
+             AT32(p + 0x2C)); /* #310 */
     tex2 = tex[-1];
     if ((r = nd_open(4)) != NULL) {
       nd_mk_gt4(r, col0 + 0x3C000000u + ((cw & 1) << 25), AT32(p + 0x8), tex[-3] + c->tex_bias, col1,
@@ -944,6 +1024,29 @@ static inline void FaceCtxBegin(FaceCtx *c, const RecState *s, u32 prim) {
   c->lowest = c->buckets + 0x900;
   c->highest = c->buckets;
   c->nspr = 0;
+  c->sat = 0; /* #310 (SatFaces) */
+  c->seq = 0;
+}
+
+/* #310: a record's names begin: ss for the transform while the vertex cache
+ * records, else NULL; seq the record's address and draw (spec 1: SpecDraw's) */
+static inline SatState *SatBegin(SatState *ss, const MobyRecord *rec, u32 spec) {
+  ss->any = 0;
+  if (__builtin_expect(g_psyxRtpDeriveHook == 0, 1))
+    return NULL;
+  memset(ss->bits, 0, sizeof ss->bits);
+  ss->seq = ((u32)((uintptr_t)rec >> 3) & 0x7FFFu) | spec << 15;
+  return ss;
+}
+
+/* #310: after the record's transform, if it named a vertex: the rest named
+ * too, and every face drawn keeps its vertices */
+static inline void SatFaces(FaceCtx *c, const SatState *ss, u32 n, int clip) {
+  if (__builtin_expect(ss != NULL && ss->any, 0)) {
+    SatNameRest(ss, (const u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), n, clip);
+    c->sat = 1;
+    c->seq = ss->seq;
+  }
 }
 
 /* Draw one moby; returns the primitive pointer after it. */
@@ -952,6 +1055,7 @@ static u32 MobyDrawRecord(const MobyRecord *rec, u32 prim) {
   FaceCtx c;
   const u32 *faces, *end;
   u32 n, *depth;
+  SatState ss, *sat; /* #310 */
   NgteSync sync;
   NgteProj P;
 
@@ -968,18 +1072,20 @@ static u32 MobyDrawRecord(const MobyRecord *rec, u32 prim) {
   if (!n)
     goto restore;
   depth = n <= 0x80 ? (u32 *)P32_DEC((P32_ENC(SCRATCH_BASE) + SCRATCH_DEPTHS)) : (u32 *)(D_8006FCF4 + TBL_BIG_DEPTHS);
+  sat = SatBegin(&ss, rec, 0); /* #310 */
   if (s.progress) {
     if (!TransformBlendN(&sync, FrameStreams(s.frame), FrameStreams(HPTR(const MobyFrame, rec->m_NextFrame)),
-                         n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip))
+                         n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip, sat))
       goto restore;
   } else if (
-      !TransformN(&P, &sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip)
+      !TransformN(&P, &sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip, sat)
   ) {
     goto restore;
   }
 
   faces = PickFaces(&s, &c);
   FaceCtxBegin(&c, &s, prim);
+  SatFaces(&c, sat, n, s.clip); /* #310 */
   c.nvert = n;
   c.depth = (const u8 *)depth;
   c.xy = (const u8 *)P32_DEC((uintptr_t)P32_ENC(SCRATCH_BASE));
@@ -1819,13 +1925,14 @@ static inline void SpecEntry(u16 *ent, const NgteRtp *t) {
 }
 
 static inline int SpecTransform(NgteSync *sync, VtxStream cur, u32 n, u32 shift, u32 *xy, u16 *ent,
-                                int clip) {
+                                int clip, SatState *sat) {
   const NgteProj P = ngte_proj_get();
   u32 all_out = ~0u, raw = *cur.word++, delta = raw & 1, i = 0;
   Vtx v;
   VtxLoad(&v, raw);
   do {
     const NgteRtp t = ngte_rtps_w(&P, v.x + (v.y << 16), v.z);
+    SatName(sat, &t, i); /* #310 */
     raw = StreamNext(&cur, delta);
     VtxNext(&v, raw, delta, shift);
     SpecEntry(ent, &t);
@@ -1844,7 +1951,7 @@ static inline int SpecTransform(NgteSync *sync, VtxStream cur, u32 n, u32 shift,
 }
 
 static inline int SpecTransformBlend(NgteSync *sync, VtxStream cur, VtxStream next, u32 n, u32 progress,
-                                     u32 shift, u32 *xy, u16 *ent, int clip) {
+                                     u32 shift, u32 *xy, u16 *ent, int clip, SatState *sat) {
   const NgteProj P = ngte_proj_get();
   const int ir0 = (s16)progress;
   u32 all_out = ~0u, i = 0;
@@ -1861,6 +1968,7 @@ static inline int SpecTransformBlend(NgteSync *sync, VtxStream cur, VtxStream ne
   raw = StreamNext(&cur, delta);
   do {
     const NgteRtp t = ngte_rtps_w(&P, vxy, vz);
+    SatName(sat, &t, i); /* #310 */
     nraw = StreamNext(&next, ndelta);
     VtxNext(&v, raw, delta, shift);
     delta = raw & 1;
@@ -2110,6 +2218,7 @@ static void MetalTriangle(FaceCtx *c, u32 i0, u32 i1, u32 i2, u32 col0, u32 col1
   key = (u32)((s32)sum >> c->zshift) + FACE_ZOFF(cw);
   if ((s32)key < 0)
     return;
+  SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20)); /* #310 */
   bucket = (key << 3) + c->buckets;
   u0 = CFC2(21);
   u1 = CFC2(22);
@@ -2258,6 +2367,7 @@ static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
   FaceCtx c;
   const u32 *faces, *end;
   u32 n, spec;
+  SatState ss, *sat; /* #310 */
   NgteSync sync; /* the vertex left in V0, for a sprite */
   ngte_sync_init(&sync);
   c.sync = &sync;
@@ -2268,11 +2378,12 @@ static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
   n = s.anim->m_VertCount[s.detail < 0];
   if (!n)
     goto restore;
+  sat = SatBegin(&ss, rec, 1); /* #310 */
   if (s.progress) {
     if (!SpecTransformBlend(&sync, FrameStreams(s.frame), FrameStreams(HPTR(const MobyFrame, rec->m_NextFrame)),
-                            n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip))
+                            n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip, sat))
       goto restore;
-  } else if (!SpecTransform(&sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip)) {
+  } else if (!SpecTransform(&sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip, sat)) {
     goto restore;
   }
 
@@ -2281,6 +2392,7 @@ static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
   if (spec >> 24)
     spec = MetalBegin(spec);
   FaceCtxBegin(&c, &s, prim);
+  SatFaces(&c, sat, n, s.clip); /* #310 */
   c.nvert = n;
   c.depth = (const u8 *)ent;
   c.xy = (const u8 *)P32_DEC((uintptr_t)P32_ENC(SCRATCH_BASE));

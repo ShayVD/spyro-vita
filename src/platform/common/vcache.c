@@ -172,7 +172,10 @@
  * among several is placed where the key's places all lie within a few
  * pixels, or one point's depth alone fits its polygon: res_several. Left of
  * those: far mobys whose saturated points spread wider, and models close to
- * the eye crossing the screen's edge, whose points have the same depths.) (The particles'
+ * the eye crossing the screen's edge, whose points have the same depths.
+ * #310: those renderers, MobyDraw, SpecDraw and SpyroDraw, now name each
+ * saturated projection and keep each drawn face's vertices at theirs:
+ * VCD_NAMED, nm.) (The particles'
  * screen-facing quads: since #209 their renderer hands over each corner
  * as an offset from the projected centre, VCD_PARTICLES.)
  *
@@ -395,6 +398,51 @@ typedef struct {
 } Sp;
 #define SP_NOR 0xFFFFu
 
+/* #310: a saturated projection named by the renderer that made it. A far
+ * moby's vertex whose IR1 or IR2 saturated, or a close one's whose SX or SY
+ * did, lands on a key that other clamped points share (a moby's far
+ * vertices pile onto a few keys), so neither the key nor the frame's order
+ * says which point a polygon's vertex is (resolve: RW_CLAMP_SEV, where
+ * #302's res_several gives none). MobyDraw, SpecDraw and SpyroDraw
+ * (moby_hand.c, pete_render_hand.c) say it themselves: with who VCD_NAMED,
+ *  - VCD_SELF: the projection made p back (0: the frame's last; key's) is
+ *    named under (key, b), b the vertex's name (the moby drawn and its
+ *    vertex index; Spyro's VCD_PETE_V);
+ *  - VCD_SELF | VCD_KEEP: that named projection is a drawn polygon's vertex,
+ *    kept under (key, q), q = VCD_CORNER(the polygon's anchor, its place):
+ *    the anchor its vertices' keys mixed as VCD_PIECE_V mixes them (u/v 0 for
+ *    a moby's: an untextured face has none the walk could read; Spyro's
+ *    faces' own u/v), as the walk mixes them.
+ * Both go to the table's nm, apart from every other store, so no point kept
+ * before changes; the walk reads them only for a polygon of those renderers
+ * that nothing before it found (poly_full's last own-point step).
+ * VCD_NAMED is the who past psx_vcache.h's list (VCD_WHO_N): no hand-over
+ * counter (hooked) has a place for it, and none is made. */
+#define VCD_NAMED VCD_WHO_N
+#define VC_NM 4096 /* names and kept vertices a frame */
+#define NM_NEAR 0.5f /* two named points this close under one key and anchor: the first kept (nm_put) */
+#define NM_LIM 1048576.0f /* a named point's place from its key: a clamped one lies far off the screen */
+/* the counters, per kind of frame (the `vcache named:` line) */
+enum {
+  NM_NAMED,    /* projections named */
+  NM_NOSRC,    /* ... not the frame's last projection under their key (not kept) */
+  NM_KEPT,     /* drawn vertices kept */
+  NM_NONAME,   /* ... with no usable name (none, or two projections under one) */
+  NM_FULL,     /* names or vertices not kept: nm full */
+  NM_MERGED,   /* second named points within NM_NEAR of the first (the first kept) */
+  NM_FOUND,    /* polygon vertices found from a kept one */
+  NM_POLYS,    /* ... their polygons */
+  NM_TRIED,    /* polygons of those renderers this step looked at */
+  NM_SEV_MOBY, /* vertices left a clamped point among several (RW_CLAMP_SEV), by renderer */
+  NM_SEV_SPEC,
+  NM_SEV_SPYRO,
+  NM_SEV_LIT,
+  NM_SEV_OTHER,
+  NM_N
+};
+static unsigned s_nm[2][NM_N];
+#define NM_ADD(kind, f, v) __atomic_fetch_add(&s_nm[kind][f], (unsigned)(v), __ATOMIC_RELAXED)
+
 /* #237: a frame's order past its log. A frame whose log is full (VC_LOG
  * projections: only the host's 2x Stone Hill has had one) keeps placing its
  * later projections here, at places VC_LOG on, with their own answers
@@ -500,6 +548,9 @@ typedef struct {
   unsigned nhud;
   uintptr_t hud_lo, hud_hi;
   uintptr_t hud[VC_HUD][2];
+  /* #310 (last, as above): the saturated projections their renderers named,
+   * and the drawn vertices kept at them (VCD_NAMED, above) */
+  Ow nm[VC_NM];
 } Table;
 
 /* #237: the frame's order, the places past the log too: how many, and
@@ -540,6 +591,7 @@ static void table_clear(Table *t) {
   memset(t->fr, 0, sizeof t->fr); /* #215 */
   memset(t->ow, 0, sizeof t->ow); /* #216 */
   memset(t->sp, 0, sizeof t->sp); /* #229 */
+  memset(t->nm, 0, sizeof t->nm); /* #310 */
   t->ov_gen = 0; /* #221 */
   t->cx_gen = 0;
   t->ncx = 0;
@@ -893,6 +945,27 @@ static void sev_line(int window) {
            v[0], (double)VC_CLBOX, v[1]);
 }
 
+/* #310: the named projections' line, the run's or (window) the window's */
+static void nm_line(int window) {
+  static unsigned last[NM_N];
+  unsigned v[NM_N], f;
+  for (f = 0; f < NM_N; f++) {
+    const unsigned t = __atomic_load_n(&s_nm[0][f], __ATOMIC_RELAXED) +
+                       __atomic_load_n(&s_nm[1][f], __ATOMIC_RELAXED);
+    v[f] = window ? t - last[f] : t;
+    if (window)
+      last[f] = t;
+  }
+  PsyX_Log("vcache named: %u vertices found at the saturated projection their renderer named "
+           "(%u polygons of %u looked at); %u projections named, %u not their key's last; %u "
+           "drawn vertices kept, %u with no name usable, %u not kept (full), %u a second within "
+           "%g pixels of the first; left a clamped point among several: MobyDraw %u, SpecDraw %u, "
+           "SpyroDraw %u, LitDraw %u, other %u (#310)",
+           v[NM_FOUND], v[NM_POLYS], v[NM_TRIED], v[NM_NAMED], v[NM_NOSRC], v[NM_KEPT],
+           v[NM_NONAME], v[NM_FULL], v[NM_MERGED], (double)NM_NEAR, v[NM_SEV_MOBY],
+           v[NM_SEV_SPEC], v[NM_SEV_SPYRO], v[NM_SEV_LIT], v[NM_SEV_OTHER]);
+}
+
 /* (the host's, on the game thread with no other: the counts of the frame
  * and walk in progress too, #179) */
 void psx_vcache_stats_sum(VCacheStats *out) {
@@ -900,6 +973,7 @@ void psx_vcache_stats_sum(VCacheStats *out) {
   acc_publish(1);
   sum_report(g_vcache_stats, out);
   sev_line(0);
+  nm_line(0); /* #310 */
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -923,6 +997,7 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
   }
   sum_report(win, sum);
   sev_line(1);
+  nm_line(1); /* #310 */
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -3218,6 +3293,87 @@ static inline int own_taken(VCacheStats *st, int *taint) {
   return 1;
 }
 
+/* #310: (key, anchor)'s name or kept vertex in tb's frame gen (VCD_NAMED),
+ * or (add) a free place for it: own_slot's, in nm */
+static Ow *nm_slot(Table *tb, uint32_t gen, uint32_t key, uint32_t anchor, int add,
+                   unsigned *probes, Touch *t) {
+  uint32_t h = (key * 0x9E3779B1u ^ anchor * 0x85EBCA77u) >> 21 & (VC_NM - 1), pr;
+  for (pr = 0; pr < 8; pr++, h = (h + 1) & (VC_NM - 1)) {
+    Ow *const o = &tb->nm[h];
+    ++*probes;
+    touch(t, offsetof(Table, nm) + (size_t)h * sizeof(Ow), sizeof(Ow));
+    if (o->gen != gen) {
+      if (!add)
+        return NULL;
+      o->key = key;
+      o->anchor = anchor;
+      o->gen = gen;
+      o->dead = o->placed = 0;
+      o->ox = o->oy = 0;
+      return o;
+    }
+    if (o->key == key && o->anchor == anchor)
+      return o;
+  }
+  return NULL;
+}
+
+/* #310: projection r (its place in the frame's order) under (key, anchor);
+ * a second, different one leaves neither, unless both lie within NM_NEAR
+ * pixels (a far moby's neighbouring vertices piled onto one key, in two faces
+ * whose keys are all the same: the anchor can't tell them apart), when the
+ * first stays */
+static void nm_put(int kind, const Sink *k, uint32_t key, uint32_t anchor, unsigned r, Touch *t) {
+  Rec *const rec = &s_rec[kind];
+  Table *const tb = rec->tab;
+  Ow *const o = nm_slot(tb, rec->gen, key, anchor, 1, &k->cost[VCC_REC_PROBES], t);
+  if (!o) {
+    NM_ADD(kind, NM_FULL, 1);
+    return;
+  }
+  if (o->placed) {
+    if (o->r != r && !o->dead) {
+      float x0, y0, x1, y1, w[VC_CANDS];
+      if (log_point(tb, k, o->r, 0, 0, &x0, &y0, w, t) > 0 &&
+          log_point(tb, k, r, 0, 0, &x1, &y1, w, t) > 0 && x0 - x1 <= NM_NEAR &&
+          x1 - x0 <= NM_NEAR && y0 - y1 <= NM_NEAR && y1 - y0 <= NM_NEAR)
+        NM_ADD(kind, NM_MERGED, 1);
+      else
+        o->dead = 1;
+    }
+    return;
+  }
+  o->r = (uint16_t)r;
+  o->placed = 1;
+}
+
+/* #310: a VCD_NAMED call (above): a name (b) for the projection p back
+ * (0: the frame's last), key's; or (VCD_KEEP) a drawn vertex at key kept
+ * under q at the projection its name b names */
+static void nm_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t b, int p, int q) {
+  Rec *const rec = &s_rec[kind];
+  Table *const tb = rec->tab;
+  Touch t = TOUCH0;
+  if (!(how & VCD_KEEP)) {
+    const int i = find(rec, kind, key, 0, &k->cost[VCC_REC_PROBES], &t);
+    const unsigned no = ord_n(tb); /* (#237: the order past the log too) */
+    if (i >= 0 && p >= 0 && (unsigned)p < no && !tb->nlost &&
+        LOG_E(ord_w(tb, no - 1u - (unsigned)p)) == (unsigned)i) {
+      nm_put(kind, k, key, b, no - 1u - (unsigned)p, &t);
+      NM_ADD(kind, NM_NAMED, 1);
+    } else
+      NM_ADD(kind, NM_NOSRC, 1);
+  } else {
+    const Ow *const o = nm_slot(tb, rec->gen, key, b, 0, &k->cost[VCC_REC_PROBES], &t);
+    if (o && o->placed && !o->dead) {
+      nm_put(kind, k, key, (uint32_t)q, o->r, &t);
+      NM_ADD(kind, NM_KEPT, 1);
+    } else
+      NM_ADD(kind, NM_NONAME, 1);
+  }
+  k->cost[VCC_REC_LINES] += t.n;
+}
+
 /* One hand-over (psx_vcache.h PSX_VC_DERIVE) into rec's frame */
 static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t a, uint32_t b,
                         int p, int q) {
@@ -3236,6 +3392,11 @@ static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t
   Hk *h;
   if (!rec->tab)
     return;
+  if (((unsigned)how >> 4 & 15) == VCD_NAMED) { /* #310: a saturated projection's name */
+    if (how & VCD_SELF)
+      nm_hand(kind, k, how, key, b, p, q);
+    return;
+  }
   if ((how & (VCD_SELF | VCD_KEEP)) == (VCD_SELF | VCD_KEEP)) {
     /* #242: a drawn vertex of Spyro's clipped primitive kept as its own
      * (under q) at its own projection (named under b) */
@@ -5682,12 +5843,92 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
       }
     }
   }
+  if (!res && !der && (nnone || nambig) && !inv && !nflat) {
+    /* #310: a MobyDraw, SpecDraw or SpyroDraw polygon nothing above found:
+     * each vertex not found (no entry, or an ambiguous key: a saturated
+     * point among several) at the projection its renderer named for it
+     * (VCD_NAMED: kept under its key and VCD_CORNER(its polygon's anchor,
+     * its place), the anchor its vertices' keys mixed, with Spyro's u/v, a
+     * moby's none); only when every one has one and a depth choice fits.
+     * Its found vertices stay as they are. */
+    const uint32_t gen = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen;
+    const int cx = cx_find(ptab, gen, xy[0]);
+    if (cx == VCX_MOBY || cx == VCX_SPEC || cx == VCX_SPYRO) {
+      static const int k_prim[2][4] = {{0, 1, 2, 3}, {0, 1, 3, 2}};
+      const Cand *e2[4];
+      unsigned en2[4], eo[4];
+      uint32_t anchor = 0;
+      int m = 0, all = 1;
+      for (i = 0; i < n; i++)
+        anchor ^= VCD_PIECE_V((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16,
+                              cx == VCX_SPYRO ? xy[i][2] : 0, k_prim[n == 4][i]);
+      for (i = 0; i < n && all; i++) {
+        const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+        Touch t = TOUCH0;
+        const Ow *o;
+        e2[i] = e[i];
+        en2[i] = en[i];
+        if (e[i])
+          continue;
+        o = noent[i] || amb[i] ? nm_slot((Table *)ptab, gen, key,
+                                         VCD_CORNER(anchor, k_prim[n == 4][i]), 0,
+                                         &cost[VCC_LOOK_PROBES], &t)
+                               : NULL;
+        if (o && o->placed &&
+            own_point(ptab, &lk, o, key, &owp[i][0], &owp[i][1], oc[i], &eo[i], NM_LIM) == 1) {
+          ow[i] = 1;
+          e2[i] = oc[i];
+          en2[i] = eo[i];
+          m++;
+        } else
+          all = 0;
+        cost[VCC_LOOK_LINES] += t.n;
+      }
+      NM_ADD(pres, NM_TRIED, 1);
+      if (all && m && choose(e2, en2, k_all, n, cost, pick)) {
+        for (i = 0; i < n; i++)
+          if (ow[i]) {
+            e[i] = oc[i];
+            en[i] = eo[i];
+            et[i] = 0;
+            if (amb[i]) {
+              amb[i] = 0;
+              nambig--;
+              st->own_amb++;
+            } else
+              nnone--;
+            nmiss--;
+            st->hits++;
+            st->own_found++;
+          }
+        NM_ADD(pres, NM_FOUND, m);
+        NM_ADD(pres, NM_POLYS, 1);
+        persp = VREF_PERSP;
+        res = 1;
+        none = -1;
+      } else {
+        memset(ow, 0, sizeof ow);
+        memset(pick, 0, sizeof pick);
+      }
+    }
+  }
   if (nambig && !res) { /* not found: ambiguous */
     work[3] += (unsigned)nambig;
     st->miss_ambiguous += (unsigned)nambig;
     /* and why (#197): resolve's, or what kept it from running */
     st->res_why[rwhy >= 0 ? rwhy : nnone ? RW_NONE : inv ? RW_INVALID : RW_FLAT] +=
         (unsigned)nambig;
+    if (rwhy == RW_CLAMP_SEV) { /* #310: by renderer */
+      const int cx = cx_find(ptab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen,
+                             xy[0]);
+      NM_ADD(pres,
+             cx == VCX_MOBY    ? NM_SEV_MOBY
+             : cx == VCX_SPEC  ? NM_SEV_SPEC
+             : cx == VCX_SPYRO ? NM_SEV_SPYRO
+             : cx == VCX_LIT   ? NM_SEV_LIT
+                               : NM_SEV_OTHER,
+             nambig);
+    }
   }
   for (i = 0; i < n; i++) /* #192: a clamped point the order named is drawn at its place, as a
                              found clamped key's is (D195), even with the polygon affine */
