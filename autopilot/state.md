@@ -25,21 +25,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "agent": ""
     },
     {
-      "issue": 311,
-      "branch": "test/311-extend-dark-hollow-route-h-to-the-fairy",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-311",
-      "started_at": "2026-12-16T08:37:45Z",
-      "last_commit_at": null,
-      "files": [
-        "tools/oracle/pads/route_dark_hollow.txt",
-        "tools/vita/hw-routes/dark-hollow.pad",
-        "autopilot/config.json",
-        "docs/host-build.md"
-      ],
-      "agent": "",
-      "reported": true
-    },
-    {
       "issue": 295,
       "branch": "perf/295-add-the-dd-free-dd-free-key-for-271-s",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-295",
@@ -777,3 +762,4 @@ continue.
 - 2026-12-16T15:10Z #311 reported (route H to the fairy, Vita3K dark-hollow twin); gate running; filed #316 (--moby-dump segfault), #317 (tools/tc queue held after a guest crash), #318 (talk-end 713 invalid projections near, after #310)
 - 2026-12-16T15:30Z merged #286 (D291); filed #319 (Encore G19, blocked), #320 (hw suspend/resume, needs-owner), #321 (vita.h comment)
 - 2026-12-16T19:15Z #295 and #317 reported, gating; #311 re-gate (timeout 7200) running; #317's first gate failed on its own crash-test core files in the worktree (removed, re-gated); filed #322 (sweep TC_TIMEOUT + host-build docs, after #317)
+- 2026-12-16T19:40Z merged #311 (D292); dark-hollow route baseline: runs/vita/issue-311-1/dark-hollow (develop 210da0c)
