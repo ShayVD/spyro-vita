@@ -80,3 +80,15 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Checked:** host route H exit 0; Vita3K `dark-hollow` on develop 210da0c, two runs exit 0, `invalid_accesses=0`, 111 shots identical between them; gate: host tests 3,490 s ok, `noassets` ok. Runs in `runtime/autopilot/runs/vita/issue-311-1/`.
 - **Baseline:** `base-e603aaa` has no `dark-hollow` route; `issue-311-1/dark-hollow` (develop 210da0c) is its first reference.
 - **Also found:** `--moby-dump` segfaults during a dragon talk (#316); a guest crash under `tools/tc` could leave the Docker queue held (#317).
+
+### D293. #271's draw-distance rule can be switched at run time: `dd_free=` and `--dd-free` (#295, 2026-12-16)
+
+- **Why:** D272's rule (#271, `LodConfig.grow_free`) was on by default with no way to turn it off without a rebuild (`-DSPYRO_DD_FREE_DEFAULT=0`), so a hardware A/B of it needed two VPKs.
+- **Chosen:** `dd_free=0|1` in the Vita config (`src/platform/vita/main.c` `read_config`) and `--dd-free 0|1` on the host (`src/platform/linux32/main.c`) set `g_lod.grow_free`. The default stays 1. The start-up log line says which. The host's lod line buffer (`src/platform/linux32/vblank.c`) goes from 400 to 640 bytes, as on the Vita's `picture.c`: host lod lines reach 463 characters, and the old buffer cut the `free` suffix.
+- **Checked:**
+  - Vita3K owner60, stone60, toasty60: `dd_free=0` gives the same lod lines and shots as a `-DSPYRO_DD_FREE_DEFAULT=0` build (no `free` suffix); `dd_free=1` the same as the default. On owner60, `dd_free=0` also matches base-20d3514 (before #271).
+  - Gate: the default VPK's 8 routes are 685/685 identical to `base-e603aaa`; host tests 1,413 s ok; `noassets` ok.
+  - Host O60, S60, T: the same pairs match. Host ctest 45/45, the transition sweep 5/5 (on the branch; develop had moved only in Vita-only files and docs since).
+  - Runs in `runtime/autopilot/runs/vita/issue-295-1/`.
+- **Note:** `base-20d3514` and `base-e603aaa` predate D283, so stone60's and toasty60's lod lines differ from them in both modes (D283's load rule), not from this change. Lod-line comparisons need a baseline from current develop.
+- **Open:** the hardware A/B (`runs/vita/issue-295-1/hw/hw-session-295.sh`: `dd_free=1, 0, 0, 1` on the owner60 and o-toasty pads in real time) waits for the owner's yes (#323).
