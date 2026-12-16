@@ -323,38 +323,43 @@ static inline void NameVertex(u32 sxy, u32 fp) {
 #define VCD_NAMED VCD_WHO_N
 #define NGTE_SAT ((1u << 24) | (1u << 23) | (1u << 18) | (1u << 17) | (1u << 14) | (1u << 13))
 #define SAT_V(seq, j) (VCD_PETE_V(j) ^ ((seq) & 0x7Fu) << 9) /* (j < 0x200) */
-static u32 s_sat[0x200 / 32]; /* this draw's vertices named, by index */
-static u32 s_sat_seq;         /* the draws (the names' seq) */
-static int s_sat_any;         /* this draw named one */
+/* this draw's names (on SpyroDraw's stack: no state outlives the call): the
+ * vertices named by index, the names' seq (from the draw's first primitive's
+ * address: a draw's names are its own in the frame), whether one was named */
+typedef struct {
+  u32 bits[0x200 / 32];
+  u32 seq;
+  int any;
+} SatState;
 
-static inline void SatName(u32 sxy, u32 fp) {
+static inline void SatName(SatState *ss, u32 sxy, u32 fp) {
   const u32 j = ((fp - 4 - SCRATCH_BASE) >> 2) & 0x1FF;
-  s_sat[j >> 5] |= 1u << (j & 31);
-  s_sat_any = 1;
-  PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF, sxy, sxy, SAT_V(s_sat_seq, j), 0, 0);
+  ss->bits[j >> 5] |= 1u << (j & 31);
+  ss->any = 1;
+  PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF, sxy, sxy, SAT_V(ss->seq, j), 0, 0);
 }
 
-#define SAT_BIT(j) ((s_sat[((j) >> 5) & 15] >> ((j) & 31)) & 1u)
+#define SAT_BIT(ss, j) (((ss)->bits[((j) >> 5) & 15] >> ((j) & 31)) & 1u)
 /* a face drawn (n vertices by index j, screen words xy and texture words
  * uv, in the primitive's order): its named vertices kept */
-static void SatKeep(u32 n, const u32 *j, const u32 *xy, const u32 *uv) {
+static void SatKeep(const SatState *ss, u32 n, const u32 *j, const u32 *xy, const u32 *uv) {
   u32 an = 0, any = 0, k;
   for (k = 0; k < n; k++)
-    any |= SAT_BIT(j[k]);
+    any |= SAT_BIT(ss, j[k]);
   if (!any)
     return;
   for (k = 0; k < n; k++)
     an ^= VCD_PIECE_V(xy[k], uv[k], k);
   for (k = 0; k < n; k++)
-    if (SAT_BIT(j[k]))
+    if (SAT_BIT(ss, j[k]))
       PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF | VCD_KEEP, xy[k], xy[k],
-                    SAT_V(s_sat_seq, j[k]), 0, (int)VCD_CORNER(an, k));
+                    SAT_V(ss->seq, j[k]), 0, (int)VCD_CORNER(an, k));
 }
 
 /* PartVertices, native: the same steps and stores; V0 is a pair of locals,
  * starting from what the GTE held, and each part's last RTPS and INTPL go
  * back to the register file before the next part's matrix does. */
-static void PartVertices(u32 floor) {
+static void PartVertices(u32 floor, SatState *sat) {
   u32 *rec = (u32 *)P32_DEC((P32_ENC(WORK) + W_PARTS));
   u32 info = rec[PR_INFO];
   u32 fp = P32_ENC(SCRATCH_BASE), sp = P32_ENC(WORK) + W_VERTS;
@@ -364,15 +369,9 @@ static void PartVertices(u32 floor) {
   u32 cxy = 0, cz = 0, dead = 1;
   /* #242: name the projections (Spyro clipped, the cache recording) */
   const int name = floor && __builtin_expect(g_psyxRtpDeriveHook != 0, 0);
-  /* #310: name the saturated ones (the cache recording) */
-  const int sat = __builtin_expect(g_psyxRtpDeriveHook != 0, 0);
+  /* #310: the saturated ones named into sat (NULL: the cache isn't recording) */
   NgteSync sync;
   ngte_sync_init(&sync);
-  s_sat_any = 0;
-  if (sat) {
-    memset(s_sat, 0, sizeof s_sat);
-    s_sat_seq++;
-  }
 
   do {
     Stream a, b;
@@ -414,7 +413,7 @@ static void PartVertices(u32 floor) {
           if (name && made && (again || last == stop))
             NameVertex(t.sxy, fp);
           if (sat && made && (again || last == stop) && (t.flag & NGTE_SAT))
-            SatName(t.sxy, fp); /* #310 */
+            SatName(sat, t.sxy, fp); /* #310 */
         } while (fp != stop);
         if (last == stop)
           break;
@@ -454,7 +453,7 @@ static void PartVertices(u32 floor) {
           if (name && made && (again || last == stop))
             NameVertex(t.sxy, fp);
           if (sat && made && (again || last == stop) && (t.flag & NGTE_SAT))
-            SatName(t.sxy, fp); /* #310 */
+            SatName(sat, t.sxy, fp); /* #310 */
         } while (fp != stop);
         if (last == stop)
           break;
@@ -480,7 +479,7 @@ static void PartVertices(u32 floor) {
     if (name)
       NameVertex(t.sxy, fp);
     if (sat && (t.flag & NGTE_SAT))
-      SatName(t.sxy, fp); /* #310 */
+      SatName(sat, t.sxy, fp); /* #310 */
     ngte_flush(&sync);
   } while (info != 0);
 }
@@ -560,6 +559,7 @@ typedef struct {
   const u8 *colours;
   u32 lo, hi;
   u32 bias, shift;
+  const SatState *sat; /* #310: this draw's names, if it named a vertex (else NULL) */
 } Faces;
 
 /* A face's depth bucket from its summed SZ (with the face's bias, its
@@ -644,11 +644,11 @@ static void EmitGT3(Faces *f, u32 face, u32 w1, u32 i0, u32 i1, u32 i2, u32 c0, 
     return;
   tail = AT32(bucket);
   uv2 = AT32(face - 4);
-  if (__builtin_expect(s_sat_any, 0)) { /* #310 */
+  if (__builtin_expect(f->sat != NULL, 0)) { /* #310 */
     const u32 j[3] = {i0 >> 2, i1 >> 2, i2 >> 2};
     const u32 xy[3] = {AT32(prim + 0x8), AT32(prim + 0x14), AT32(prim + 0x20)};
     const u32 uv[3] = {from_quad ? uv2 >> 16 : AT32(face - 0xC), AT32(face - 0x8), uv2};
-    SatKeep(3, j, xy, uv);
+    SatKeep(f->sat, 3, j, xy, uv);
   }
   {
     u32 *r = nd_open(3);
@@ -742,11 +742,11 @@ static void DrawFaces(Faces *f, u32 face, u32 end) {
         continue;
       tail = AT32(bucket);
       uv2 = AT32(face - 4);
-      if (__builtin_expect(s_sat_any, 0)) { /* #310 */
+      if (__builtin_expect(f->sat != NULL, 0)) { /* #310 */
         const u32 j[4] = {i0 >> 2, i1 >> 2, i2 >> 2, i3 >> 2};
         const u32 xy[4] = {xy0, xy1, xy2, xy3};
         const u32 uv[4] = {AT32(face - 0xC), AT32(face - 0x8), uv2, uv2 >> 16};
-        SatKeep(4, j, xy, uv);
+        SatKeep(f->sat, 4, j, xy, uv);
       }
       {
         u32 *r = nd_open(4);
@@ -895,11 +895,11 @@ static void ClipTriangle(Faces *f, u32 flags, u32 w1, u32 v0, u32 v1, u32 v2, u3
     if (!bucket)
       return;
     tail = AT32(bucket);
-    if (__builtin_expect(s_sat_any, 0)) { /* #310 */
+    if (__builtin_expect(f->sat != NULL, 0)) { /* #310 */
       const u32 j[3] = {v0 >> 4, v1 >> 4, v2 >> 4};
       const u32 xy[3] = {xy0, xy1, xy2};
       const u32 uv[3] = {uv0, uv1, uv2};
-      SatKeep(3, j, xy, uv);
+      SatKeep(f->sat, 3, j, xy, uv);
     }
     AT32(prim + 0x4) = ((col0 << 8) >> 8) + 0x34000000u;
     AT32(prim + 0x10) = col1;
@@ -1090,6 +1090,7 @@ static u32 SpyroDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   u32 x, y, z, sort, far, m[5], saved[5], angles, floor, filter, colours;
   const u8 *hdr;
   Faces f;
+  SatState ss, *sat = NULL; /* #310 */
   int part;
   (void)a0_;
   (void)a1_;
@@ -1262,7 +1263,13 @@ static u32 SpyroDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
 
   /* asm 80024404: the vertices */
   floor = AT32(spyro + SP_FLOOR_DIST);
-  PartVertices(floor);
+  if (__builtin_expect(g_psyxRtpDeriveHook != 0, 0)) { /* #310: name the saturated ones */
+    const u32 p0 = *(u32 *)D_800757B0;
+    memset(&ss, 0, sizeof ss);
+    ss.seq = (p0 >> 3) ^ (p0 >> 10) ^ (p0 >> 17);
+    sat = &ss;
+  }
+  PartVertices(floor, sat);
   hdr = HPTR(const u8, body_hdr);
   if (floor)
     FloorHeights(hdr, floor);
@@ -1280,6 +1287,7 @@ static u32 SpyroDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   f.shift = CFC2(13) + 4;
   f.prim = *(u32 *)D_800757B0;
   f.colours = HPTR(const u8, colours);
+  f.sat = sat && sat->any ? sat : NULL; /* #310 */
   {
     u32 faces = AT32(hdr + AN_FACES);
     const u8 *list = HPTR(const u8, faces);
