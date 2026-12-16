@@ -216,25 +216,25 @@ int vita_vblank_past_due(int due);
 unsigned vita_display_vcount(void); /* its 16 bits (vcount_test's offset too); any thread */
 #define VITA_DUE_UNCOUNTED 0x7fff /* vita_vblank_past_due: no count against the display yet */
 
-/* pad.c: SDL2 game controller -> PS1 digital pad */
+/* pad.c: Encore's pad and touch panels -> PS1 pad (D286) */
 void vita_pad_init(void);
 void vita_pad_vblank(void);
-void vita_pad_poll(void); /* SDL events (controller hot-plug) */
+void vita_pad_poll(void); /* the devices sampled, the front panel's tap judged */
 
 /* pad.c: pad= script */
 int vita_pad_load(const char *path); /* 0 = ok */
 uint16_t vita_pad_read(void); /* the controller's buttons now (PS1 bits) */
 void vita_pad_rewind(int vblank); /* a save state loaded: the script from vblank (D51) */
 
-/* audio.c: the SPU mix (psx_audio_out) -> SDL2 audio (mixer=0-2) or
- * sceAudioOut (mixer=3, 4; D84), and wav=1 */
+/* audio.c: the SPU mix (psx_audio_out) -> wav=1's audio.wav, then Encore's
+ * held-level ring and sceAudioOut, whatever the mixer (D84, D88, D288) */
 void vita_audio_init(void);
 void vita_audio_close(void); /* finish audio.wav */
 void vita_audio_clear(void); /* drop what is queued (a save state loaded) */
-extern unsigned g_vita_audio_dry, g_vita_audio_cleared; /* audio queue empty / cut, since the last report */
-extern unsigned g_vita_audio_short; /* mixer=3: sceAudioOut grains padded with silence */
-void vita_audio_report(int vblank); /* mixer=3: the output ring's line (D88); sets the three counts above */
-int vita_audio_out_thread(void); /* mixer=3: the sceAudioOut thread's id, else 0 */
+extern unsigned g_vita_audio_dry, g_vita_audio_cleared; /* ring ran dry / dropped back, since the last report */
+extern unsigned g_vita_audio_short; /* sceAudioOut grains padded with silence */
+void vita_audio_report(int vblank); /* the output ring's line (D88); sets the three counts above */
+int vita_audio_out_thread(void); /* the sceAudioOut thread's id, else 0 */
 
 /* mixer.c: the SPU mix and XA decode on their own thread (D37) */
 void vita_mixer_init(void);
