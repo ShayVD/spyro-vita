@@ -393,6 +393,8 @@
 #include "../../game/cheats_port.h"
 #include "../../game/present.h" /* port_present_pres_join (D126) */
 #include "../../game/lod.h"     /* dd_budget= (D175, #185) */
+#include "encore/platform.h"
+#include "vpk_log.h"
 /* lod_time.c: dd_budget=auto (#212) */
 void vita_lod_time_set_auto(int on);
 void vita_lod_time_init(void);
@@ -937,20 +939,50 @@ void vita_restart(void) {
     sceKernelDelayThread(1000000);
 }
 
+/* Encore's Vita backend logs through these three (enc_vita.c's enc_log):
+ * here they write into this log (log.c), so there is one log, not the
+ * backend's own ux0:data/spyro/log/spyro.log beside it (the PC's G14), and
+ * stdout and stderr stay log.c's (vpk_log.c's open would take them). */
+int vpk_log_open(const char *path, const char *first_line) {
+  (void)path;
+  (void)first_line;
+  return 0;
+}
+
+void vpk_log_write(const void *buf, int n) {
+  vita_log("%.*s", n, (const char *)buf); /* a line ending \n, which vita_log drops */
+}
+
+int vpk_log_flush(void) {
+  vita_log_flush();
+  return 1;
+}
+
+/* Encore's platform interface (#251; D277 planned it here, #307), started
+ * once on the main thread, with either renderer: before the boot panels
+ * read the pad (panel_wait), the pad (pad.c), and the video with gpu=1
+ * (video.c, gpu_gl.c's GLES mode on the render thread). The backend also
+ * sets sceCtrl's wide analog mode, starts the touch panels and sceMotion,
+ * and runs its power callback's thread. If it fails, gpu=1 can't start
+ * (video.c) and gpu=0 runs with no pad, as with no controller before. */
+static void enc_start(void) {
+  static const EncPlatformConfig cfg = {"spyro", "Spyro Vita", 0, NULL};
+  int r = enc_platform_init(&cfg);
+  if (r != ENC_OK)
+    vita_log("encore: the platform interface didn't start: %s", enc_error_name(r));
+}
+
 /* A boot panel is up (bootscreen.c): wait for a press of X, O or Start, not
  * a button held since the bubble. 1: pressed; 0: `frames` vblanks went by
- * without one (frames > 0: a scripted run). */
+ * without one (frames > 0: a scripted run). The pad through Encore, as
+ * pad.c reads it (#307; SDL's game controller until then). */
 static int panel_wait(int frames) {
-  int buttons[] = {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_START};
-  int held = 1, frame = 0, pressed = 0, i;
-  SDL_GameController *c = NULL;
-  for (; !pressed; frame++) {
-    int down = 0;
-    SDL_PumpEvents();
-    if (!c && SDL_NumJoysticks() > 0)
-      c = SDL_GameControllerOpen(0);
-    for (i = 0; c && i < (int)(sizeof buttons / sizeof *buttons); i++)
-      down |= SDL_GameControllerGetButton(c, buttons[i]);
+  const uint32_t buttons = ENC_BTN_SOUTH | ENC_BTN_EAST | ENC_BTN_START; /* X, O, Start */
+  int held = 1, frame = 0, pressed = 0;
+  for (;; frame++) {
+    EncPad p;
+    int down = enc_input_poll() == ENC_OK && enc_pad_read(0, &p) == ENC_OK && p.connected &&
+               (p.buttons & buttons) != 0;
     pressed = down && !held;
     held = down;
     if (pressed)
@@ -959,8 +991,6 @@ static int panel_wait(int frames) {
     if (frames > 0 && frame >= frames)
       break;
   }
-  if (c)
-    SDL_GameControllerClose(c); /* pad.c opens it again for the game */
   return pressed;
 }
 
@@ -1062,15 +1092,17 @@ int main(int argc, char **argv) {
   vita_log("renderer: %s", g_vita_gpu ? "GPU (vitaGL, gpu=1)" : "software (gpu=0)");
 
   SDL_SetMainReady();
-  /* with gpu=1 vitaGL owns the GXM display; SDL is only the pad and audio */
+  /* with gpu=1 vitaGL owns the GXM display; SDL is only the audio (the pad
+   * is Encore's, #284, #307) */
   /* mixer=3, 4 send the audio to sceAudioOut themselves (audio.c, D84) */
-  if (SDL_Init((g_vita_gpu ? 0 : SDL_INIT_VIDEO) | (g_vita_opts.mixer >= 3 ? 0 : SDL_INIT_AUDIO) |
-               SDL_INIT_GAMECONTROLLER) != 0) {
+  if (SDL_Init((g_vita_gpu ? 0 : SDL_INIT_VIDEO) | (g_vita_opts.mixer >= 3 ? 0 : SDL_INIT_AUDIO)) !=
+      0) {
     vita_log("SDL_Init failed: %s", SDL_GetError());
     vita_exit(1);
   }
+  enc_start(); /* the one start (#307): before any panel_wait */
   if (no_shacc)
-    no_shader_compiler(); /* needs SDL's pad; before the disc's own screens */
+    no_shader_compiler(); /* needs the pad; before the disc's own screens */
   /* the disc before the renderer: its screens (a first-start check, or why
    * the game can't start) go straight to the display (bootscreen.c, D60) */
   psx_cd_set_verify(VITA_DATA_DIR "/save/disc-verified.txt", disc_progress);
