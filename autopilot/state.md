@@ -11,42 +11,56 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 310,
-      "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
-      "started_at": "2026-12-16T08:37:38Z",
+      "issue": 287,
+      "branch": "refactor/287-vita-on-encore-s-platform-interface",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
+      "started_at": "2026-12-16T20:24:54Z",
       "last_commit_at": null,
       "files": [
-        "src/game/moby_hand.c",
-        "src/game/pete_render_hand.c",
-        "src/platform/common/vcache.c",
-        "docs/translation-log.md"
+        "src/platform/vita/main.c",
+        "src/platform/vita/log.c",
+        "src/platform/vita/savestate_vita.c",
+        "src/platform/vita/audio.c",
+        "src/platform/vita/gpu_gl.c"
       ],
-      "agent": ""
+      "agent": "ac4f14a74ed03ec0e"
     },
     {
-      "issue": 317,
-      "branch": "chore/317-tools-tc-a-guest-crash-can-leave-the",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-317",
-      "started_at": "2026-12-16T15:23:26Z",
+      "issue": 308,
+      "branch": "chore/308-encore-the-vita-input-backend-reads",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-308",
+      "started_at": "2026-12-16T21:35:34Z",
       "last_commit_at": null,
       "files": [
-        "tools/tc"
-      ],
-      "agent": "a0d39a8a8e93df475",
-      "reported": true
-    },
-    {
-      "issue": 297,
-      "branch": "chore/297-vendor-encore-s-targets-vita-runtime-log",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-297",
-      "started_at": "2026-12-16T15:23:36Z",
-      "last_commit_at": null,
-      "files": [
+        "src/platform/vita/pad.c",
         "third_party/encore/",
         "src/platform/vita/CMakeLists.txt"
       ],
-      "agent": "aab1abcb21de996fd"
+      "agent": "aa7fe121cd0e1de7f"
+    },
+    {
+      "issue": 316,
+      "branch": "fix/316-host-moby-dump-segfaults-in-spyro-moby",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-316",
+      "started_at": "2026-12-16T21:54:41Z",
+      "last_commit_at": null,
+      "files": [
+        "src/game/trace.c"
+      ],
+      "agent": "ae3339bcdc64a4bba",
+      "reported": true
+    },
+    {
+      "issue": 318,
+      "branch": "fix/318-wobble-fix-713-invalid-projections-near",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
+      "started_at": "2026-12-16T22:18:22Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": "a78a0153ad4ef6570"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -171,6 +185,18 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       },
       "result": "D290: Artisans clamped among several 971->471, game 12.33->11.70 ms; boot/pad via Encore ok; audio 0 pushes lost, 0 dry in 18000 vblanks; Dark Hollow hedges, SELECT+START, crackle left to the owner",
       "owner_yes": "yes, run the Vita checks on develop's build"
+    },
+    {
+      "target": "vita",
+      "date": "2026-12-16",
+      "vpk": "runtime/autopilot/artifacts/vita/1f9b635.vpk",
+      "sha1": "870ba7e1aaa4",
+      "eboot_sha1": "b8b9d6ca552c258153f8114e5e41ff41ea60cd48",
+      "commit": "1f9b635",
+      "runs": "put-eboot only (logs/hw-put-1f9b635/), no routes; run by the parent session local_a25042ef",
+      "fps": null,
+      "result": "develop 1f9b635 (1237509 + #317, tools only) installed as the Vita eboot: READBACK IDENTICAL; sce_sys unchanged; lock released",
+      "owner_yes": "put the latest version on the vita (typed in the parent session, ~21:20Z)"
     }
   ],
   "perf_candidates": [
@@ -751,3 +777,11 @@ continue.
 - 2026-12-16T19:40Z merged #311 (D292); dark-hollow route baseline: runs/vita/issue-311-1/dark-hollow (develop 210da0c)
 - 2026-12-16T19:55Z #319: Encore session started (owner's yes in the parent session); keep blocked until its Encore PR merges, then vendor + vblank.c here
 - 2026-12-16T20:10Z merged #295 (D293); filed #323 (hw A/B dd_free, needs-owner)
+- 2026-12-16T20:30Z merged #317 (D294). From now on run the sweep as tools/tc env TC_TIMEOUT=14400 ... (or TC_TIMEOUT=14400 tools/tc ...) until #322 lands
+- 2026-12-16T20:50Z #322 reported, gating; brief-common-r14.md's sweep line now TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ...; after #322 merges, apply runs/vita/issue-322-1/whole-game-host-sweep.patch on develop (docs/whole-game-host.md:213)
+- 2026-12-16T21:00Z Encore #163/#164/#165 merged (main c51130f); #308/#313/#319 unblocked: #308 also moves the Encore pin d265f963 -> c51130f (after #297), then #313 and #319. Parent session is building develop in MAIN for a --put-eboot (owner's yes there)
+- 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
+- 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
+- 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+- 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
+- 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
