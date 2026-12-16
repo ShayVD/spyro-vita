@@ -8,6 +8,7 @@
 #include "psx_arena.h"
 #include "psx_clock.h"
 #include "psx_hooks.h"
+#include "psx_vcache.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -29,6 +30,20 @@ static int shot_due(int v) {
     if (g_host_opts.shots[i] == v)
       return 1;
   return 0;
+}
+
+/* #302: the Vita's report window on the host (gpu_gl.c's, its clamps
+ * line's counts): only the peaks are reset, so the exit lines stay whole */
+void host_vcache_window(int vblank) {
+  VCacheStats sum, win[2];
+  psx_vcache_stats_take(win, &sum);
+  host_log("vcache %d window: %u polygons, %u with every vertex found, %u vertices, %u found; "
+           "%u projections clamped; %u polygons with a clamped vertex, %u of them with every "
+           "vertex found; vertices not found: %u no entry, %u invalid, %u ambiguous; %u polygons "
+           "found whole with depths 4x apart",
+           vblank, sum.polys, sum.persp, sum.verts, sum.hits, sum.clamped, sum.clamp_polys,
+           sum.clamp_persp, sum.miss_none, sum.miss_invalid, sum.miss_ambiguous, sum.spread);
+  host_log_flush();
 }
 
 void host_vblank(void) {
@@ -79,6 +94,8 @@ void host_vblank(void) {
     if (line[0])
       host_log("lod %d: %s", v, line);
   }
+  if (g_host_opts.vcache_every && v % g_host_opts.vcache_every == 0)
+    host_vcache_window(v);
   spyro_trace_vblank(v);
   host_serve_vblank(v);
   host_step_vblank(v);
