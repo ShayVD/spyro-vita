@@ -342,6 +342,12 @@
  *                       draw keeps under LOD_BUDGET_60, 48 KB of primitives,
  *                       as the default was until #212 (D175); dd_budget=N
  *                       (2-1024): under N KB
+ *       dd_free=0       with a 60 Hz budget, a draw over it holds the
+ *                       longer distance back as before #271. The default,
+ *                       1, still lets the scale grow while each draw writes
+ *                       no more bytes and vertex-cache records than the
+ *                       last 1x draw, and backs off as soon as it writes
+ *                       more (the owner's decision of 2026-11-26; lod.c)
  *       tex_cache=0     with gpu=1, sample textures from VRAM with the
  *                       palette lookup per pixel instead of the decoded
  *                       atlas (default 1; the same pixels; D41)
@@ -771,6 +777,8 @@ static void read_config(void) {
                      : kb > 0                      ? (kb > 1024 ? 1024 : kb) * 1024
                                                    : 0;
     }
+    else if (!strcmp(line, "dd_free")) /* #271: 0 the 60 Hz budget alone, as before */
+      g_lod.grow_free = atoi(v) != 0;
     else if (!strcmp(line, "state_test"))
       vita_savestate_config(v);
     else if (vita_watchdog_config(line, v))
