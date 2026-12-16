@@ -48,6 +48,18 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/game/trace.c"
       ],
       "agent": "ae3339bcdc64a4bba"
+    },
+    {
+      "issue": 318,
+      "branch": "fix/318-wobble-fix-713-invalid-projections-near",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
+      "started_at": "2026-12-16T22:18:22Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": "a78a0153ad4ef6570"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
