@@ -11,21 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 310,
-      "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
-      "started_at": "2026-12-16T08:37:38Z",
-      "last_commit_at": null,
-      "files": [
-        "src/game/moby_hand.c",
-        "src/game/pete_render_hand.c",
-        "src/platform/common/vcache.c",
-        "docs/translation-log.md"
-      ],
-      "agent": "",
-      "reported": true
-    },
-    {
       "issue": 287,
       "branch": "refactor/287-vita-on-encore-s-platform-interface",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
@@ -786,3 +771,4 @@ continue.
 - 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
 - 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
 - 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
+- 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
