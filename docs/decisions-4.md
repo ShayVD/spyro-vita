@@ -57,3 +57,15 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - **Audio** (the K route in real time, 18,000 vblanks, mixer=3): 0 pushes didn't fit and the queue never ran dry in 60 windows; grains of silence only in the first window (boot); the ring's low point never under 793 frames; the mixer took 0.26 ms a vblank.
   - Develop's eboot is left on the Vita, READBACK IDENTICAL (afafb8c5…); the owner's files were back after every run.
 - **Not covered (the owner, by hand):** Dark Hollow along the hedges to the dragon and the fairy; SELECT+START (a pad script's buttons are ORed in after `vita_menu_filter`, so it can't test the combination); listening for crackle (#315).
+
+### D291. The Vita's vblank timing goes through Encore's `enc_vblank_count` and `enc_vblank_wait` (#286, #251 step 5, 2026-12-16)
+
+- **Why:** #251 moves the Vita onto Encore's platform interface one area per PR (D247); timing is step 5.
+- **Chosen:**
+  - `vblank.c`'s `vcount()` (D28's `psx_clock_due`) reads `enc_vblank_count()`: the display's counter widened by Encore's `vpk_vcount` (D90, kb `vita-vcount-16-bit-wraps`), less the vblanks spent suspended. `wait_display()` calls `enc_vblank_wait()`, `sceDisplayWaitVblankStart` at the backend's 60 Hz.
+  - `vcount_test=N` and a failed `enc_platform_init` keep the local widening: Encore reads the counter itself, so the test can't move it, and Encore's widening is the same `vpk_vcount_widen` that `tests/vcount` covers.
+  - The render thread's 16-bit view (`vita_display_vcount`, `vita_vblank_past_due`, D112) follows Encore's count through `s_vc_offset`, because `enc_vblank_count` updates backend state and isn't for a second thread. The game thread takes the offset again whenever the two disagree, which only happens after a suspend.
+  - G11 and G12 don't arise on the Vita: the source opens at the display's 60 Hz, so the backend never paces on a clock of its own, and the display's wait can't be refused.
+  - **Gap G19:** Encore's suspend skip only works if `enc_input_poll` runs before the first `enc_vblank_count` after a resume; spyro's `psx_clock_due` reads the count first, so the first VSync after a resume still clamps the gap to 8 catch-up vblanks, as before. Encore's fix: take the skip inside `enc_vblank_count`, and add a display count a render thread may read (#319).
+- **Checked:** 2 of 402 stripped objects differ (`vblank.c` +128 B `.text`, `savestate.c`'s build stamp). Gate: host tests 1,183 s ok, `noassets` ok. Vita3K 8 routes 685/685 identical to `base-e603aaa` (these run `realtime=0`, which doesn't call `vcount()`). `REALTIME=1` title, demo60 and `vcount_test=1500` on base and branch: 57.6-59.8 vblanks/s, late counts inside the base runs' spread (demo60 base 2,367 and 2,410, branch 2,407), the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-286-1/`.
+- **Not checked:** a suspend and resume, and a real 18-minute wrap through Encore's widening (hardware, #320).
