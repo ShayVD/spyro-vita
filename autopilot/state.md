@@ -50,7 +50,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/linux32/main.c",
         "src/platform/linux32/vblank.c"
       ],
-      "agent": "a981c2c64c06da3a0"
+      "agent": "a981c2c64c06da3a0",
+      "reported": true
     },
     {
       "issue": 317,
