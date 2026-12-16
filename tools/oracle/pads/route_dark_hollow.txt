@@ -10,10 +10,17 @@
 # where the owner's (#302, the PAL disc, logs/hw-owner-90c3bd2-1724) began about 2,410 vblanks into
 # play. The hardware's scene: hundreds to thousands of vertices a window left ambiguous as "a clamped
 # point among several" (hedges large and close cross the 16:9 screen's edges) at the owner's 4x draw
-# distance. Used as (the owner's settings as the host has them; --vcache-every 300 for the Vita's
-# windows):
+# distance. Then (#311) on to the fairy: no button is pressed in the talk, which ends at +3,972 (11,021;
+# the owner's, pressing through it, took 652 vblanks), with Spyro set down 3,276 units from the pad, so
+# the pad's fairy (class 110, moby_update.c: it waits for him to be 2,560 away, the dragon freed and
+# then near) flies in; he runs on from +4,000 for 40 vblanks, is put back in front of the pedestal at
+# +4,100 (within 1,024 of the pad) and stands: the fairy's cutscene (gamestate 11) starts at +4,135
+# (11,184), where the owner's began 120 vblanks after his talk ended (his worst "invalid projection
+# near" window, 776, is the one with the talk's end and the fairy: logs/hw-owner-90c3bd2-1724 at 8,100).
+# No button in the fairy's menu: the run ends in it, with nothing saved. Used as (the owner's settings
+# as the host has them; --vcache-every 300 for the Vita's windows):
 #   spyro --disc disc/files --pad tools/oracle/pads/newgame_host.txt --tour 12 --tour-stay 300 \
-#     --pad-after tools/oracle/pads/route_dark_hollow.txt --tick60 --interp --frames 10500 --vcache \
+#     --pad-after tools/oracle/pads/route_dark_hollow.txt --tick60 --interp --frames 11400 --vcache \
 #     --widescreen --draw-distance 4 --log DIR/spyro.log --save DIR/save [VC_FNV=DIR/fnv.bin]
 @gs=0,level=12 +1 up
 @gs=0,level=12 +7 up+right
@@ -69,3 +76,8 @@
 @gs=0,level=12 +2749 poke:80078a5c=000100a4
 @gs=0,level=12 +2749 poke:80078a60=00005208
 @gs=0,level=12 +2749 none
+@gs=0,level=12 +4000 up
+@gs=0,level=12 +4040 none
+@gs=0,level=12 +4100 poke:80078a58=0000ba5c
+@gs=0,level=12 +4100 poke:80078a5c=000100a4
+@gs=0,level=12 +4100 poke:80078a60=00005208

@@ -155,6 +155,35 @@
         "shot_every=100",
         "frames=15000"
       ]
+    },
+    {
+      "name": "dark-hollow",
+      "pad": "tools/vita/hw-routes/dark-hollow.pad",
+      "timeout": 1500,
+      "config": [
+        "vdm_ring=1024",
+        "config_version=5",
+        "widescreen=1",
+        "interp=4",
+        "interp_budget=0",
+        "persp=1",
+        "subpixel=1",
+        "draw_distance=400",
+        "dd_budget=1",
+        "menu_test=6500",
+        "menu_keys=up,up,up,up,up,right,right,down,cross,cross",
+        "poke=8525:80078a58=0000ba5c",
+        "poke=8525:80078a5c=0000fcbc",
+        "poke=8525:80078a60=00005208",
+        "poke=9405:80078a58=0000ba5c",
+        "poke=9405:80078a5c=000100a4",
+        "poke=9405:80078a60=00005208",
+        "poke=10756:80078a58=0000ba5c",
+        "poke=10756:80078a5c=000100a4",
+        "poke=10756:80078a60=00005208",
+        "shot_every=100",
+        "frames=11100"
+      ]
     }
   ],
   "shots": {
