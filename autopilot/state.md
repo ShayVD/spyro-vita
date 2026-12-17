@@ -171,6 +171,16 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "logs": "logs/hw-f271*",
       "yes": "vita is free for testing if you need it",
       "result": "D302"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "320/328",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "eboot_sha1": "cb2c4d465f4501e1f902b1d47dda2dcd66489a24",
+      "put": "READBACK IDENTICAL",
+      "logs": "logs/hw-put-16257a4",
+      "yes": "yes install it",
+      "note": "config.txt + stats=2, original kept as config.txt.before-16257a4"
     }
   ],
   "perf_candidates": [
