@@ -40,3 +40,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D300 #313 audio through enc_audio_push paced (2026-12-17T10:58:04Z)
 - D301 #319 render thread vblank via enc_vblank_peek (2026-12-17T13:32:32Z)
 - D302 #323 hardware A/B dd_free (2026-12-17T13:35:34Z)
+- D303 hardware session 2026-12-17: pad, audio, suspend on develop 16257a4 (2026-12-17T14:06:15Z)
