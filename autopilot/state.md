@@ -9,24 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 272,
-      "branch": "perf/272-vertex-cache-work-out-kept-projections",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-272",
-      "started_at": "2026-12-17T02:21:24Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/platform/vita/pres_thread.c",
-        "src/platform/vita/main.c",
-        "tests/vcache/",
-        "docs/presentation.md"
-      ],
-      "agent": "a7759e8e15f63395f"
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -797,3 +780,4 @@ continue.
 - 2026-12-17T14:20Z D303: owner's hand-played run on develop 16257a4 (installed, readback identical): pad, audio ("sound was fine"), suspend ~30 s pass; closed #320; #328 keeps first start, Store copy, PS TV. Owner's config.txt restored (stats=2 removed).
 - 2026-12-17T14:35Z tick: #272 worker bisecting its Si polygon (testlock); #327 next (unblocked by #319) but held: another session's container busy (salsaas-arq-worker-1 ~108% CPU), so one worker at a time; disk 14 GB free
 - 2026-12-17T14:25Z D304: first start on hw (emptied data folder) pass, owner files restored (identical listing). #328 needs-owner: Store PBP not on the Vita or host; PS TV pad.
+- 2026-12-17T15:00Z #272 attempt 1 incomplete (reports/272-1.md): helper answers identical across modes, but route Si differs from develop by 1 polygon in every mode (layout-dependent read in pre-#272 vcache code) -> filed #331 (blocks #272); branch perf/272-... and worktree spyro-vita-issue-272 kept for attempt 2 (+ perfcount patch)
