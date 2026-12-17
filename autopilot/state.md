@@ -181,6 +181,14 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "logs": "logs/hw-put-16257a4",
       "yes": "yes install it",
       "note": "config.txt + stats=2, original kept as config.txt.before-16257a4"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "320/328",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "logs": "logs/hw-owner-16257a4-1217b",
+      "yes": "yes install it",
+      "result": "D303: pad, audio, suspend pass; config restored"
     }
   ],
   "perf_candidates": [
@@ -778,3 +786,4 @@ continue.
 - 2026-12-17T11:00Z merged #313 (D300); filed #330 (Encore G21, blocked); hw listen added to #328; #288 commented (audio clear at RESUME now Encore's). Gates waited ~6.8 h for a test slot behind #272's same-answers script (asked the worker to take one testlock per run)
 - 2026-12-17T12:10Z owner (in this conversation): "vita is free for testing if you need it". Started #323's unattended A/B (dd_free 1,0,0,1 on pause-ws and o-toasty, REALTIME=1) on artifacts/vita/1f9b635.vpk (sha1 870ba7e1aaa4, already installed, has D293's key), VITA_IP=192.168.1.11, Vita lock respected; runs/vita/issue-323-1/, logs/hw-f271*. #320 and #328 need the owner's hands: asked.
 - 2026-12-17T13:35Z merged #319 (D301); #323 hw A/B finished 13:05 (8 runs rc=0); owner chose the hands-on session after it, with first start + Store copy
+- 2026-12-17T14:20Z D303: owner's hand-played run on develop 16257a4 (installed, readback identical): pad, audio ("sound was fine"), suspend ~30 s pass; closed #320; #328 keeps first start, Store copy, PS TV. Owner's config.txt restored (stats=2 removed).
