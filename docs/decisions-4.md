@@ -191,3 +191,12 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 
   In Artisans `dd_free=1` draws 25% farther on average at the same late count. In Toasty it draws 12-43% farther, and its late count is about 2.4 per 300 higher on average, which is inside the run-to-run spread of the `dd_free=0` runs (2.5).
 - **Chosen:** the default stays `dd_free=1`. #323 is closed; no follow-up.
+
+### D303. Hardware session on develop 16257a4: the pad through Encore, the paced audio and a suspend pass on the owner's handheld (#320, #328, 2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("vita is free for testing if you need it", "yes install it"). `artifacts/vita/16257a4.vpk` installed with `hw_run.sh --put-eboot` (eboot SHA-1 cb2c4d46…, READBACK IDENTICAL, `logs/hw-put-16257a4/`), `stats=2` added to the owner's `config.txt` for the run and taken out after (the original kept as `config.txt.before-16257a4`). The owner played by hand with their own settings (PAL disc, widescreen, interp=4, draw distance 400, free camera); log `logs/hw-owner-16257a4-1217b/spyro.log` (10,200 vblanks). An earlier hand-played log, `logs/hw-owner-16257a4-1217/`, turned out to be the previous build (1f9b635, built Dec 16 21:11) and is kept only as its baseline.
+- **Pad (D298, #308):** every handheld button arrived with its PS1 mask: Cross 4000, Circle 2000, Square 8000, Triangle 1000, the d-pad 0010/0020/0040/0080, L 0400 and R 0800 (L1/R1), SELECT 0001, START 0008, SELECT+START 0009 (menu open at 4,406); the rear/front tap opened the menu at 4,651. L2/R2 and L3/R3 were not expected on a handheld with `free_camera=1`; the PS TV check stays in #328.
+- **Audio (D300, #313):** the owner: "sound was fine". Queue dry 6 and cut 7 times in 2.8 minutes, mostly around the menu at 4,500, 0 refused pushes; the previous build in the earlier log: 4 and 5 in 2.6 minutes.
+- **Suspend (D291, D301, #320):** the owner slept the Vita for about 30 s in play and woke it. The game carried on with no hang line and no long catch-up: 34 windows at 59.9 vblanks/s, 52 late vblanks in all, the worst 24 at 5,400 (the previous build's worst: 25 there). The log shows no window stretched by the sleep: Encore's suspend skip (G19) takes the slept vblanks out of the count.
+- **Pacing:** as the previous build's on the same route.
+- **Left in #328:** a first start with no data folder, the owner's Store copy read in place, and a PS TV with a DualShock.
