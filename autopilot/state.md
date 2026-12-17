@@ -11,19 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 318,
-      "branch": "fix/318-wobble-fix-713-invalid-projections-near",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
-      "started_at": "2026-12-16T22:18:22Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/common/vcache.c",
-        "docs/translation-log.md"
-      ],
-      "agent": "a78a0153ad4ef6570",
-      "reported": true
-    },
-    {
       "issue": 313,
       "branch": "refactor/313-encore-a-paced-held-level-ring-for-enc",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-313",
@@ -773,3 +760,4 @@ continue.
 - 2026-12-17T01:20Z merged #287 (D297); filed #326 (Encore G20, blocked), #327 (vita_data_dir cleanup, after #319), #328 (hw first start/Store PBP/pad, needs-owner)
 - 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
 - 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)
+- 2026-12-17T02:20Z merged #318 (D299); filed #329 (SpyroShadow/DragonRing naming, after #325)
