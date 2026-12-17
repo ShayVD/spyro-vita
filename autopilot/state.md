@@ -11,20 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 308,
-      "branch": "chore/308-encore-the-vita-input-backend-reads",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-308",
-      "started_at": "2026-12-16T21:35:34Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/pad.c",
-        "third_party/encore/",
-        "src/platform/vita/CMakeLists.txt"
-      ],
-      "agent": "aa7fe121cd0e1de7f",
-      "reported": true
-    },
-    {
       "issue": 318,
       "branch": "fix/318-wobble-fix-713-invalid-projections-near",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
@@ -762,3 +748,4 @@ continue.
 - 2026-12-16T23:30Z merged #316 (trace.c moby dump in a dragon talk; no decision)
 - 2026-12-17T01:20Z merged #287 (D297); filed #326 (Encore G20, blocked), #327 (vita_data_dir cleanup, after #319), #328 (hw first start/Store PBP/pad, needs-owner)
 - 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
+- 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)
