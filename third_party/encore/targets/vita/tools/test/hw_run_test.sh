@@ -213,4 +213,19 @@ check "the run makes HW_DATA, fetches log/test.log and reaches frames=" \
   "[ $rc = 0 ] && [ -d '$w/vita-fresh/ux0/data/testgame' ] && grep -q 'frames: stop' '$w/out-fresh/log/test.log' && grep -q 'frames= reached' '$w/out-fresh/hw-run.txt'"
 kill $mock; wait $mock 2>/dev/null || true
 
+# A console that doesn't answer: exit 4 (NOT ANSWERING) before anything is done, so a session script stops at the
+# first run (crash-recomp 0.8.6: the command port answered, FTP timed out on every run)
+echo "a console that doesn't answer:"
+start_mock 1.08 noftp
+mkdir -p "$w/vita-noftp/ux0/data/testgame"
+dead=$((port + 7)) # nothing listens there
+rc=0; VITA_FTP_PORT=$dead VITA_NET_TIMEOUT=2 "$tools/hw_run.sh" "$w/out-noftp" 30 frames=1200 > "$w/run-noftp.txt" 2>&1 || rc=$?
+check "the command port answers, FTP doesn't: exit 4, NOT ANSWERING in hw-run.txt, nothing installed" \
+  "[ $rc = 4 ] && grep -q 'NOT ANSWERING: the command port replied but FTP' '$w/out-noftp/hw-run.txt' && [ ! -e '$w/vita-noftp/ux0/app/TEST00001' ]"
+kill $mock; wait $mock 2>/dev/null || true
+rc=0; VITA_FTP_PORT=$dead VITA_CMD_PORT=$((dead + 1)) VITA_NET_TIMEOUT=2 "$tools/hw_run.sh" "$w/out-nocmd" 30 frames=1200 > "$w/run-nocmd.txt" 2>&1 || rc=$?
+check "neither port answers: exit 4, NOT ANSWERING in hw-run.txt" "[ $rc = 4 ] && grep -q 'NOT ANSWERING: no reply on' '$w/out-nocmd/hw-run.txt'"
+rc=0; VITA_FTP_PORT=$dead VITA_CMD_PORT=$((dead + 1)) VITA_NET_TIMEOUT=2 "$tools/hw_run.sh" --put-eboot "$w/put.vpk" "$w/out-noput" > "$w/run-noput.txt" 2>&1 || rc=$?
+check "--put-eboot to a console that doesn't answer: exit 4" "[ $rc = 4 ]"
+
 [ $fails = 0 ] && echo "hw_run_test: ok" || { echo "hw_run_test: $fails failed (logs in $w)"; trap - EXIT; exit 1; }

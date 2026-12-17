@@ -19,3 +19,4 @@
 {"date": "2026-12-16", "id": "vita3k-invalid-access-does-not-fail-run", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#311"}
 {"date": "2026-12-16", "id": "ps1-wobble-fix-name-screen-points-by-projection", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#310"}
 {"date": "2026-12-16", "id": "same-answers-hash-per-polygon", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#310"}
+{"date": "2026-12-17", "id": "user-disc-read-in-place-refuse-early", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#287"}

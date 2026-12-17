@@ -11,43 +11,39 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 287,
-      "branch": "refactor/287-vita-on-encore-s-platform-interface",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
-      "started_at": "2026-12-16T20:24:54Z",
+      "issue": 318,
+      "branch": "fix/318-wobble-fix-713-invalid-projections-near",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
+      "started_at": "2026-12-16T22:18:22Z",
       "last_commit_at": null,
       "files": [
-        "src/platform/vita/main.c",
-        "src/platform/vita/log.c",
-        "src/platform/vita/savestate_vita.c",
-        "src/platform/vita/audio.c",
-        "src/platform/vita/gpu_gl.c"
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
       ],
-      "agent": "ac4f14a74ed03ec0e"
+      "agent": "a78a0153ad4ef6570"
     },
     {
-      "issue": 308,
-      "branch": "chore/308-encore-the-vita-input-backend-reads",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-308",
-      "started_at": "2026-12-16T21:35:34Z",
+      "issue": 313,
+      "branch": "refactor/313-encore-a-paced-held-level-ring-for-enc",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-313",
+      "started_at": "2026-12-17T01:35:30Z",
       "last_commit_at": null,
       "files": [
-        "src/platform/vita/pad.c",
-        "third_party/encore/",
-        "src/platform/vita/CMakeLists.txt"
+        "src/platform/vita/audio.c"
       ],
-      "agent": "aa7fe121cd0e1de7f"
+      "agent": "a00757f58a40fa02c"
     },
     {
-      "issue": 316,
-      "branch": "fix/316-host-moby-dump-segfaults-in-spyro-moby",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-316",
-      "started_at": "2026-12-16T21:54:41Z",
+      "issue": 319,
+      "branch": "refactor/319-encore-g19-take-the-suspend-skip-inside",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-319",
+      "started_at": "2026-12-17T01:35:33Z",
       "last_commit_at": null,
       "files": [
-        "src/game/trace.c"
+        "src/platform/vita/vblank.c",
+        "src/platform/vita/vita.h"
       ],
-      "agent": "ae3339bcdc64a4bba"
+      "agent": "a7ad6a378a3e3a4ec"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -772,3 +768,7 @@ continue.
 - 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
 - 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
 - 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
+- 2026-12-16T23:30Z merged #316 (trace.c moby dump in a dragon talk; no decision)
+- 2026-12-17T01:20Z merged #287 (D297); filed #326 (Encore G20, blocked), #327 (vita_data_dir cleanup, after #319), #328 (hw first start/Store PBP/pad, needs-owner)
+- 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
+- 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)

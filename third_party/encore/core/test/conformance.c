@@ -232,10 +232,14 @@ static void check_input(void) {
 
 static void check_audio(void) {
   static int16_t pcm[2 * 1024];
-  EncAudioConfig ac = {44100, 2, 0};
-  int got, q;
+  EncAudioConfig ac = {44100, 2, 0, 0};
+  EncAudioStats st0, st;
+  int got, q, r;
   CHECK("push before open is refused", enc_audio_push(pcm, 1) == ENC_ERR_STATE);
+  CHECK("stats before open are refused", enc_audio_stats(&st) == ENC_ERR_STATE);
   CHECK("audio open", enc_audio_open(&ac) == ENC_OK);
+  CHECK("stats", enc_audio_stats(&st0) == ENC_OK && st0.paced == 0);
+  CHECK("stats of NULL", enc_audio_stats(NULL) == ENC_ERR_ARG);
   got = enc_audio_push(pcm, 512);
   CHECK("push takes frames", got > 0 && got <= 512);
   q = enc_audio_queued();
@@ -244,8 +248,24 @@ static void check_audio(void) {
   CHECK("volume", enc_audio_set_volume(50) == ENC_OK);
   enc_sleep_us(60000);
   CHECK("the queue drains", enc_audio_queued() < got || got == 0);
+  CHECK("stats count on", enc_audio_stats(&st) == ENC_OK && st.grains >= st0.grains && st.refused >= st0.refused &&
+                              st.refused_frames - st0.refused_frames <= 512u - (unsigned)got);
   enc_audio_close();
   CHECK("closed again", enc_audio_push(pcm, 1) == ENC_ERR_STATE);
+  /* paced (a vblank-paced producer): a backend may keep the first open's mode, and then refuses the other */
+  ac.paced = 1;
+  r = enc_audio_open(&ac);
+  CHECK("paced open: ok, or refused after an unpaced one", r == ENC_OK || r == ENC_ERR_UNSUPPORTED);
+  if (r == ENC_OK) {
+    int i, took = 0;
+    for (i = 0; i < 8; i++) { /* eight vblanks' worth, never waited on */
+      int n = enc_audio_push(pcm, 735);
+      took += n > 0 ? n : 0;
+    }
+    CHECK("paced push takes frames", took > 0);
+    CHECK("paced stats", enc_audio_stats(&st) == ENC_OK && (st.paced == 0 || st.paced == 1));
+    enc_audio_close();
+  }
 }
 
 static void check_files(void) {
@@ -274,6 +294,9 @@ static void check_timing(void) {
   CHECK("sleep 20 ms takes 20-200 ms", dt >= 19000 && dt < 200000);
   v0 = enc_vblank_count();
   CHECK("vblank wait", enc_vblank_wait() == ENC_OK && enc_vblank_count() > v0);
+  v0 = enc_vblank_count();
+  CHECK("vblank peek: the count, never ahead of it",
+        enc_vblank_peek() >= v0 && enc_vblank_peek() <= enc_vblank_count());
 }
 
 static int counter;
@@ -285,6 +308,13 @@ static void bump(void *arg) {
     counter++;
     enc_mutex_unlock(m);
   }
+}
+static uint64_t peeked[2];
+static void peeker(void *arg) { /* the vblank count from another thread (enc_vblank_peek) */
+  (void)arg;
+  peeked[0] = enc_vblank_peek();
+  enc_sleep_us(40000);
+  peeked[1] = enc_vblank_peek();
 }
 static void poster(void *arg) {
   enc_sleep_us(10000);
@@ -307,6 +337,14 @@ static void check_threads(void) {
   CHECK("a post from a thread wakes a wait", enc_thread_start(&a, &tc, poster, s) == ENC_OK &&
                                                  enc_sem_wait(s, 2000000) == ENC_OK && enc_thread_join(a) == ENC_OK);
   enc_sem_destroy(s);
+  {
+    uint64_t v0 = enc_vblank_count(), v1;
+    CHECK("vblank peek from a thread",
+          enc_thread_start(&a, &tc, peeker, NULL) == ENC_OK && enc_thread_join(a) == ENC_OK);
+    v1 = enc_vblank_count();
+    CHECK("which counts on, and never past the game thread's count", peeked[0] >= v0 && peeked[1] > peeked[0] &&
+                                                                          peeked[1] <= v1);
+  }
 }
 
 static int trace[8], ntrace;

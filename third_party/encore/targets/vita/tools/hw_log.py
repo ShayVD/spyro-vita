@@ -314,6 +314,26 @@ def sym(addrs, elf, image_base, elf_base=0x81000000, addr2line="arm-vita-eabi-ad
     return [(a, "0x%x" % x, s) for a, x, s in zip(addrs, xs, p.stdout.splitlines())]
 
 
+PERFCOUNT_LINE = re.compile(r"^([\w.-]+): w \d+ \d+ \d+ \S+=")
+
+
+def perfcount_prefixes(path, limit=4000):
+    """the perfcount prefixes (targets/vita/runtime/perfcount: 'PREFIX: w A B N key=value ...') in a log's first
+    LIMIT lines, most frequent first; [] when it has none or cannot be read"""
+    seen = {}
+    try:
+        with open(path, errors="replace") as f:
+            for i, line in enumerate(f):
+                if i >= limit:
+                    break
+                m = PERFCOUNT_LINE.match(line)
+                if m:
+                    seen[m.group(1)] = seen.get(m.group(1), 0) + 1
+    except OSError:
+        return []
+    return sorted(seen, key=lambda k: (-seen[k], k))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -382,6 +402,12 @@ def main(argv=None):
         if not r["wins"]:
             print(f"hw_log: no windows in {r['path']}" + (" in frames %d-%d" % a.frames if a.frames else ""),
                   file=sys.stderr)
+            hint = perfcount_prefixes(r["path"])
+            if hint:
+                # crash-recomp, 2026-12: its logs carry only perfcount windows, and summary said no more than this
+                print("hw_log: it has perfcount window lines (" + ", ".join(hint) + "): read them with perf_report.py "
+                      f"{r['path']} --prefix {hint[0]} [--min-frame A --max-frame B], or give hw_log a --format "
+                      "file (tools/vita/hw_log.json) whose window_re matches one of them", file=sys.stderr)
             return 2
     num = lambda v: "-" if v is None else f"{v:.1f}"
     if a.cmd == "summary" and len(runs) == 1:
