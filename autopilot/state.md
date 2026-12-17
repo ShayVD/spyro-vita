@@ -769,3 +769,4 @@ continue.
 - 2026-12-17T02:20Z merged #318 (D299); filed #329 (SpyroShadow/DragonRing naming, after #325)
 - 2026-12-17T02:30Z #259 now depends on #272 (its remaining ~0.3 ms is the core-2 helper); dispatched #272 (D270 steps 2-4)
 - 2026-12-17T11:00Z merged #313 (D300); filed #330 (Encore G21, blocked); hw listen added to #328; #288 commented (audio clear at RESUME now Encore's). Gates waited ~6.8 h for a test slot behind #272's same-answers script (asked the worker to take one testlock per run)
+- 2026-12-17T12:10Z owner (in this conversation): "vita is free for testing if you need it". Started #323's unattended A/B (dd_free 1,0,0,1 on pause-ws and o-toasty, REALTIME=1) on artifacts/vita/1f9b635.vpk (sha1 870ba7e1aaa4, already installed, has D293's key), VITA_IP=192.168.1.11, Vita lock respected; runs/vita/issue-323-1/, logs/hw-f271*. #320 and #328 need the owner's hands: asked.
