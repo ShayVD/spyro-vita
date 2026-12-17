@@ -11,22 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 287,
-      "branch": "refactor/287-vita-on-encore-s-platform-interface",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
-      "started_at": "2026-12-16T20:24:54Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/main.c",
-        "src/platform/vita/log.c",
-        "src/platform/vita/savestate_vita.c",
-        "src/platform/vita/audio.c",
-        "src/platform/vita/gpu_gl.c"
-      ],
-      "agent": "ac4f14a74ed03ec0e",
-      "reported": true
-    },
-    {
       "issue": 308,
       "branch": "chore/308-encore-the-vita-input-backend-reads",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-308",
@@ -776,3 +760,4 @@ continue.
 - 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
 - 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
 - 2026-12-16T23:30Z merged #316 (trace.c moby dump in a dragon talk; no decision)
+- 2026-12-17T01:20Z merged #287 (D297); filed #326 (Encore G20, blocked), #327 (vita_data_dir cleanup, after #319), #328 (hw first start/Store PBP/pad, needs-owner)
