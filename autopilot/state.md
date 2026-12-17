@@ -21,6 +21,29 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "agent": "a78a0153ad4ef6570"
+    },
+    {
+      "issue": 313,
+      "branch": "refactor/313-encore-a-paced-held-level-ring-for-enc",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-313",
+      "started_at": "2026-12-17T01:35:30Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/audio.c"
+      ],
+      "agent": "a00757f58a40fa02c"
+    },
+    {
+      "issue": 319,
+      "branch": "refactor/319-encore-g19-take-the-suspend-skip-inside",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-319",
+      "started_at": "2026-12-17T01:35:33Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/vblank.c",
+        "src/platform/vita/vita.h"
+      ],
+      "agent": "a7ad6a378a3e3a4ec"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
