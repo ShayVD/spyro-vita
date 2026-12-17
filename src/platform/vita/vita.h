@@ -213,7 +213,12 @@ int vita_gpu_due_report(char *buf, int size); /* the present line's 7c part; 0: 
  * (negative: before it); any thread. Large while our clock isn't counted
  * against the display (start-up, after the menu). */
 int vita_vblank_past_due(int due);
-unsigned vita_display_vcount(void); /* its 16 bits (vcount_test's offset too); any thread */
+/* The low 16 bits of the game's display count (vblank.c's vcount), any
+ * thread: Encore's enc_vblank_peek, which leaves out the vblanks spent
+ * suspended as enc_vblank_count does (D291's suspend skip, G19); with
+ * vcount_test=N or no Encore, the display's counter plus vcount_test's
+ * offset. */
+unsigned vita_display_vcount(void);
 #define VITA_DUE_UNCOUNTED 0x7fff /* vita_vblank_past_due: no count against the display yet */
 
 /* pad.c: Encore's pad and touch panels -> PS1 pad (D286) */
