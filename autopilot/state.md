@@ -32,6 +32,22 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/vita.h"
       ],
       "agent": "a7ad6a378a3e3a4ec"
+    },
+    {
+      "issue": 272,
+      "branch": "perf/272-vertex-cache-work-out-kept-projections",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-272",
+      "started_at": "2026-12-17T02:21:24Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/platform/vita/pres_thread.c",
+        "src/platform/vita/main.c",
+        "tests/vcache/",
+        "docs/presentation.md"
+      ],
+      "agent": "a7759e8e15f63395f"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -761,3 +777,4 @@ continue.
 - 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
 - 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)
 - 2026-12-17T02:20Z merged #318 (D299); filed #329 (SpyroShadow/DragonRing naming, after #325)
+- 2026-12-17T02:30Z #259 now depends on #272 (its remaining ~0.3 ms is the core-2 helper); dispatched #272 (D270 steps 2-4)
