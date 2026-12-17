@@ -11,18 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 313,
-      "branch": "refactor/313-encore-a-paced-held-level-ring-for-enc",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-313",
-      "started_at": "2026-12-17T01:35:30Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/audio.c"
-      ],
-      "agent": "a00757f58a40fa02c",
-      "reported": true
-    },
-    {
       "issue": 319,
       "branch": "refactor/319-encore-g19-take-the-suspend-skip-inside",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-319",
@@ -780,3 +768,4 @@ continue.
 - 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)
 - 2026-12-17T02:20Z merged #318 (D299); filed #329 (SpyroShadow/DragonRing naming, after #325)
 - 2026-12-17T02:30Z #259 now depends on #272 (its remaining ~0.3 ms is the core-2 helper); dispatched #272 (D270 steps 2-4)
+- 2026-12-17T11:00Z merged #313 (D300); filed #330 (Encore G21, blocked); hw listen added to #328; #288 commented (audio clear at RESUME now Encore's). Gates waited ~6.8 h for a test slot behind #272's same-answers script (asked the worker to take one testlock per run)
