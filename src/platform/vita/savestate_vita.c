@@ -17,6 +17,7 @@
 #include <string.h>
 
 uint16_t *soft_host_vram(void); /* linux32/gpu_soft.c, the gpu=0 renderer */
+const char *vita_save_dir(void); /* main.c: ux0:data/spyro/save through enc_path (#287) */
 
 #define NOTICE_TICKS 60 /* about 2 s */
 #define MAX_TESTS 8
@@ -155,7 +156,7 @@ static void tick(void) {
 void vita_savestate_init(void) {
   char dir[256];
   /* the disc's region's folder: save/ for the US disc, save/pal, save/jp (D132) */
-  savestate_set_dir(psx_region_path(dir, sizeof dir, VITA_DATA_DIR "/save", NULL, 1));
+  savestate_set_dir(psx_region_path(dir, sizeof dir, vita_save_dir(), NULL, 1));
   g_savestate_tick_hook = tick;
   if (s_slot < 1 || s_slot > SAVESTATE_SLOTS)
     s_slot = 1;
