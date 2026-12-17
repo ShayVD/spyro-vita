@@ -175,3 +175,19 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - `vita.h` says where the render thread's count comes from (#321).
 - **Checked:** stripped Vita objects 2 of 400 differ (`vblank.c`, same .text size; `main.c`'s stamp). Gate: host tests 3,506 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. `REALTIME=1` title, demo60 (×2) and `vcount_test=1500` on base and branch: 54.5–61.3 vblanks/s, late counts within the base runs' spread and D291's; the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-319-1/`.
 - **Not checked:** a suspend and resume on hardware, where G19's fix shows (#320).
+
+### D302. Hardware A/B of #271's draw-distance rule: `dd_free=1` stays the default (#323, 2026-12-17)
+
+- **Why:** D293 (#295) made #271's rule switchable at run time (`dd_free=1`, the default; `0`, the rule before #271). FPS and late vblanks count only from hardware.
+- **Run:** the owner's yes in the coordinator's conversation ("vita is free for testing if you need it", 2026-12-17). `artifacts/vita/1f9b635.vpk` (SHA-1 870ba7e1aaa4, develop with D293's key, already installed), VITA_IP 192.168.1.11, Vita lock respected; `runtime/autopilot/runs/vita/issue-323-1/hw-session-323.sh` (#295's script with the IP fixed): `REALTIME=1`, the owner's settings (`DEVICE_DEFAULTS=1`), `dd_free=1, 0, 0, 1` on the Artisans pause-ws pad and on o-toasty. All 8 runs reached `frames=` (rc 0). Logs `logs/hw-f271{a1..a4,t1..t4}/`.
+- **Results** (frames 1,200 to the end; late vblanks from the `vita vblank` lines, the draw distance from the `vita lod` lines):
+
+  | route | dd_free | late per 300 | draw distance, mean (max) |
+  |---|---|---|---|
+  | Artisans | 1 | 1.56, 1.70 | x2.38, x2.38 (4.00) |
+  | Artisans | 0 | 1.67, 1.67 | x1.90, x1.90 (4.00) |
+  | Toasty | 1 | 27.97, 26.42 | x1.94, x2.23 (4.00) |
+  | Toasty | 0 | 23.55, 26.09 | x1.73, x1.56 (4.00, 3.35) |
+
+  In Artisans `dd_free=1` draws 25% farther on average at the same late count. In Toasty it draws 12-43% farther, and its late count is about 2.4 per 300 higher on average, which is inside the run-to-run spread of the `dd_free=0` runs (2.5).
+- **Chosen:** the default stays `dd_free=1`. #323 is closed; no follow-up.
