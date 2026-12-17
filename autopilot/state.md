@@ -161,6 +161,16 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "fps": null,
       "result": "develop 1f9b635 (1237509 + #317, tools only) installed as the Vita eboot: READBACK IDENTICAL; sce_sys unchanged; lock released",
       "owner_yes": "put the latest version on the vita (typed in the parent session, ~21:20Z)"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": 323,
+      "vpk": "artifacts/vita/1f9b635.vpk",
+      "sha1": "870ba7e1aaa4",
+      "routes": "pause-ws x4, o-toasty x4 (dd_free 1,0,0,1)",
+      "logs": "logs/hw-f271*",
+      "yes": "vita is free for testing if you need it",
+      "result": "D302"
     }
   ],
   "perf_candidates": [
