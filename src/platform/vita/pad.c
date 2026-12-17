@@ -13,7 +13,8 @@
  * neither, so the right stick's X axis is L2 (left) / R2 (right), unless
  * free_camera=1 (D47: the game's camera reads the right stick itself, in
  * analog mode), and with reartouch=1 the rear touch pad's left / right half
- * too (D27). A PS TV's DualShock L2/R2/L3/R3 work as themselves (gap_ext).
+ * too (D27). A PS TV's DualShock L2/R2/L3/R3 work as themselves (Encore's
+ * backend reads sceCtrlPeekBufferPositive2 for them since G17, #308).
  * A short tap in the middle of the front touch screen opens the options
  * menu, as SELECT+START does (touch_menu=1, the default; D46); so does
  * ENC_BTN_MENU, should the backend ever report it. The controls are rows of
@@ -31,7 +32,6 @@
 #include "encore/platform.h"
 #include "vpk_touch.h"
 
-#include <psp2/ctrl.h>
 #include <psp2/kernel/processmgr.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,8 +74,9 @@ void vita_menu_request(void); /* menu.c: open the menu at the next VSync */
  * out are 6, 23, 53 ...), then SDL's axis start: the first value is taken
  * as is, and later ones within 409 of it are held back until the stick has
  * really moved once. A changed byte only (the driver's cache starts at 0).
- * The axes: SDL's 0-5, lx ly rx ry and a PS TV's lt rt. Not Encore's
- * linear stick: 249 of the 256 bytes would reach the game differently. */
+ * The axes: SDL's 0-5, lx ly rx ry and a PS TV's lt rt (EncPad's l2 r2).
+ * Not Encore's linear stick: 249 of the 256 bytes would reach the game
+ * differently. */
 enum { AX_LX, AX_LY, AX_RX, AX_RY, AX_LT, AX_RT, AX_N };
 typedef struct {
   unsigned char raw;
@@ -122,38 +123,24 @@ static void sdl_axis(SdlAxis *a, unsigned char raw) {
   a->value = (int16_t)v;
 }
 
-/* Gap (#284; docs/pc-build.md's table, G17): Encore's Vita backend reads
- * sceCtrlPeekBufferPositive on port 0 and leaves EncPad's L2/R2/L3/R3 and
- * its triggers at 0. SDL2 read sceCtrlPeekBufferPositive2 (port 1, else 0),
- * which has a PS TV DualShock's L3/R3 and its analog L2/R2 (lt, rt). Only
- * those come from here; on a handheld they stay 0. */
-static SceCtrlData s_ext;
-
-static void gap_ext(void) {
-  if (sceCtrlPeekBufferPositive2(1, &s_ext, 1) < 0 && sceCtrlPeekBufferPositive2(0, &s_ext, 1) < 0)
-    memset(&s_ext, 0, sizeof s_ext);
-}
-
-/* Once a poll: the platform's pad (and the PS TV gap) into s_enc and the
- * SDL-shaped axes. */
+/* Once a poll: the platform's pad into s_enc and the SDL-shaped axes.
+ * Encore's Vita backend reads sceCtrlPeekBufferPositive2 (port 1, else 0)
+ * as SDL2 did (G17, #308; until then gap_ext here read it): a PS TV
+ * DualShock's L3/R3 come as ENC_BTN_L3/R3 (k_map) and its analog L2/R2 as
+ * l2/r2; on a handheld they stay 0. */
 static void pad_sample(void) {
   s_enc_ok = enc_input_poll() == ENC_OK && enc_pad_read(0, &s_enc) == ENC_OK && s_enc.connected;
   if (!s_enc_ok) {
     memset(&s_enc, 0, sizeof s_enc);
     return;
   }
-  gap_ext();
-  if (s_ext.buttons & SCE_CTRL_L3)
-    s_enc.buttons |= ENC_BTN_L3;
-  if (s_ext.buttons & SCE_CTRL_R3)
-    s_enc.buttons |= ENC_BTN_R3;
   /* Encore's sticks are the raw bytes, (b - 128) * 256 */
   sdl_axis(&s_axes[AX_LX], (unsigned char)(s_enc.lx / 256 + 128));
   sdl_axis(&s_axes[AX_LY], (unsigned char)(s_enc.ly / 256 + 128));
   sdl_axis(&s_axes[AX_RX], (unsigned char)(s_enc.rx / 256 + 128));
   sdl_axis(&s_axes[AX_RY], (unsigned char)(s_enc.ry / 256 + 128));
-  sdl_axis(&s_axes[AX_LT], s_ext.lt);
-  sdl_axis(&s_axes[AX_RT], s_ext.rt);
+  sdl_axis(&s_axes[AX_LT], s_enc.l2); /* the trigger's byte (Encore: 255 when only */
+  sdl_axis(&s_axes[AX_RT], s_enc.r2); /* the L2/R2 bit says pressed) */
 }
 
 /* A trigger as L2/R2: SDL's game controller scaled the axis to 0..32767 and
@@ -417,11 +404,6 @@ static void controls_apply(void) {
 void vita_pad_init(void) {
   EncPad p; /* only to say whether there is one: the axes take their first
                * values at the first poll, as SDL's did */
-  /* G17 (gap_ext): SDL2's joystick set both sampling modes, and
-   * sceCtrlPeekBufferPositive2 reads the extended one; Encore sets only
-   * sceCtrlSetSamplingMode. Without SDL's game controller (#307) nothing
-   * else sets it, so the PS TV's extra bytes come as before. */
-  sceCtrlSetSamplingModeExt(SCE_CTRL_MODE_ANALOG_WIDE);
   curve_init();
   if (enc_input_poll() != ENC_OK || enc_pad_read(0, &p) != ENC_OK || !p.connected)
     vita_log("pad: no game controller");

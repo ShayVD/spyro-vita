@@ -41,10 +41,13 @@ typedef struct {
 typedef struct {
   double hz;          /* the display's vblank rate */
   double minutes;
+  const EncAudioRingConfig *cfg; /* NULL: spyro-vita's (k_held) */
+  double rate;        /* the port's frames a second (0: RATE) */
+  unsigned vblank;    /* frames a vblank (0: VBLANK_FRAMES) */
   int stalls;         /* loads: one each minute from the second, 0.7 s */
   unsigned seed;
   /* results */
-  unsigned underruns, trims, silent, settled_underruns, settled_trims, old_short, old_dry;
+  unsigned underruns, trims, silent, settled_underruns, settled_trims, old_short, old_dry, refused;
   unsigned level_lo, level_hi, level_mean; /* after settling, outside the loads */
   unsigned long long level_sum, level_n;
   int ppm;
@@ -59,21 +62,25 @@ static unsigned rnd(unsigned *s) {
 /* spyro-vita's held level (44.1 kHz, 735 frames a vblank) */
 static const EncAudioRingConfig k_held = {16384, 1, 2304, 3840, 6615, 16384, 2.0f};
 
+#define MAX_VBLANK 1024
+
 static void run(Run *t) {
   static EncAudioRing r;
-  static short pcm[CATCH_UP * VBLANK_FRAMES * 2];
+  static short pcm[CATCH_UP * MAX_VBLANK * 2];
   static short out[GRAIN][2];
   OldRing old = {0, 0, 0, 0};
-  const double vblank_s = 1.0 / t->hz, grain_s = GRAIN / RATE, end = t->minutes * 60.0;
+  const unsigned vbf = t->vblank ? t->vblank : VBLANK_FRAMES;
+  const double rate = t->rate > 0 ? t->rate : RATE;
+  const double vblank_s = 1.0 / t->hz, grain_s = GRAIN / rate, end = t->minutes * 60.0;
   double next_vblank = 0, next_grain = grain_s * 0.37;
   unsigned produced = 0; /* frames pushed: the ramp's value */
   unsigned pending = 0, late = 0, seed = t->seed;
   int last_out = -1, last_r = 0, i;
-  enc_audio_ring_init(&r, &k_held);
+  enc_audio_ring_init(&r, t->cfg ? t->cfg : &k_held);
   t->level_lo = ~0u;
   t->level_hi = 0;
   t->level_sum = t->level_n = 0;
-  t->settled_underruns = t->settled_trims = 0;
+  t->settled_underruns = t->settled_trims = t->refused = 0;
   t->ramp_bad = 0;
   while (next_vblank < end || next_grain < end) {
     if (next_vblank <= next_grain) {
@@ -93,14 +100,15 @@ static void run(Run *t) {
       if (pending >= 2 + late) {
         unsigned n = pending > CATCH_UP ? CATCH_UP : pending, f;
         pending = late = 0;
-        for (f = 0; f < n * VBLANK_FRAMES; f++, produced++) {
+        for (f = 0; f < n * vbf; f++, produced++) {
           pcm[f * 2] = (short)(1 + produced % 30000);
           pcm[f * 2 + 1] = (short)(1 + (produced + 15000) % 30000);
         }
-        enc_audio_ring_push(&r, pcm, (int)(n * VBLANK_FRAMES));
+        if (enc_audio_ring_push(&r, pcm, (int)(n * vbf)) != (int)(n * vbf))
+          t->refused++;
         if (old.wr == old.rd)
           old.dry++;
-        old.wr += n * VBLANK_FRAMES;
+        old.wr += n * vbf;
       }
     } else {
       double now = next_grain;
@@ -164,9 +172,9 @@ static void run(Run *t) {
 static void report(const char *name, const Run *t) {
   printf("%-28s %4.0f min: D84 ring %5u short grains (%u dry) | D88 ring %u underruns (%u after "
          "30 s outside loads), %u trims (%u), %u silent grains, level %u..%u (mean %u), clocks %+d ppm, ramp "
-         "errors %d\n",
+         "errors %d, %u pushes refused\n",
          name, t->minutes, t->old_short, t->old_dry, t->underruns, t->settled_underruns, t->trims, t->settled_trims,
-         t->silent, t->level_lo, t->level_hi, t->level_mean, t->ppm, t->ramp_bad);
+         t->silent, t->level_lo, t->level_hi, t->level_mean, t->ppm, t->ramp_bad, t->refused);
 }
 
 /* the plain ring: what is there up to a grain, the rest silence, counted; all-or-nothing pushes; a clear */
@@ -195,6 +203,69 @@ static void plain(void) {
   enc_audio_ring_push(&r, pcm + 600, 10);
   got = enc_audio_ring_pull(&r, out, 256);
   CHECK(got == 10 && out[0][0] == 301, "plain: a clear drops what was pushed before it (%d, %d)", got, out[0][0]);
+}
+
+static int same_cfg(const EncAudioRingConfig *a, const EncAudioRingConfig *b) {
+  return a->frames == b->frames && a->rate_control == b->rate_control && a->low == b->low && a->prime == b->prime &&
+         a->max == b->max && a->window == b->window && a->rise == b->rise;
+}
+
+static void paced_run(const char *name, Run *t) {
+  run(t);
+  report(name, t);
+  CHECK(t->stalls ? t->settled_underruns == 0 : t->underruns == 0, "%s: %u underruns (%u outside loads)", name,
+        t->underruns, t->settled_underruns);
+  CHECK(t->refused == 0, "%s: %u pushes refused", name, t->refused);
+  CHECK(t->settled_trims == 0, "%s: %u trims outside the start and the loads", name, t->settled_trims);
+  CHECK(t->ramp_bad == 0, "%s: frames played out of order or skipped", name);
+  CHECK(t->level_lo > GRAIN, "%s: the level fell to %u", name, t->level_lo);
+}
+
+/* EncAudioConfig.paced (gap G18): the held level a backend derives from the rate and latency_ms
+ * (enc_audio_ring_paced_config), against the same model of the Vita's clocks; and the plain ring the Vita backend
+ * kept for an unpaced open, which a vblank-paced producer runs dry. */
+static void paced(double minutes) {
+  static const EncAudioRingConfig plain8192 = {8192, 0, 0, 0, 0, 0, 0};
+  EncAudioRingConfig c, c100, c120, c48;
+  const double vita_hz = 60000.0 / 1001;
+
+  enc_audio_ring_paced_config(&c, 44100, 0);
+  CHECK(same_cfg(&c, &k_held), "paced: 44.1 kHz, latency 0 is not spyro-vita's held level (%u %u %u %u)", c.frames,
+        c.low, c.prime, c.max);
+  enc_audio_ring_paced_config(&c48, 48000, 0);
+  CHECK(c48.rate_control == 1 && c48.prime == 4180 && c48.low == 2508 && c48.max == 7200,
+        "paced: 48 kHz, latency 0 (%u %u %u)", c48.low, c48.prime, c48.max);
+  enc_audio_ring_paced_config(&c, 44100, 60);
+  CHECK(same_cfg(&c, &k_held), "paced: 60 ms is raised to spyro-vita's (%u %u %u)", c.low, c.prime, c.max);
+  enc_audio_ring_paced_config(&c100, 44100, 100);
+  CHECK(c100.prime == 4410 && c100.low == 2646 && c100.max == 7596, "paced: 100 ms (%u %u %u)", c100.low,
+        c100.prime, c100.max);
+  enc_audio_ring_paced_config(&c120, 44100, 120);
+  CHECK(c120.prime == 5292 && c120.low == 3175 && c120.max == 9116, "paced: 120 ms (%u %u %u)", c120.low,
+        c120.prime, c120.max);
+  enc_audio_ring_paced_config(&c, 48000, 10000);
+  CHECK(c.prime == 7132 && c.max <= ENC_AUDIO_RING_MAX_FRAMES * 3 / 4 && c.frames == ENC_AUDIO_RING_MAX_FRAMES,
+        "paced: 10 s is held at 7132 frames (%u, max %u)", c.prime, c.max);
+
+  {
+    Run d = {.hz = vita_hz, .minutes = minutes, .seed = 11, .cfg = &k_held};
+    Run l100 = {.hz = vita_hz, .minutes = minutes, .seed = 12, .cfg = &c100};
+    Run l120 = {.hz = vita_hz, .minutes = minutes, .stalls = 1, .seed = 13, .cfg = &c120};
+    Run r48 = {.hz = vita_hz, .minutes = minutes, .seed = 14, .cfg = &c48, .rate = 48000, .vblank = 800};
+    Run r48f = {.hz = 60.1, .minutes = minutes, .seed = 15, .cfg = &c48, .rate = 48000, .vblank = 800};
+    Run unpaced = {.hz = vita_hz, .minutes = minutes, .seed = 16, .cfg = &plain8192};
+    enc_audio_ring_paced_config(&c, 44100, 0);
+    d.cfg = &c;
+    paced_run("paced, 44.1 kHz, default", &d);
+    paced_run("paced, 44.1 kHz, 100 ms", &l100);
+    paced_run("paced, 120 ms, a load a minute", &l120);
+    paced_run("paced, 48 kHz, 800 a vblank", &r48);
+    paced_run("paced, 48 kHz, 60.10 Hz", &r48f);
+    run(&unpaced);
+    report("unpaced (plain, 8192)", &unpaced);
+    CHECK(unpaced.underruns > 100, "unpaced: the plain ring should run dry under a vblank-paced producer (%u)",
+          unpaced.underruns);
+  }
 }
 
 int main(int argc, char **argv) {
@@ -235,6 +306,7 @@ int main(int argc, char **argv) {
   CHECK(!vita.ramp_bad && !same.ramp_bad && !fast.ramp_bad && !loads.ramp_bad,
         "frames played out of order or skipped");
   plain();
+  paced(minutes);
   printf("audio_ring_test: %s\n", s_fail ? "FAILED" : "ok");
   return s_fail;
 }

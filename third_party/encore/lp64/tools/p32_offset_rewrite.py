@@ -437,8 +437,23 @@ def whole_use(b, e, where, sources):
     """a "use" placement wraps the whole macro use, so the site must be the whole of the macro's expansion: it begins
     and ends where the body does (whole()), or it is a token paste whose body is one pasted name (`g_##n`), whose
     spelling clang puts in <scratch space>. A site that is a strict part of a macro's expansion (`(g_##n->m_X)`'s
-    g_n) is not, and is listed instead (spyro-vita's rewriter checked this for casts only)."""
-    for loc, start in ((b[0], True), (e[0], False)):
+    g_n) is not, and is listed instead (spyro-vita's rewriter checked this for casts only).
+    An end spelled in a header the tool doesn't edit (NULL from <stddef.h>) can't be checked against its body; the
+    site starts or ends at that macro's use, which the placement takes whole with its arguments, so it is accepted
+    when the other end is the game's own plain text: `x = NULL`, `x = c ? p : NULL` (the "ends in one" case)."""
+    def plain(loc):
+        return isinstance(loc, tuple) and loc[0] in sources and sources[loc[0]].define_at(loc[1]) is None
+
+    def foreign(loc):
+        return (isinstance(loc, tuple) and bool(loc[0]) and loc[0] != "<scratch space>" and loc[0] not in sources
+                and not is_header(loc[0]))
+
+    ends = ((b[0], True), (e[0], False))
+    for i, (loc, start) in enumerate(ends):
+        if foreign(loc):
+            if plain(ends[1 - i][0]):
+                continue
+            return False
         if isinstance(loc, tuple) and loc[0] == "<scratch space>":
             m = re.match(r"\w+", sources[where[0]].text[where[1]:])
             body = macro_body(m.group(0), sources) if m else None

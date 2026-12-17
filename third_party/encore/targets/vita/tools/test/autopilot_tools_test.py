@@ -600,6 +600,19 @@ kh1-vita: watchdog 9000 ms: frame 540, 3 disc reads, 10 sends (last 0x0), 210 sh
             with self.assertRaises(SystemExit):
                 hw_log.main(["pics", str(self.log), "--frames", "9-1"])
 
+    def test_no_windows_names_perfcount_lines(self):
+        """crash-recomp, 2026-12: a log with only perfcount windows got 'no windows' and nothing more"""
+        self.log.write_text("boot\ngame-time: w 1 100 100 us.game=100 us.wall=1600\n"
+                            "vpk-perfcount: w 1 100 100 draws=3\ngame-time: w 101 200 100 us.game=90 us.wall=1600\n")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(hw_log.main(["summary", str(self.log)]), 2)
+        self.assertIn("perfcount window lines (game-time, vpk-perfcount)", err.getvalue())
+        self.assertIn("perf_report.py", err.getvalue())
+        self.log.write_text("boot\nnothing here\n")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(hw_log.main(["summary", str(self.log)]), 2)
+        self.assertNotIn("perfcount", err.getvalue())
+
     def test_format_file_and_flag_precedence(self):
         self.log.write_text("stage=a t=0 n=0\nstage=a t=1000 n=25\nstage=b t=2000 n=45\n")
         fmt = self.d / "hw_log.json"
