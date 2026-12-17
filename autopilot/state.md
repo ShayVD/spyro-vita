@@ -9,23 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 331,
-      "branch": "fix/331-vertex-cache-a-layout-dependent-read",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-331",
-      "pids": [],
-      "started_at": "2026-12-17T15:10Z",
-      "last_commit_at": "2026-12-17T15:10Z",
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "tests/vcache/CMakeLists.txt"
-      ],
-      "agent": "ab0a5033c5dc13af4",
-      "reported": false
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -798,3 +782,4 @@ continue.
 - 2026-12-17T14:25Z D304: first start on hw (emptied data folder) pass, owner files restored (identical listing). #328 needs-owner: Store PBP not on the Vita or host; PS TV pad.
 - 2026-12-17T15:00Z #272 attempt 1 incomplete (reports/272-1.md): helper answers identical across modes, but route Si differs from develop by 1 polygon in every mode (layout-dependent read in pre-#272 vcache code) -> filed #331 (blocks #272); branch perf/272-... and worktree spyro-vita-issue-272 kept for attempt 2 (+ perfcount patch)
 - 2026-12-17T15:10Z worker on #331 (branch fix/331-vertex-cache-a-layout-dependent-read, brief-common-r15 + brief-331); #327 still held (one worker while a foreign container is busy)
+- 2026-12-17T16:40Z #331 attempt 1 incomplete (reports/331-1.md, stopped on the owner's wrap-up): not an uninit local in platform_common; trace binaries built (worktree spyro-vita-issue-331, gitignored build/) for attempt 2. Owner: finish up, stop the loop, then a hardware test and a PR to main. Loop stopped.
