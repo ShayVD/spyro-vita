@@ -206,3 +206,16 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Run:** the owner's yes in the coordinator's conversation ("yes, you do it"). `runtime/autopilot/runs/vita/hw-1217/first-start.sh`: everything in `ux0:data/spyro` (25 entries: the disc images, saves, config, logs, shader cache) renamed into `ux0:data/spyro/hw-aside-1217/` (nothing deleted; `hw_ftp.py` refuses to rename the data folder itself, which is the tools' guard and stays), then develop 16257a4 (eboot SHA-1 cb2c4d46…) for 900 vblanks with `hw_run.sh`, then every entry renamed back. The data folder's listing afterwards was identical to the one before (`before.txt`, `after.txt`).
 - **Result:** the game made `save/` (empty, collected), logged and showed `NO DISC IMAGE FOUND` with the README's instructions (the .bin and .cue, a CloneCD .img, or the Store copy's EBOOT.PBP), waited out `frames=` and exited cleanly (render thread none, GPU quiet). Encore made its own `log/` (empty). Log `runtime/autopilot/runs/vita/hw-1217/first-start/spyro.log`.
 - **Not covered:** a data folder that doesn't exist at all (the top-level `sceIoMkdir`; the folder was emptied, not removed). The Store copy: no PS1 Classic of Spyro is installed under any `pspemu/PSP/GAME` on this Vita now, and the host has no `disc/psn/`, so #328 keeps it, with the PS TV pad check.
+
+### D305. Release hardware check on develop's code (16257a4): title, Artisans and Toasty in real time (2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("then you'll do a hardware test and get a pr into main"). develop has no code change since 16257a4 (`artifacts/vita/16257a4.vpk`, SHA-1 8720297f18da, eboot cb2c4d46…, installed at D303). `runtime/autopilot/runs/vita/release-1217/release-check.sh`: `REALTIME=1`, the owner's settings (`DEVICE_DEFAULTS=1`), VITA_IP 192.168.1.11, the Vita lock respected. Logs `logs/hw-rel1217-{title,art,toasty}/`. A first try of the script started no run (a `${pad:+PAD=...}` prefix is not an assignment in bash; fixed with `env`).
+- **Results:** all three reached `frames=` (rc 0), no hang line, the owner's files put back each time.
+
+  | route | windows | vblanks/s | late per 300 | pictures per 300 | audio dry / cut |
+  |---|---|---|---|---|---|
+  | title (`title.cfg`, 2,700) | 9 | 57.1 | 21.5 (30-37 in the five windows with a `shot_hd` picture, 0-1 in the others) | 296.2 | 6 / 7 |
+  | Artisans (pause-ws, 9,000) | 27 | 59.9 | 1.59 (D302: 1.56-1.70) | 298.7 | 6 / 7 |
+  | Toasty (o-toasty, 21,000) | 67 | 59.8 | 22.2 (D302 at `dd_free=1`: 26.4-28.0) | 289.4 | 8 / 9 |
+
+- **Chosen:** develop goes to `main` as it is. The title's late vblanks are the HD screenshots' (the route's own `shot_hd=1`), not the game's.
