@@ -11,16 +11,45 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 318,
-      "branch": "fix/318-wobble-fix-713-invalid-projections-near",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
-      "started_at": "2026-12-16T22:18:22Z",
+      "issue": 313,
+      "branch": "refactor/313-encore-a-paced-held-level-ring-for-enc",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-313",
+      "started_at": "2026-12-17T01:35:30Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/audio.c"
+      ],
+      "agent": "a00757f58a40fa02c",
+      "reported": true
+    },
+    {
+      "issue": 319,
+      "branch": "refactor/319-encore-g19-take-the-suspend-skip-inside",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-319",
+      "started_at": "2026-12-17T01:35:33Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/vita/vblank.c",
+        "src/platform/vita/vita.h"
+      ],
+      "agent": "a7ad6a378a3e3a4ec",
+      "reported": true
+    },
+    {
+      "issue": 272,
+      "branch": "perf/272-vertex-cache-work-out-kept-projections",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-272",
+      "started_at": "2026-12-17T02:21:24Z",
       "last_commit_at": null,
       "files": [
         "src/platform/common/vcache.c",
-        "docs/translation-log.md"
+        "src/platform/common/psx_vcache.h",
+        "src/platform/vita/pres_thread.c",
+        "src/platform/vita/main.c",
+        "tests/vcache/",
+        "docs/presentation.md"
       ],
-      "agent": "a78a0153ad4ef6570"
+      "agent": "a7759e8e15f63395f"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -749,3 +778,5 @@ continue.
 - 2026-12-17T01:20Z merged #287 (D297); filed #326 (Encore G20, blocked), #327 (vita_data_dir cleanup, after #319), #328 (hw first start/Store PBP/pad, needs-owner)
 - 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
 - 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)
+- 2026-12-17T02:20Z merged #318 (D299); filed #329 (SpyroShadow/DragonRing naming, after #325)
+- 2026-12-17T02:30Z #259 now depends on #272 (its remaining ~0.3 ms is the core-2 helper); dispatched #272 (D270 steps 2-4)
