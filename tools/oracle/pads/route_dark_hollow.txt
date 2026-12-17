@@ -17,7 +17,7 @@
 # +4,100 (within 1,024 of the pad) and stands: the fairy's cutscene (gamestate 11) starts at +4,117
 # (11,166), where the owner's began 120 vblanks after his talk ended. His worst "invalid projection
 # near" window (logs/hw-owner-90c3bd2-1724 at 8,100: 776) holds the talk's end and the fairy; here the
-# window with the talk's end has 713 (11,100) and the fairy's own 0 (11,400). No button in the fairy's
+# window with the talk's end had 713 (11,100; 35 since D299) and the fairy's own 0 (11,400). No button in the fairy's
 # menu: the run ends in it, with nothing saved. Used as (the owner's settings as the host has them;
 # --vcache-every 300 for the Vita's windows):
 #   spyro --disc disc/files --pad tools/oracle/pads/newgame_host.txt --tour 12 --tour-stay 300 \
