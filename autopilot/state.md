@@ -761,3 +761,4 @@ continue.
 - 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
 - 2026-12-16T23:30Z merged #316 (trace.c moby dump in a dragon talk; no decision)
 - 2026-12-17T01:20Z merged #287 (D297); filed #326 (Encore G20, blocked), #327 (vita_data_dir cleanup, after #319), #328 (hw first start/Store PBP/pad, needs-owner)
+- 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
