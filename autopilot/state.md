@@ -481,20 +481,26 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "branch": "release/phase8-round13-encore-d278",
       "commit": "af1b951ebd3dcc8c36153f3386ec406daa285141",
       "pr": 298,
-      "merged_at": null
+      "merged_at": "2026-11-27T10:20:51Z"
     },
     {
       "pr": 300,
       "branch": "release/phase8-d281-vc-fast-rec-7",
       "head": "a6cf0ac3452fc638bfe1225b2dbef04c0cfd7a7d",
       "opened": "2026-11-27",
-      "merged_at": null
+      "merged_at": "2026-11-27T15:59:16Z"
     },
     {
       "branch": "release/phase8-balloon-fix-d283",
       "commit": "5ffb8bac28ebf23bf0b1b71cfe4d7c5c69cafc35",
       "pr": 305,
       "merged_at": "2026-12-14T17:25:21Z"
+    },
+    {
+      "branch": "release/phase8-encore-platform-d305",
+      "commit": "35de08ccebd5c5aa66e2b0fc3b531e1e9a720336",
+      "pr": 332,
+      "merged_at": null
     }
   ]
 }
@@ -792,3 +798,4 @@ continue.
 - 2026-12-17T15:00Z #272 attempt 1 incomplete (reports/272-1.md): helper answers identical across modes, but route Si differs from develop by 1 polygon in every mode (layout-dependent read in pre-#272 vcache code) -> filed #331 (blocks #272); branch perf/272-... and worktree spyro-vita-issue-272 kept for attempt 2 (+ perfcount patch)
 - 2026-12-17T15:10Z worker on #331 (branch fix/331-vertex-cache-a-layout-dependent-read, brief-common-r15 + brief-331); #327 still held (one worker while a foreign container is busy)
 - 2026-12-17T16:40Z #331 attempt 1 incomplete (reports/331-1.md, stopped on the owner's wrap-up): not an uninit local in platform_common; trace binaries built (worktree spyro-vita-issue-331, gitignored build/) for attempt 2. Owner: finish up, stop the loop, then a hardware test and a PR to main. Loop stopped.
+- 2026-12-17T17:00Z D305 release hw check pass; host tests 45/45 at 0009297; opened PR #332 (release/phase8-encore-platform-d305 -> main) on the owner's ask; not merged. Loop stopped.
