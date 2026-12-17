@@ -34,3 +34,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D294 #317 tools/tc time limit and heartbeat watcher (2026-12-16T20:51:45Z)
 - D295 #297 vendor Encore's runtime/log at the pin (2026-12-16T21:32:41Z)
 - D296 #310 renderers name saturated projections (2026-12-16T22:13:55Z)
+- D297 #287 data and save folders through enc_path (2026-12-17T01:00:46Z)
