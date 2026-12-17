@@ -23,3 +23,4 @@
 {"date": "2026-12-17", "id": "ps1-wobble-fix-name-screen-points-by-projection", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#318"}
 {"date": "2026-12-17", "id": "same-answers-hash-per-polygon", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#318"}
 {"date": "2026-12-17", "id": "audio-held-level-for-vblank-paced-mixer", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#313"}
+{"date": "2026-12-17", "id": "vita-vcount-16-bit-wraps", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#319"}
