@@ -37,3 +37,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D297 #287 data and save folders through enc_path (2026-12-17T01:00:46Z)
 - D298 #308 Encore pin c51130f, pad through Encore (2026-12-17T01:33:31Z)
 - D299 #318 one-point polygons counted apart (2026-12-17T02:18:19Z)
+- D300 #313 audio through enc_audio_push paced (2026-12-17T10:58:04Z)
