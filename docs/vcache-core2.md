@@ -358,3 +358,16 @@ Its maths is integer, so x87 precision doesn't matter, and its commit follows `r
 4. **Hardware A/B, with the owner's yes:** Artisans `owner60`, virtual vblanks, the owner's settings at MAX 400. Run `vc_helper=0, 1, 0, 1` and one `vc_helper=2`, then the Toasty route in real time, `0` and `1`.
    - Win: the game thread's ms at 6,900–9,000 and in the 11,400 stretch lower by more than the two base runs' spread; 2x where 1x held; the render thread's pictures and late vblanks unchanged; the walk's join no worse; worst wait under 100 µs.
    - Then the owner decides the default.
+
+## Where #272's code departs from this design
+
+Recorded by #272 attempt 1 (the code in `vcache.c`, `pres_thread.c`, `main.c` and `tests/vcache/test_vcache_helper_real.c`):
+
+- **The Vita thread lives in `pres_thread.c`** (`vita_vchelp_init`, `spyro_vchelp`, the semaphore `spyro_vchelp_go`), not a new `vchelp.c`: the issue's file list had no new platform file, and the presenter's file already holds the other core-2 thread. Priority, stack, core and the 1 ms timeout are as above. The `vchelp N:` line is printed from `vita_pres_report`, only when `vc_helper` isn't 0.
+- **The host's pthread lives in `vcache.c`** (`VH_HOST_THREAD`: Linux and macOS builds that aren't the Vita), not the linux32 layer, for the same reason; `VC_HELPER=1` starts it once from `psx_vcache_enable`, and falls back to 0 if it can't be created. Its sleep is a condition variable with a signal flag.
+- **The generation word of a published row** (`PROJ_GEN`, which `same_ngte` may rewrite on a row the helper reads) is stored and read as a relaxed atomic. Either value names the same registers, so the answers can't change; the atomic only removes the data race.
+- **The helper publishes its counts (`Sink` 2) when it goes idle**, not only at the frame's end: on a single-table run (the host's inline walk) it is always stopped before the end, and its counts would never reach `g_vcache_rec[2]`.
+- **No fast path on `final`**: the helper rereads `pub` and `final` each scan; the publish every 32 keeps is the only batching.
+- **`far_full`** already reached the Vita's log on the `vcache far:` line (#296) and reaches the `vchelp` line; the perfcount keys (`vc.far_full`, `vc.help.rec`, `vc.help.ents`, `vc.help.behind`, `vc.help.steal`, `vc.help.wait`) need `src/platform/vita/perfcount.c`, which #272's file list left out. They are a checked patch (`runs/vita/issue-272-1/perfcount.patch`, built clean) for the coordinator to apply.
+- **The counters' homes:** `VCR_BEHIND` is the game thread's (`g_vcache_rec[0]`), `VCR_STEAL` and `VCR_WAIT`/`VCR_WAIT_US` the owner's that took or waited (`[0]` or `[1]`), `VCR_ENTS` and the helper's work `[2]`. The worst wait, the busy time and the handshake's waits are plain words read by `psx_vcache_helper_stats`.
+- **The race test against the real code** (`test_vcache_helper_real`) is built with `VH_TEST`, which adds a delay hook in the helper's segment and three mutants (the owner skips the claim; the helper leaves `T_PEND` set; `lz_flush` ignores `cov`). In the shipped builds the hooks compile to nothing. ThreadSanitizer isn't in the i686 toolchain, so that run of the race test was not done.
