@@ -11,21 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 310,
-      "branch": "fix/310-wobble-fix-name-each-vertex-s-projection",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-310",
-      "started_at": "2026-12-16T08:37:38Z",
-      "last_commit_at": null,
-      "files": [
-        "src/game/moby_hand.c",
-        "src/game/pete_render_hand.c",
-        "src/platform/common/vcache.c",
-        "docs/translation-log.md"
-      ],
-      "agent": "",
-      "reported": true
-    },
-    {
       "issue": 287,
       "branch": "refactor/287-vita-on-encore-s-platform-interface",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-287",
@@ -38,21 +23,33 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/audio.c",
         "src/platform/vita/gpu_gl.c"
       ],
-      "agent": "ac4f14a74ed03ec0e"
+      "agent": "ac4f14a74ed03ec0e",
+      "reported": true
     },
     {
-      "issue": 322,
-      "branch": "chore/322-sweep-and-host-build-docs-tc-timeout-for",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-322",
-      "started_at": "2026-12-16T20:54:08Z",
+      "issue": 308,
+      "branch": "chore/308-encore-the-vita-input-backend-reads",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-308",
+      "started_at": "2026-12-16T21:35:34Z",
       "last_commit_at": null,
       "files": [
-        "tests/sweep/CMakeLists.txt",
-        "docs/host-build.md",
-        "runtime/autopilot/brief-common-r14.md"
+        "src/platform/vita/pad.c",
+        "third_party/encore/",
+        "src/platform/vita/CMakeLists.txt"
       ],
-      "agent": "ae350c82a6f12604c",
-      "reported": true
+      "agent": "aa7fe121cd0e1de7f"
+    },
+    {
+      "issue": 318,
+      "branch": "fix/318-wobble-fix-713-invalid-projections-near",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-318",
+      "started_at": "2026-12-16T22:18:22Z",
+      "last_commit_at": null,
+      "files": [
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": "a78a0153ad4ef6570"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -774,3 +771,7 @@ continue.
 - 2026-12-16T21:00Z Encore #163/#164/#165 merged (main c51130f); #308/#313/#319 unblocked: #308 also moves the Encore pin d265f963 -> c51130f (after #297), then #313 and #319. Parent session is building develop in MAIN for a --put-eboot (owner's yes there)
 - 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
 - 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
+- 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+- 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
+- 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
+- 2026-12-16T23:30Z merged #316 (trace.c moby dump in a dragon talk; no decision)

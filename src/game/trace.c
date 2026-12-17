@@ -226,6 +226,14 @@ void spyro_trace_close(void) {
  * and not while it loads (g_LoadStage >= 0): the title, cutscenes and the
  * credits (13-15) reuse the buffers, and a loading level's tables are
  * half-written. */
+/* [p, p + len) lies in the game's 2 MB arena (psx_arena.h: the block from
+ * g_psx_arena_base, PSX_MEM_SIZE bytes; models and their animations are
+ * level data, never the native build's labels). */
+static int trace_in_mem(const void *p, size_t len) {
+  uintptr_t o = (uintptr_t)p - g_psx_arena_base;
+  return len <= PSX_MEM_SIZE && o <= PSX_MEM_SIZE - len;
+}
+
 void spyro_moby_dump(const char *path) {
   FILE *f;
   int i;
@@ -240,17 +248,59 @@ void spyro_moby_dump(const char *path) {
             g_GemTotal, P32_GET(g_LevelMobys)[i].m_Rotation.z);
   for (i = 0; i < g_Environment.m_SurfaceCount && P32_GET(g_Environment.m_SurfaceData); i++)
     fprintf(f, "# surface %d type %d\n", i, P32_GET(P32_GET(g_Environment.m_SurfaceData)[i])->m_Type);
-  /* each model's animations: frames and progress a tick (64 a frame) */
-  for (i = 1; i < MODEL_COUNT; i++) {
-    const Model *model = P32_GET(g_Models[i]);
-    int k;
-    if ((int)(uintptr_t)P32_ENC(model) >= 0 || model->m_NumAnimations <= 0)
-      continue; /* none, or a SimpleModel (its word has bit 31 cleared) */
-    fprintf(f, "# model %d anims %d:", i, model->m_NumAnimations);
-    for (k = 0; k < model->m_NumAnimations && k < 64; k++)
-      if (P32_GET(model->m_Animations[k]))
-        fprintf(f, " %d/%d", P32_GET(model->m_Animations[k])->m_NumFrames, P32_GET(model->m_Animations[k])->m_ProgressPerTick);
-    fprintf(f, "\n");
+  /* each model's animations: frames and progress a tick (64 a frame).
+   * In a dragon talk (GS_Dragon) LoadDragonCutscene (loaders.c) reads the
+   * talk's data over g_Buffers.m_ModelData from its stage 0 on, and only
+   * stage 5 patches the level's models back (stage 6): in between, the
+   * level's g_Models point at the talk's data, and the game uses only the
+   * talk's own classes 510 and 511, patched in stage 1 or 2 (DragonWait
+   * waits for stage 3). The dump does the same: it counts the level's
+   * models then (and how many point outside the game's memory) without
+   * printing them. Any other model whose model or animation pointers lie
+   * outside the game's memory is skipped and counted too. */
+  {
+    int talk = g_Gamestate == GS_Dragon && g_DragonCutscene.m_Stage >= 1 &&
+               g_DragonCutscene.m_Stage <= 5;
+    int stale = 0, stale_out = 0, out = 0;
+    for (i = 1; i < MODEL_COUNT; i++) {
+      const Model *model = P32_GET(g_Models[i]);
+      int k, n = 0, ok = 1;
+      int old = talk && (i < 510 || g_DragonCutscene.m_Stage < 3);
+      if ((int)(uintptr_t)P32_ENC(model) >= 0)
+        continue; /* none, or a SimpleModel (its word has bit 31 cleared) */
+      if (!trace_in_mem(model, sizeof *model))
+        ok = 0;
+      else
+        n = model->m_NumAnimations < 64 ? model->m_NumAnimations : 64;
+      for (k = 0; ok && k < n; k++) {
+        const AnimationHeader *anim;
+        if (!trace_in_mem(&model->m_Animations[k], sizeof model->m_Animations[k]))
+          ok = 0;
+        else if ((anim = P32_GET(model->m_Animations[k])) && !trace_in_mem(anim, sizeof *anim))
+          ok = 0;
+      }
+      if (old) {
+        stale++;
+        stale_out += !ok;
+        continue;
+      }
+      if (!ok) {
+        out++;
+        continue;
+      }
+      if (n <= 0)
+        continue;
+      fprintf(f, "# model %d anims %d:", i, model->m_NumAnimations);
+      for (k = 0; k < n; k++)
+        if (P32_GET(model->m_Animations[k]))
+          fprintf(f, " %d/%d", P32_GET(model->m_Animations[k])->m_NumFrames, P32_GET(model->m_Animations[k])->m_ProgressPerTick);
+      fprintf(f, "\n");
+    }
+    if (talk)
+      fprintf(f, "# models skipped in a dragon talk (stage %d): %d, %d outside the game's memory\n",
+              g_DragonCutscene.m_Stage, stale, stale_out);
+    if (out)
+      fprintf(f, "# models skipped outside the game's memory: %d\n", out);
   }
   for (i = 0; i < g_PortalCount && i < 6 && P32_GET(g_Portals[i]); i++)
     fprintf(f, "# portal %d level %d center %d %d %d point0 %d %d %d path_moby %d\n", i,
