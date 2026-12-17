@@ -443,6 +443,24 @@ enum {
 static unsigned s_nm[2][NM_N];
 #define NM_ADD(kind, f, v) __atomic_fetch_add(&s_nm[kind][f], (unsigned)(v), __ATOMIC_RELAXED)
 
+/* #318: vertices left ambiguous on a polygon of one point (every vertex at
+ * one screen point: no area, nothing to place; not counted under a reason,
+ * RW_*), and those left at an invalid projection near (RW_INV_NEAR), by
+ * renderer (the `vcache one point:` line; the resolved line's last count) */
+enum {
+  OP_ONE_SPYRO, /* one point: SpyroDraw */
+  OP_ONE_OTHER,
+  OP_INV_SPYRO, /* an invalid projection near: SpyroDraw */
+  OP_INV_SHADOW, /* SpyroShadow */
+  OP_INV_RING,   /* DragonRing */
+  OP_INV_MOBY,   /* MobyDraw */
+  OP_INV_OTHER,
+  OP_N
+};
+static unsigned s_op[2][OP_N];
+static unsigned s_opv[OP_N]; /* the report's: the run's or the window's (op_take) */
+#define OP_ADD(kind, f, v) __atomic_fetch_add(&s_op[kind][f], (unsigned)(v), __ATOMIC_RELAXED)
+
 /* #237: a frame's order past its log. A frame whose log is full (VC_LOG
  * projections: only the host's 2x Stone Hill has had one) keeps placing its
  * later projections here, at places VC_LOG on, with their own answers
@@ -838,11 +856,12 @@ static void sum_report(const VCacheStats k[2], VCacheStats *out) {
            "projections near their polygon's others (%u where the order left one point, %u with "
            "their quad's vertex with no entry derived); %u left ambiguous: %u with a vertex with "
            "no entry, %u with an invalid vertex, %u with a place-only hand-over, %u an invalid "
-           "projection near, %u a clamped point among several, %u depths 4x apart, %u log full",
+           "projection near, %u a clamped point among several, %u depths 4x apart, %u log full, "
+           "%u on a polygon of one point (#318)",
            out->resolved, out->res_order, out->res_der, out->miss_ambiguous,
            out->res_why[RW_NONE], out->res_why[RW_INVALID], out->res_why[RW_FLAT],
            out->res_why[RW_INV_NEAR], out->res_why[RW_CLAMP_SEV], out->res_why[RW_SPREAD],
-           out->res_why[RW_FULL]);
+           out->res_why[RW_FULL], s_opv[OP_ONE_SPYRO] + s_opv[OP_ONE_OTHER]);
   /* #189: the renderers' hand-overs */
   PsyX_Log("vcache hooked: %u vertices with no entry found from their renderer's hand-over "
            "(shadows %u, sky clip %u, glows %u, world splits %u, Spyro's clip %u, particles %u, moby "
@@ -966,14 +985,40 @@ static void nm_line(int window) {
            v[NM_SEV_SPEC], v[NM_SEV_SPYRO], v[NM_SEV_LIT], v[NM_SEV_OTHER]);
 }
 
+/* #318: s_opv, the run's or (window) the window's, before sum_report's
+ * lines read it */
+static void op_take(int window) {
+  static unsigned last[OP_N];
+  unsigned f;
+  for (f = 0; f < OP_N; f++) {
+    const unsigned t = __atomic_load_n(&s_op[0][f], __ATOMIC_RELAXED) +
+                       __atomic_load_n(&s_op[1][f], __ATOMIC_RELAXED);
+    s_opv[f] = window ? t - last[f] : t;
+    if (window)
+      last[f] = t;
+  }
+}
+
+static void op_line(void) {
+  PsyX_Log("vcache one point: %u vertices left ambiguous on a polygon with every vertex at one "
+           "screen point, no area here or on the PS1 (SpyroDraw %u, other %u); left an invalid "
+           "projection near: SpyroDraw %u, SpyroShadow %u, DragonRing %u, MobyDraw %u, other %u "
+           "(#318)",
+           s_opv[OP_ONE_SPYRO] + s_opv[OP_ONE_OTHER], s_opv[OP_ONE_SPYRO], s_opv[OP_ONE_OTHER],
+           s_opv[OP_INV_SPYRO], s_opv[OP_INV_SHADOW], s_opv[OP_INV_RING], s_opv[OP_INV_MOBY],
+           s_opv[OP_INV_OTHER]);
+}
+
 /* (the host's, on the game thread with no other: the counts of the frame
  * and walk in progress too, #179) */
 void psx_vcache_stats_sum(VCacheStats *out) {
   acc_publish(0);
   acc_publish(1);
+  op_take(0); /* #318 */
   sum_report(g_vcache_stats, out);
   sev_line(0);
   nm_line(0); /* #310 */
+  op_line();  /* #318 */
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -995,9 +1040,11 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
     g_vcache_stats[k].peak = 0;
     base[k].peak = 0;
   }
+  op_take(1); /* #318 */
   sum_report(win, sum);
   sev_line(1);
   nm_line(1); /* #310 */
+  op_line();  /* #318 */
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -5913,12 +5960,36 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     }
   }
   if (nambig && !res) { /* not found: ambiguous */
+    int onept = 1;
     work[3] += (unsigned)nambig;
     st->miss_ambiguous += (unsigned)nambig;
-    /* and why (#197): resolve's, or what kept it from running */
-    st->res_why[rwhy >= 0 ? rwhy : nnone ? RW_NONE : inv ? RW_INVALID : RW_FLAT] +=
-        (unsigned)nambig;
-    if (rwhy == RW_CLAMP_SEV) { /* #310: by renderer */
+    /* #318: every vertex at one screen point, each drawn there (no
+     * clamped point's own place, rx): the polygon has no area, here as on
+     * the PS1, so there is nothing to place. Counted apart from the
+     * reasons below (Spyro's model behind the eye at Dark Hollow's first
+     * dragon talk's end, all at SX = SY = 1023) */
+    for (i = 0; i < n && onept; i++)
+      onept = !rx[i] && xy[i][0] == xy[0][0] && xy[i][1] == xy[0][1];
+    if (onept) {
+      const int cx = cx_find(ptab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen,
+                             xy[0]);
+      OP_ADD(pres, cx == VCX_SPYRO ? OP_ONE_SPYRO : OP_ONE_OTHER, nambig);
+    } else
+      /* and why (#197): resolve's, or what kept it from running */
+      st->res_why[rwhy >= 0 ? rwhy : nnone ? RW_NONE : inv ? RW_INVALID : RW_FLAT] +=
+          (unsigned)nambig;
+    if (rwhy == RW_INV_NEAR && !onept) { /* #318: by renderer */
+      const int cx = cx_find(ptab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen,
+                             xy[0]);
+      OP_ADD(pres,
+             cx == VCX_SPYRO          ? OP_INV_SPYRO
+             : cx == VCX_SPYRO_SHADOW ? OP_INV_SHADOW
+             : cx == VCX_RING         ? OP_INV_RING
+             : cx == VCX_MOBY         ? OP_INV_MOBY
+                                      : OP_INV_OTHER,
+             nambig);
+    }
+    if (rwhy == RW_CLAMP_SEV && !onept) { /* #310: by renderer */
       const int cx = cx_find(ptab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen,
                              xy[0]);
       NM_ADD(pres,
