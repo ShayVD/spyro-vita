@@ -180,6 +180,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "logs": "runtime/autopilot/runs/vita/hw-1217/first-start",
       "yes": "yes, you do it",
       "result": "D304: first start pass; owner files restored, listing identical"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "release",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "routes": "title, pause-ws, o-toasty (REALTIME=1, owner settings)",
+      "logs": "logs/hw-rel1217-*",
+      "yes": "then you will do a hardware test and get a pr into main",
+      "result": "D305: all rc 0, no hangs"
     }
   ],
   "perf_candidates": [
