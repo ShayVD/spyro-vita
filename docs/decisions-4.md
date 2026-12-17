@@ -164,3 +164,14 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Checked:** stripped Vita objects 2 of 402 differ (`audio.c`, the `savestate.c` stamp). Gate: host tests 1,244 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. The title WAV (`28e90498…`) and the realtime=0 K route WAV with music (18,000 vblanks, `777941b8…`) are byte-identical on develop and the branch. At REALTIME=1 the K route's WAV differs between any two runs, two develop runs included, from about vblank 450; the branch's audio counts sit within develop's run-to-run range, with 0 refused pushes. Runs in `runtime/autopilot/runs/vita/issue-313-1/`.
 - **Not checked:** the owner's ear on hardware (`runs/vita/issue-313-1/hw_audio_listen.sh`, #328), including the output thread's new priority and core.
 - **Gap G21** (#330): `EncAudioConfig` can't set the output thread's priority or core, the interface can't name the thread for CPU accounting, and there is no `enc_audio_drop()` to clear the queue without close and reopen.
+
+### D301. The Vita's render thread reads its vblank count through Encore's `enc_vblank_peek` (#319, #321, 2026-12-17)
+
+- **Why:** D291 kept `s_vc_offset` so the render thread could follow Encore's count, which the game thread re-took after a suspend, and left gap G19 (the first VSync after a resume clamped the whole gap to 8 catch-up vblanks). Encore c51130f (D298, API 4) takes the wake inside `enc_vblank_count` whatever the poll order, and adds `enc_vblank_peek` for other threads.
+- **Chosen:**
+  - `vblank.c`'s `vcount()` returns `enc_vblank_count()` unchanged; the re-take is gone.
+  - `vita_display_vcount` and `vita_vblank_past_due` read `enc_vblank_peek()`'s low 16 bits (`display16()`). After a wake that count stands still until the game thread takes it, so the render thread is never ahead of the game's count.
+  - `vcount_test=N` and a failed `enc_platform_init` keep the local widening and `s_vc_offset` (now only the test's offset): Encore reads the display's counter itself, so the test can't move its wrap; Encore's widening and skip are covered by its `enc_vita_vblank_test.c`.
+  - `vita.h` says where the render thread's count comes from (#321).
+- **Checked:** stripped Vita objects 2 of 400 differ (`vblank.c`, same .text size; `main.c`'s stamp). Gate: host tests 3,506 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. `REALTIME=1` title, demo60 (×2) and `vcount_test=1500` on base and branch: 54.5–61.3 vblanks/s, late counts within the base runs' spread and D291's; the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-319-1/`.
+- **Not checked:** a suspend and resume on hardware, where G19's fix shows (#320).
