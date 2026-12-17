@@ -189,6 +189,14 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "logs": "logs/hw-owner-16257a4-1217b",
       "yes": "yes install it",
       "result": "D303: pad, audio, suspend pass; config restored"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": 328,
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "logs": "runtime/autopilot/runs/vita/hw-1217/first-start",
+      "yes": "yes, you do it",
+      "result": "D304: first start pass; owner files restored, listing identical"
     }
   ],
   "perf_candidates": [
@@ -788,3 +796,4 @@ continue.
 - 2026-12-17T13:35Z merged #319 (D301); #323 hw A/B finished 13:05 (8 runs rc=0); owner chose the hands-on session after it, with first start + Store copy
 - 2026-12-17T14:20Z D303: owner's hand-played run on develop 16257a4 (installed, readback identical): pad, audio ("sound was fine"), suspend ~30 s pass; closed #320; #328 keeps first start, Store copy, PS TV. Owner's config.txt restored (stats=2 removed).
 - 2026-12-17T14:35Z tick: #272 worker bisecting its Si polygon (testlock); #327 next (unblocked by #319) but held: another session's container busy (salsaas-arq-worker-1 ~108% CPU), so one worker at a time; disk 14 GB free
+- 2026-12-17T14:25Z D304: first start on hw (emptied data folder) pass, owner files restored (identical listing). #328 needs-owner: Store PBP not on the Vita or host; PS TV pad.
