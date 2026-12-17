@@ -1,5 +1,6 @@
 /* A stand-in decomp's unit for the offset model's tools (no game's code). */
 #include "game.h"
+#include "sysnil.h"
 
 MobySlot g_Head;
 MobySlot g_Table[4];
@@ -21,6 +22,8 @@ int walk(Moby *m) {
   n += NEXT_TYPE(g_Table[1]);
   n += SLOT_OF(Spare)->m_Flags;
   n += SPARE_FLAGS(Spare);
+  m->m_Next = NIL;               /* a store whose value is a macro of a header never edited */
+  g_Head = n > 0 ? m : NIL;      /* ... and one whose value ends in one */
   m->m_List = g_Table;
   return n + (*m->m_List)->m_Type;
 }

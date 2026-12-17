@@ -14,7 +14,7 @@
  *         [--analog] [--free-camera] [--cam-invert-x] [--cam-invert-y] [--cam-speed PERCENT]
  *         [--no-cam-recentre]
  *         [--state V:save|load:N]... [--state-hash FILE]
- *         [--draw-distance X] [--lod-budget KB] [--lod-stats N] [--disc-marker FILE]
+ *         [--draw-distance X] [--lod-budget KB] [--dd-free 0|1] [--lod-stats N] [--disc-marker FILE]
  *   spyro --replay DIR [--only NAME] [--ignore FILE] [--fnmap FILE] [--disc DIR]
  * --disc: the extracted files (with manifest.json), or a folder holding a
  *   disc image (.cue/.bin/.img; decisions D60). --disc-marker: also check
@@ -46,6 +46,10 @@
  * --peek: log N words of PS1 RAM from hex ADDR with every shot.
  * --tour: after the pad script, visit levels with the level-warp cheat, run
  *   the credits or an ending (src/platform/linux32/tour.c).
+ * --sweep: after the pad script and the tour, play every portal, exit
+ *   vortex, EXIT LEVEL kind and balloonist ride (src/game/sweep.c, D285);
+ *   exits when done: 0 if every step went through, 3 if one failed, 4 if
+ *   the game stored through a small integer outside the known places.
  * --trace: one TSV row of game state per vblank (src/game/trace.c).
  * --cutscene-trace: in gamestate 14 and the title's flyby, the camera and
  *   the cutscene mobys each vblank (src/game/trace.c, D151).
@@ -83,7 +87,10 @@
  * --vcache: record the GTE's projections in the vertex cache the Vita's
  *   persp=/subpixel= use (decisions D39) and log its counters at exit. The
  *   pictures don't use it here; it is for checking that the game runs the
- *   same with it on, and for its hit rates.
+ *   same with it on, and for its hit rates. --vcache-every N (#302): every
+ *   N vblanks, the window's lines since the last as the Vita's report
+ *   (psx_vcache_stats_take: the psyx lines and a "vcache V window" line of
+ *   the Vita's clamps line's counts); the exit lines stay the whole run's.
  * --walk-lazy: hand each DrawOTag's list over to the OT walk from a copy
  *   (src/platform/common/walk.c, decisions D71), walked at the game
  *   thread's next gate instead of at once: the latest the Vita's parse
@@ -102,6 +109,10 @@
  *   --lod-budget KB: with --tick60, in play, the limiter keeps each draw
  *   under KB of primitives (default 48, LOD_BUDGET_60; D175); 0: no budget,
  *   only the buffer's limits, as before #180 (the Vita's dd_budget=0).
+ *   --dd-free 0|1 (#271, default 1, the Vita's dd_free): a draw over that
+ *   budget still lets the scale grow while it writes no more bytes and
+ *   vertex-cache records than the last 1x draw (lod.c limit); 0 the budget
+ *   alone, as before #271.
  * --fast-render 3 (the default since D127): the hand-written renderers as
  *   readable C (stage 7d2, D124: no GTE data registers, scratchpad, spill
  *   area or hand stack); 0 (the arena build): the renderers' mips2c units
@@ -369,6 +380,13 @@ static void cd_stats_report(void) {
   host_log_flush();
 }
 
+/* --sweep's pictures (src/game/sweep.c): NAME in the --shot-dir */
+static void sweep_shot(const char *name) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/%s", g_host_opts.shot_dir, name);
+  host_shot_display(path);
+}
+
 static void usage(void) {
   fprintf(stderr,
           "usage: spyro --disc DIR [--frames N] [--shot V1,V2,...] "
@@ -379,15 +397,15 @@ static void usage(void) {
           "[--serve PORT] [--trace FILE] [--cutscene-trace FILE]\n"
           "             [--anim-trace FILE]\n"
           "             [--step DIR] [--poke V:ADDR=VALUE]... [--hitch V:N]... [--moby-dump]\n"
-          "             [--tour LIST] [--tour-stay N] [--pad-after FILE]\n"
+          "             [--tour LIST] [--tour-stay N] [--pad-after FILE] [--sweep]\n"
           "             [--peek ADDR:N]... [--cheat V:NAME]... [--skip-logos]\n"
           "             [--widescreen | --widescreen-exact | --widescreen-logic] "
           "[--interp | --interp-no-anim | --interp-camera] [--interp-budget US]\n"
-          "             [--out960] [--present-stats] [--vcache] [--walk-lazy] [--tick60]\n"
+          "             [--out960] [--present-stats] [--vcache [--vcache-every N]] [--walk-lazy] [--tick60]\n"
           "             [--analog] [--free-camera] [--cam-invert-x] [--cam-invert-y] "
           "[--cam-speed PERCENT] [--no-cam-recentre]\n"
           "             [--state V:save|load:N]... [--state-hash FILE]\n"
-          "             [--draw-distance X] [--lod-budget KB] [--lod-stats N] [--disc-marker FILE] [--region-dev] [--pal50] [--display60] [--region-check] [--fast-render 0|3] [--fast-render-check [--particle-sweep]] [--native-draw[-check]] [--native-draw-parse[-check]] [--nd-fast 0|1] [--nd-ab] [--nd-direct[-check]] [--walk-check] [--walk-check-synth N] [--render-ctx-check] [--pres-check] [--pres-check-thread [--faces-race]] [--pres-check-late] [--pres-write-check] [--faces-copy] [--pres-audit] [--pres-particles-full] [--gpu-clear] [--prof-draw]\n"
+          "             [--draw-distance X] [--lod-budget KB] [--dd-free 0|1] [--lod-stats N] [--disc-marker FILE] [--region-dev] [--pal50] [--display60] [--region-check] [--fast-render 0|3] [--fast-render-check [--particle-sweep]] [--native-draw[-check]] [--native-draw-parse[-check]] [--nd-fast 0|1] [--nd-ab] [--nd-direct[-check]] [--walk-check] [--walk-check-synth N] [--render-ctx-check] [--pres-check] [--pres-check-thread [--faces-race]] [--pres-check-late] [--pres-write-check] [--faces-copy] [--pres-audit] [--pres-particles-full] [--gpu-clear] [--prof-draw]\n"
           "             [--mixer 1|3] [--cd-native] [--cd-async] [--cd-stats]\n"
           "       spyro --replay DIR [--only NAME] [--ignore FILE] [--fnmap FILE] [--disc DIR]\n");
   exit(2);
@@ -635,6 +653,8 @@ int main(int argc, char **argv) {
       TAKE();
       if (host_tour_set(val) != 0)
         usage();
+    } else if (strcmp(a, "--sweep") == 0) {
+      spyro_sweep_init(host_log, sweep_shot);
     } else if (strcmp(a, "--tour-stay") == 0) {
       TAKE();
       host_tour_set_stay(to_int(val));
@@ -705,6 +725,9 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--lod-budget") == 0) {
       TAKE();
       g_lod.budget = to_int(val) * 1024; /* 0: no 60 Hz budget (D175, #185) */
+    } else if (strcmp(a, "--dd-free") == 0) {
+      TAKE();
+      g_lod.grow_free = to_int(val) != 0; /* #271: 0 the budget alone, as before */
     } else if (strcmp(a, "--lod-guards-only") == 0) {
       g_lod.guards_only = 1; /* tests: only the hard bounds (lod.c) */
     } else if (strcmp(a, "--lod-no-load-rule") == 0) {
@@ -772,6 +795,9 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--vcache") == 0) {
       psx_vcache_enable(2);
       s_vcache = 1;
+    } else if (strcmp(a, "--vcache-every") == 0) {
+      TAKE();
+      g_host_opts.vcache_every = to_int(val);
     } else if (strcmp(a, "--walk-lazy") == 0) {
       s_walk = 1;
     } else if (strcmp(a, "--dither") == 0) {
@@ -861,6 +887,8 @@ int main(int argc, char **argv) {
   atexit(present_report);
   atexit(tick60_atexit);
   atexit(vcache_report);
+  if (!s_vcache)
+    g_host_opts.vcache_every = 0; /* (#302: only with --vcache) */
   atexit(host_prof_draw_report);
   atexit(hand_check_report);
   atexit(walk_report);

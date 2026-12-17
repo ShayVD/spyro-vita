@@ -1121,7 +1121,11 @@ static GLuint compile(GLenum type, const char *const *src, int n, const char *wh
 #ifndef SPYRO_VGL_ID
 #define SPYRO_VGL_ID "unknown"
 #endif
-#define SC_DIR VITA_DATA_DIR "/shader_cache"
+/* ux0:data/spyro/shader_cache: in the data folder Encore's enc_path names
+ * (main.c's paths_init, #287), not the backend's cache/ (gap G20); set at
+ * sc_init */
+static char s_sc_dir[96]; /* "ux0:data/spyro/shader_cache" */
+const char *vita_data_dir(void); /* main.c */
 #define SC_MAGIC 0x43535053u /* "SPSC" */
 #define SC_VERSION 1u
 #define SC_MAX_BYTES (1u << 20)
@@ -1171,20 +1175,23 @@ static uint32_t sc_fnv32(const void *p, size_t n) {
 static uint64_t sc_str(uint64_t h, const char *s) { return sc_fnv64(h, s, strlen(s) + 1); }
 
 static void sc_path(char *out, size_t n, uint64_t key, const char *ext) {
-  snprintf(out, n, SC_DIR "/%016llx.%s", (unsigned long long)key, ext);
+  snprintf(out, n, "%s/%016llx.%s", s_sc_dir, (unsigned long long)key, ext);
 }
 
 /* Once, before the first program: the stamp, and the folder emptied when
  * its stamp file names another. */
 static void sc_init(void) {
-  static const char *const shacc[3] = {"ur0:data/libshacccg.suprx",
-                                       "ur0:data/external/libshacccg.suprx",
-                                       VITA_DATA_DIR "/libshacccg.suprx"};
+  char own[160], stamp[192];
+  const char *const shacc[3] = {"ur0:data/libshacccg.suprx", "ur0:data/external/libshacccg.suprx",
+                                own};
   const uint32_t opts[5] = {SC_VERSION, SC_OPT, SC_FASTMATH, SC_FASTPREC, SC_FASTINT};
   uint64_t h = 0xcbf29ce484222325ull;
   char line[32] = "", buf[64];
   int i, removed = 0;
   SceUID fd;
+  snprintf(own, sizeof own, "%s/libshacccg.suprx", vita_data_dir());
+  snprintf(s_sc_dir, sizeof s_sc_dir, "%s/shader_cache", vita_data_dir());
+  snprintf(stamp, sizeof stamp, "%s/stamp", s_sc_dir);
   if (!g_vita_opts.shader_cache) {
     vita_log("gpu: shader cache off (shader_cache=0): every program compiled (#201)");
     return;
@@ -1201,42 +1208,42 @@ static void sc_init(void) {
     }
   }
   s_sc_stamp = h;
-  sceIoMkdir(SC_DIR, 0777);
-  if ((fd = sceIoOpen(SC_DIR "/stamp", SCE_O_RDONLY, 0)) >= 0) {
+  sceIoMkdir(s_sc_dir, 0777);
+  if ((fd = sceIoOpen(stamp, SCE_O_RDONLY, 0)) >= 0) {
     int n = sceIoRead(fd, line, sizeof line - 1);
     line[n > 0 ? n : 0] = 0;
     sceIoClose(fd);
   }
   snprintf(buf, sizeof buf, "%016llx\n", (unsigned long long)h);
   if (strcmp(line, buf)) {
-    SceUID d = sceIoDopen(SC_DIR);
+    SceUID d = sceIoDopen(s_sc_dir);
     if (d >= 0) {
       SceIoDirent e;
       while (sceIoDread(d, &e) > 0) {
         size_t n = strlen(e.d_name);
         char path[300];
         if (n > 4 && (!strcmp(e.d_name + n - 4, ".bin") || !strcmp(e.d_name + n - 4, ".tmp"))) {
-          snprintf(path, sizeof path, SC_DIR "/%s", e.d_name);
+          snprintf(path, sizeof path, "%s/%s", s_sc_dir, e.d_name);
           if (sceIoRemove(path) >= 0)
             removed++;
         }
       }
       sceIoDclose(d);
     }
-    if ((fd = sceIoOpen(SC_DIR "/stamp", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777)) < 0 ||
+    if ((fd = sceIoOpen(stamp, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777)) < 0 ||
         sceIoWrite(fd, buf, (SceSize)strlen(buf)) != (int)strlen(buf)) {
-      vita_log("gpu: shader cache: %s/stamp can't be written (%08x): cache off", SC_DIR,
+      vita_log("gpu: shader cache: %s/stamp can't be written (%08x): cache off", s_sc_dir,
                (unsigned)fd);
       if (fd >= 0)
         sceIoClose(fd);
       return;
     }
     sceIoClose(fd);
-    vita_log("gpu: shader cache %s, stamp %016llx: new (%s; %d old files removed) (#201)", SC_DIR,
+    vita_log("gpu: shader cache %s, stamp %016llx: new (%s; %d old files removed) (#201)", s_sc_dir,
              (unsigned long long)h, line[0] ? "the vitaGL, compiler or format changed" : "none before",
              removed);
   } else {
-    vita_log("gpu: shader cache %s, stamp %016llx (#201)", SC_DIR, (unsigned long long)h);
+    vita_log("gpu: shader cache %s, stamp %016llx (#201)", s_sc_dir, (unsigned long long)h);
   }
   s_sc_on = 1;
 }
@@ -1337,7 +1344,7 @@ static unsigned sc_save(GLuint prog, uint64_t key) {
   return (unsigned)(sizeof hd + (unsigned)got);
 fail:
   if (!s_sc.write_fail++)
-    vita_log("gpu: shader cache: a program can't be written to %s (length %d)", SC_DIR, (int)len);
+    vita_log("gpu: shader cache: a program can't be written to %s (length %d)", s_sc_dir, (int)len);
   return 0;
 }
 
@@ -3930,7 +3937,9 @@ int __wrap_sceAppMgrGetBudgetInfo(void *info) {
 static unsigned vdm_ring_kb(void) {
   char line[96];
   unsigned kb = 0;
-  FILE *f = fopen(VITA_DATA_DIR "/config.txt", "r");
+  FILE *f;
+  snprintf(line, sizeof line, "%s/config.txt", vita_data_dir()); /* the data folder's top (G20) */
+  f = fopen(line, "r");
   if (!f)
     return 0;
   while (fgets(line, sizeof line, f))
@@ -4052,7 +4061,7 @@ static void write_hd_shot(void) {
     for (x = 0; x < SCREEN_W; x++)
       memcpy(rgb + ((size_t)y * SCREEN_W + x) * 3,
              rgba + ((size_t)(SCREEN_H - 1 - y) * SCREEN_W + x) * 4, 3);
-  snprintf(path, sizeof path, VITA_DATA_DIR "/shots/shot-%d-hd.png", s_hd_shot);
+  snprintf(path, sizeof path, "%s/shots/shot-%d-hd.png", vita_data_dir(), s_hd_shot);
   if (host_png_write(path, rgb, SCREEN_W, SCREEN_H) == 0)
     vita_log("shot %s", path);
   free(rgba);

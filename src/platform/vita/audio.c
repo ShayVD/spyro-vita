@@ -1,48 +1,53 @@
-/* Vita audio: the software SPU mixer (src/platform/common/libspu.c, run on
- * the mixer thread by mixer.c) pushes 44.1 kHz s16 stereo once per vblank
- * (psx_spu_mix -> psx_audio_out, on that thread); it is queued to an SDL2 audio device. If the game runs slower than real time
- * the queue runs dry (gaps); if it gets ahead, the oldest audio is dropped
- * past ~150 ms so latency stays bounded. With wav=1 the same samples also go
- * to ux0:data/spyro/audio.wav, in the linux32 host's --wav format, so the two
- * can be compared byte for byte.
+/* Vita audio (#285, #313, #251 step 4). The software SPU mix (libspu.c, or
+ * the native mix with mixer=3 and 4, D84; on the mixer thread, mixer.c)
+ * makes 735 frames of 44.1 kHz s16 stereo each vblank and hands them to
+ * psx_audio_out. With wav=1 they go to ux0:data/spyro/audio.wav first, in
+ * the linux32 host's --wav format, so the two compare byte for byte.
  *
- * With the native mix (mixer=3 or 4, D84) the queue is our own ring instead,
- * and a thread on core 1 feeds sceAudioOut's BGM port from it, GRAIN frames
- * at a time (sceAudioOutOutput returns when the port wants the next ones).
- * The ring (psx_audio_ring.h, D88) holds a level against the two clocks'
- * difference (the game's vblanks follow the display's 59.94 Hz, the port
- * plays 44,100 frames a second), so it runs dry only when the game stops:
- * "dry" is then the times it ran out, "cut" the times it dropped back to
- * its level. The port and its thread are Encore's vpk_audio_out
- * (third_party/encore/targets/vita/runtime/audioout, D107). */
+ * Then to Encore's audio interface, enc_audio_push, opened with paced = 1
+ * (gap G18, D298): the game's vblanks follow the display's 59.94 Hz while
+ * the port plays 44,100 frames a second, so a ring that only passes frames
+ * on runs dry about 45 s after the last load, whatever its size. Encore's
+ * Vita backend (enc_vita.c) runs its ring at the held level (rate_control 1,
+ * D88) and feeds it to sceAudioOut's BGM port in 512-frame grains from its
+ * own output thread, playing the ring within 0.5% of rate and holding its
+ * low point; only what the port plays is resampled. latency_ms 0 is the
+ * backend's ~87 ms, which enc_audio_ring_paced_config makes exactly D88's
+ * settings at 44,100 (psx_audio_ring.h; checked at the open). The push
+ * never waits: one that doesn't fit (the consumer stopped) is dropped, and
+ * the backend counts it (enc_audio_stats). Before #313 this file ran the
+ * ring and Encore's vpk_audio_out itself (D288); before #285, mixer=0-2
+ * went to an SDL2 audio queue.
+ *
+ * Dropping queued audio (the PC's gap G9) needs no interface call of its
+ * own: a stall that leaves more than PSX_AUDIO_RING_MAX frames queued (the
+ * game catching up) drops the oldest back to PSX_AUDIO_RING_PRIME in the
+ * consumer, the backend drops what is queued at SUSPEND and RESUME, and a
+ * loaded save state drops everything queued by closing and reopening the
+ * interface (vita_audio_clear: a reopen clears the ring and keeps the port).
+ * The PC, on a plain queue, can only drop the newest. */
 #include "vita.h"
-#include "psx_audio_ring.h"
+#include "psx_audio_ring.h" /* D88's level settings, the ones tests/audio simulates */
 #include "psx_spu.h"
-#include "../../../third_party/encore/targets/vita/runtime/audioout/vpk_audio_out.h"
+#include "encore/platform.h"
+#include "encore/audio_ring.h"
 
-#include <SDL2/SDL.h>
-#include <psp2/audioout.h>
-#include <psp2/kernel/cpu.h>
-#include <psp2/kernel/threadmgr.h>
 #include <stdio.h>
 #include <string.h>
 
+const char *vita_data_dir(void); /* main.c: ux0:data/spyro through enc_path (#287) */
+
 #define RATE 44100
-#define MAX_QUEUED (RATE * 4 * 15 / 100) /* bytes: ~150 ms */
 
-/* mixer=3: the ring and sceAudioOut */
-#define GRAIN 512                 /* frames per sceAudioOutOutput: 11.6 ms */
-#define OUT_PRIORITY 0x68         /* ahead of the mixer (0x70): it only copies and waits */
-static PsxAudioRing s_ring;       /* pushed by the mixer thread, pulled by the output thread */
-static int s_port = -1;
-static SceUID s_out_thread;
-static VpkAudioOut s_out;      /* the port and the output thread: a grain pulled, then played */
-unsigned g_vita_audio_short; /* mixer=3: grains the output thread padded with silence */
+/* The interface's open: s16 stereo at the mix's rate, paced by the vblank,
+ * the backend's own latency (D88's levels at 44,100). */
+static const EncAudioConfig s_audio_cfg = {.rate = RATE, .channels = 2, .latency_ms = 0, .paced = 1};
+static int s_open;                /* enc_audio_open succeeded */
+unsigned g_vita_audio_short;      /* grains the output thread padded with silence */
 
-static SDL_AudioDeviceID s_dev;
 static FILE *s_wav;
 static unsigned s_wav_frames;
-unsigned g_vita_audio_dry, g_vita_audio_cleared; /* queue ran dry / was cut (mixer line) */
+unsigned g_vita_audio_dry, g_vita_audio_cleared; /* ring ran dry / dropped back (mixer line) */
 
 static void put_le(uint8_t *p, uint32_t v, int n) {
   while (n--)
@@ -78,120 +83,88 @@ void vita_audio_close(void) {
   }
 }
 
-/* mixer=3: the ring's counts since the last call into the mixer line's
- * (dry: ran out; cut: dropped back to its level; short: grains with
- * silence), and its own line. The output thread's counts, read here
- * without a lock: only approximate within a window. */
-static unsigned s_rep_underruns, s_rep_trims, s_rep_trimmed, s_rep_silent, s_rep_grains;
-static unsigned long long s_rep_level;
+/* The backend's counts (enc_audio_stats) since the last call into the mixer
+ * line's (dry: ran out; cut: dropped back to its level; short: grains with
+ * silence), and its own line. Read without a lock from the output thread's
+ * counts: only approximate within a window. */
+static EncAudioStats s_rep;
 
 void vita_audio_report(int vblank) {
-  const PsxAudioRing *r = &s_ring;
-  unsigned underruns = r->underruns, trims = r->trims, trimmed = r->trimmed, silent = r->silent,
-           grains = r->grains;
-  unsigned long long level = r->level_sum;
-  unsigned n = grains - s_rep_grains;
-  if (s_port < 0)
+  EncAudioStats st;
+  unsigned n;
+  if (!s_open || enc_audio_stats(&st) != ENC_OK)
     return;
-  g_vita_audio_dry = underruns - s_rep_underruns;
-  g_vita_audio_cleared = trims - s_rep_trims;
-  g_vita_audio_short = silent - s_rep_silent;
+  n = st.grains - s_rep.grains;
+  g_vita_audio_dry = st.underruns - s_rep.underruns;
+  g_vita_audio_cleared = st.trims - s_rep.trims;
+  g_vita_audio_short = st.silent - s_rep.silent;
   vita_log("audio %d: ring level %u frames on average (low point %d), playing %+d ppm, clocks "
-           "%+d ppm; %u frames dropped back to the level; %u of %u grains with silence (D88)",
-           vblank, n ? (unsigned)((level - s_rep_level) / n) : 0, (int)r->low,
-           (int)(r->rate * 1e6f), psx_audio_ring_ppm(r), trimmed - s_rep_trimmed,
-           g_vita_audio_short, n);
-  s_rep_underruns = underruns;
-  s_rep_trims = trims;
-  s_rep_trimmed = trimmed;
-  s_rep_silent = silent;
-  s_rep_grains = grains;
-  s_rep_level = level;
+           "%+d ppm; %u frames dropped back to the level; %u of %u grains with silence; "
+           "%u pushes didn't fit (%u frames) (D88, enc_audio_stats)",
+           vblank, n ? (unsigned)((st.level_sum - s_rep.level_sum) / n) : 0, st.low, st.play_ppm,
+           st.clock_ppm, st.trimmed - s_rep.trimmed, g_vita_audio_short, n,
+           st.refused - s_rep.refused, st.refused_frames - s_rep.refused_frames);
+  s_rep = st;
 }
 
 static void out_init(void) {
-  static const VpkAudioOutConfig c = {SCE_AUDIO_OUT_PORT_TYPE_BGM, GRAIN, RATE, 100, "spyro_audio_out",
-                                      OUT_PRIORITY, SCE_KERNEL_CPU_MASK_USER_1, 0x4000, NULL, NULL};
-  SceUID th;
-  s_port = vpk_audio_out_open(&s_out, &s_ring, &c); /* 100% of 0 dB */
-  if (s_port < 0) {
-    vita_log("audio: sceAudioOutOpenPort failed: %08x", (unsigned)s_port);
+  EncAudioRingConfig c;
+  int r = enc_audio_open(&s_audio_cfg);
+  if (r != ENC_OK) {
+    vita_log("audio: enc_audio_open failed: %s; no sound", enc_error_name(r));
     return;
   }
-  psx_audio_ring_init(&s_ring);
-  th = vpk_audio_out_start(&s_out);
-  if (th < 0) {
-    vita_log("audio: no output thread (%08x)", (unsigned)th);
-    vpk_audio_out_close(&s_out);
-    s_port = -1;
-    return;
-  }
-  s_out_thread = th;
-  vita_log("audio: sceAudioOut BGM port, %d Hz, 2 channels, %d frames a grain; output thread on "
-           "core 1, priority 0x%x (mixer=%d, D84); ring held at a low point of %d frames, "
-           "%d after running out (D88)",
-           RATE, GRAIN, OUT_PRIORITY, g_vita_opts.mixer, PSX_AUDIO_RING_LOW, PSX_AUDIO_RING_PRIME);
+  s_open = 1;
+  enc_audio_ring_paced_config(&c, RATE, s_audio_cfg.latency_ms); /* what the backend runs */
+  vita_log("audio: Encore's enc_audio_open, paced: sceAudioOut BGM port, %d Hz, 2 channels, 512 "
+           "frames a grain, from the backend's output thread (mixer=%d, D84); its ring held at a "
+           "low point of %u frames, %u after running out, %u at most (D88, #313)",
+           RATE, g_vita_opts.mixer, c.low, c.prime, c.max);
+  if (c.frames != PSX_AUDIO_RING_FRAMES || c.rate_control != 1 || c.low != PSX_AUDIO_RING_LOW ||
+      c.prime != PSX_AUDIO_RING_PRIME || c.max != PSX_AUDIO_RING_MAX ||
+      c.window != PSX_AUDIO_RING_WINDOW || c.rise != PSX_AUDIO_RING_RISE)
+    vita_log("audio: the backend's held level differs from D88's (psx_audio_ring.h: %d, %d, %d)",
+             PSX_AUDIO_RING_LOW, PSX_AUDIO_RING_PRIME, PSX_AUDIO_RING_MAX);
 }
 
-SceUID vita_audio_out_thread(void) { return s_port >= 0 ? s_out_thread : 0; }
-
-static int native_out(void) { return g_vita_opts.mixer >= 3; }
+/* The output thread is the backend's now, and the interface doesn't name
+ * it: mixer.c's CPU line says "no audio out thread". */
+int vita_audio_out_thread(void) { return 0; }
 
 void vita_audio_init(void) {
-  SDL_AudioSpec want, have;
   vita_mixer_init();
   if (g_vita_opts.wav) {
-    s_wav = fopen(VITA_DATA_DIR "/audio.wav", "wb");
+    char path[160];
+    snprintf(path, sizeof path, "%s/audio.wav", vita_data_dir()); /* the data folder's top (G20) */
+    s_wav = fopen(path, "wb");
     if (s_wav)
       wav_header(s_wav, 0);
     else
       vita_log("audio: cannot write audio.wav");
   }
-  if (native_out()) {
-    out_init();
-    return;
-  }
-  SDL_zero(want);
-  want.freq = RATE;
-  want.format = AUDIO_S16SYS;
-  want.channels = 2;
-  want.samples = 1024;
-  s_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-  if (!s_dev) {
-    vita_log("audio: SDL_OpenAudioDevice failed: %s", SDL_GetError());
-    return;
-  }
-  vita_log("audio: %d Hz, %d channels, %d samples", have.freq, have.channels, have.samples);
-  SDL_PauseAudioDevice(s_dev, 0);
+  out_init();
 }
 
-/* A save state was loaded (D51): what is queued is from before it. */
+/* A save state was loaded (D51): what is queued is from before it. The
+ * reopen clears the backend's ring (enc_audio_ring_clear, as before #313)
+ * and keeps its port and thread; the mixer is drained (savestate_vita.c),
+ * so no push runs meanwhile. */
 void vita_audio_clear(void) {
-  if (s_port >= 0)
-    psx_audio_ring_clear(&s_ring);
-  if (s_dev)
-    SDL_ClearQueuedAudio(s_dev);
+  if (s_open) {
+    enc_audio_close();
+    if (enc_audio_open(&s_audio_cfg) != ENC_OK) {
+      s_open = 0;
+      vita_log("audio: enc_audio_open again after a load failed; no sound");
+    }
+  }
 }
 
+/* The mixer's thread (the game thread with mixer=0): never waits. */
 void psx_audio_out(const short *pcm, int frames) {
   if (s_wav) {
     fwrite(pcm, 4, (size_t)frames, s_wav);
     s_wav_frames += (unsigned)frames;
   }
-  if (s_port >= 0) {
-    psx_audio_ring_push(&s_ring, pcm, frames);
-    return;
-  }
-  if (!s_dev)
-    return;
-  {
-    Uint32 queued = SDL_GetQueuedAudioSize(s_dev);
-    if (queued > MAX_QUEUED) {
-      SDL_ClearQueuedAudio(s_dev);
-      g_vita_audio_cleared++;
-    } else if (queued == 0) {
-      g_vita_audio_dry++;
-    }
-  }
-  SDL_QueueAudio(s_dev, pcm, (Uint32)frames * 4);
+  if (s_open && frames > 0)
+    enc_audio_push(pcm, frames); /* a push that doesn't fit is the backend's to count */
 }

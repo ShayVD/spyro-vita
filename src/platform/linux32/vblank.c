@@ -8,6 +8,7 @@
 #include "psx_arena.h"
 #include "psx_clock.h"
 #include "psx_hooks.h"
+#include "psx_vcache.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -29,6 +30,20 @@ static int shot_due(int v) {
     if (g_host_opts.shots[i] == v)
       return 1;
   return 0;
+}
+
+/* #302: the Vita's report window on the host (gpu_gl.c's, its clamps
+ * line's counts): only the peaks are reset, so the exit lines stay whole */
+void host_vcache_window(int vblank) {
+  VCacheStats sum, win[2];
+  psx_vcache_stats_take(win, &sum);
+  host_log("vcache %d window: %u polygons, %u with every vertex found, %u vertices, %u found; "
+           "%u projections clamped; %u polygons with a clamped vertex, %u of them with every "
+           "vertex found; vertices not found: %u no entry, %u invalid, %u ambiguous; %u polygons "
+           "found whole with depths 4x apart",
+           vblank, sum.polys, sum.persp, sum.verts, sum.hits, sum.clamped, sum.clamp_polys,
+           sum.clamp_persp, sum.miss_none, sum.miss_invalid, sum.miss_ambiguous, sum.spread);
+  host_log_flush();
 }
 
 void host_vblank(void) {
@@ -74,14 +89,27 @@ void host_vblank(void) {
     }
   }
   if (g_host_opts.lod_stats && v % g_host_opts.lod_stats == 0) {
-    char line[400];
+    char line[640]; /* as the Vita's (picture.c, D214): with dd_free's part (#271) */
     port_lod_report(line, sizeof line);
     if (line[0])
       host_log("lod %d: %s", v, line);
   }
+  if (g_host_opts.vcache_every && v % g_host_opts.vcache_every == 0)
+    host_vcache_window(v);
   spyro_trace_vblank(v);
   host_serve_vblank(v);
   host_step_vblank(v);
+  {
+    int code;
+    if (spyro_sweep_done(&code)) {
+      host_log("sweep over at vblank %d, exiting %d", v, code);
+      host_audio_close();
+      spyro_trace_close();
+      host_log_flush();
+      fflush(stdout);
+      exit(code);
+    }
+  }
   if (g_host_opts.frames > 0 && v >= g_host_opts.frames) {
     host_log("--frames %d reached, exiting", g_host_opts.frames);
     host_audio_close();

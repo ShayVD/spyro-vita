@@ -1,0 +1,221 @@
+# Decisions, part 4
+
+Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D161 in [decisions-2.md](decisions-2.md), D162–D285 in [decisions-3.md](decisions-3.md). Record each decision with its date, what was chosen, and why.
+
+### D286. The Vita reads its pad and touch panels through Encore's platform interface (#284, #251 step 3, 2026-12-16)
+
+- **Why:** #251 (owner, 2026-11-26) moves the Vita build onto Encore's platform interface one area per PR, in the PC's order (D247); input is step 3.
+- **Chosen:**
+  - `src/platform/vita/pad.c` calls `enc_input_poll` once a poll (each vblank and each menu picture), then `enc_pad_read(0)` and `enc_touch_read` for both panels. SDL2's game controller and the direct `vpk_touch_read` calls are gone from it; `vpk_tap_poll` still judges taps.
+  - The front-touch tap is the port's `ENC_BTN_MENU`; a backend's own `ENC_BTN_MENU` press counts as one (Encore's Vita backend sets none today). With gpu=0 the pad starts the interface itself (`enc_start`), since `video.c` starts it only for gpu=1 (#307 moves the start into `main.c`).
+  - **Same stick bytes as before:** SDL2 2.32.8's Vita joystick passed each byte through a smoothstep curve and held back changes within 409 of the first value until the stick moved once. Encore's sticks are linear, which would change 249 of 256 bytes, so `pad.c` rebuilds SDL's curve and axis start from Encore's raw bytes (`curve_init`, `sdl_axis`). Linear sticks are an owner question (#309; the curve is kept meanwhile).
+  - **Gap G17:** Encore's Vita backend reads `sceCtrlPeekBufferPositive(0)` and leaves L2/R2/L3/R3 and the analog `l2`/`r2` at 0. `pad.c`'s `gap_ext` takes them from `sceCtrlPeekBufferPositive2` (port 1, then 0) as SDL did, so a PS TV DualShock keeps them. The Encore fix (`enc_vita.c` reading `Positive2`, no API change) is #308.
+- **Checked:** Vita build clean; against develop, 3 of 400 stripped objects differ (`pad.c`, and build stamps in `main.c` and `savestate.c`); `.text` +582 B, `.rodata` +192 B, `.bss` +1 KB. Vita3K, 8 routes against `base-e603aaa`: 685 shots identical (`shots_cmp` 0/0/0), toasty60's menu test passes. A tap pad (centre tap, second tap, hold, edge tap) gives the same menu sequence and shots on develop and the branch. Host ctest 45/45; `noassets` passes. Runs in `runtime/autopilot/runs/vita/issue-284-1/`.
+- **Not checked:** SELECT+START in a run (pad scripts are ORed in after `vita_menu_filter`; the path is unchanged by reading); real sticks, real touch and a PS TV on hardware. `enc_input_poll` now runs on the game thread while video runs on the render thread, against Encore's one-thread rule; harmless today (suspend handling only touches atomics and an unread event queue).
+- **Also:** Vita3K's SDL audio backend crashed every run on this Mac (CoreAudio -66681, then an access to 0x0), old VPKs too; the loop's Vita3K runs now use a config with `audio-backend: Cubeb` (`V3K_CONFIG` in `runtime/autopilot/env.sh`).
+
+### D287. The Vita starts Encore's platform interface once, in `main.c`, and the boot panels read the pad through it (#307, #251, 2026-12-16)
+
+- **Why:** D277 planned one start in `main.c`. After D286, `video.c` started the interface for gpu=1 and `pad.c` for gpu=0, and `panel_wait` (the boot panels: no shader compiler, no disc) still read SDL's game controller.
+- **Chosen:**
+  - `main.c`'s `enc_start()` calls `enc_platform_init` once on the main thread, right after `SDL_Init` and before the boot panels, the pad and the video, with either renderer; Encore's `vpk_log_*` hooks move there with it. `pad.c`'s `enc_start` and `video.c`'s `enc_up` are gone; gpu=1 checks `enc_platform_info()` and fails as before if the start failed. With gpu=0 a failed start leaves no pad, and the panels wait as they did with no controller.
+  - `panel_wait` polls `enc_input_poll` + `enc_pad_read(0)` once a vblank for X, O or Start (`ENC_BTN_SOUTH | ENC_BTN_EAST | ENC_BTN_START`); a button held from the start still doesn't count, and `frames>0` still times out.
+  - `SDL_Init` no longer takes `SDL_INIT_GAMECONTROLLER`: SDL is now only gpu=0's video and, for mixer below 3, audio (#314 drops that too).
+  - SDL's Vita joystick used to set `sceCtrlSetSamplingModeExt` (wide analog), which G17's `sceCtrlPeekBufferPositive2` (`gap_ext`, D286) reads, so `vita_pad_init` now sets it itself. Encore's G17 fix (#308) should set the Ext mode too; then this line goes with `gap_ext`.
+- **Checked:** Vita build clean. Gate: host tests 1,843 s ok, `noassets` ok. Vita3K, 8 routes against `base-e603aaa`: 685 shots identical (`shots_cmp` 0/0/0); toasty60's menu test passes. gpu=0 title against develop: 5 shots identical. The no-disc panel with `frames=120`, gpu=0 and gpu=1: times out the same on develop and the branch. Runs in `runtime/autopilot/runs/vita/issue-307-1/`.
+- **Not checked:** a real press through a boot panel (pad scripts load after the panels); a PS TV's L3/R3/L2/R2 on hardware.
+
+### D288. The Vita's sound goes through Encore's held-level ring for every mixer; `enc_audio_*` waits for gap G18 (#285, #251 step 4, 2026-12-16)
+
+- **Why:** #251 moves the Vita onto Encore's platform interface one area per PR (D247); sound is step 4. The kb pattern `audio-held-level-for-vblank-paced-mixer` sets the shape: a mixer paced by the vblank feeds a held-level ring, and the consumer corrects the device's rate.
+- **Chosen:**
+  - `src/platform/vita/audio.c` pushes each vblank's frames into Encore's `EncAudioRing` in held-level mode (`rate_control` 1, D88's settings written out as an `EncAudioRingConfig` from `psx_audio_ring.h`'s constants), fed out by Encore's `vpk_audio_out` (BGM port, 512-frame grains, priority 0x68, core 1). This now covers every mixer: mixer=0-2's SDL2 audio queue (a plain queue, cleared past about 150 ms) is gone.
+  - The push never waits. A push that doesn't fit is counted and dropped (`; N pushes didn't fit (M frames)` on the `audio N:` line), and `mixer.c` reports the ring for every mixer.
+  - **Gap G18:** Encore's Vita backend runs `enc_audio_push` into a plain ring (`rate_control` 0, 8192 frames), the pattern's anti-pattern for a vblank-paced mixer (it runs dry about 45 s after the last load), and `EncAudioConfig` can neither ask for the held level nor read the ring's counts. So the ring and the port are called directly until Encore adds the smallest fix (`EncAudioConfig.paced` and `enc_audio_stats()`), #313.
+  - **G9** needs no interface call on the Vita: the held-level ring drops the oldest frames above its max back to prime after a stall, and loading a save state clears it (`vita_audio_clear`).
+- **Checked:** against develop 2 of 400 stripped objects differ (`audio.c`, `mixer.c`), `.text` −202 B. Gate: host tests 1,067 s ok, `noassets` ok. Vita3K, 8 routes against `base-e603aaa`: 685 shots identical (`shots_cmp` 0/0/0). The 2,700-vblank title WAV is byte-identical (`28e90498…`, 7,938,044 bytes) for the linux32 host, develop's VPK, and the branch with mixer=3 and mixer=1. `tools/mixer_ab.sh` demo 26/26 (WAV `5c3949b6…`, as in D84) and gems 20/20 identical. Host ctest's `audio_ring`: 0 underruns in 10 simulated minutes at 59.94 Hz. Runs in `runtime/autopilot/runs/vita/issue-285-1/`.
+- **Not checked:** underruns over minutes on a device, and mixer=0-2 on hardware. In Vita3K with Cubeb the output thread stalls after 3 grains on develop too, so the ring fills and pushes are lost (the new counter shows it). That needs a hardware run (#315, the owner's yes). Encore's rule that queued audio is dropped at RESUME isn't applied to this ring yet; #288 wires the events.
+- **Left:** `SDL_INIT_AUDIO` and SDL-audio comments in `main.c`/`vita.h` (#314). Done by #314 (2026-12-16): `SDL_Init(g_vita_gpu ? 0 : SDL_INIT_VIDEO)`, SDL is now only gpu=0's video; the `main.c`/`vita.h` audio and pad comments describe Encore's ring and pad. Gate: host tests 2,945 s ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, title WAV `28e90498…` with mixer=3 and mixer=1.
+
+### D289. The wobble fix places a vertex with a clamped point among several near ones: a 4-pixel box's centre, else the one near point whose depth fits (#302, 2026-12-16)
+
+- **Why:** #302 (the owner, PR #301's build 90c3bd2 on the Vita, WOBBLE FIX on, PAL, `widescreen=1 interp=4 draw_distance=400`): "mostly looks better but I still did see a few textures out of place". The owner's log has hundreds to thousands of vertices a window left ambiguous as "a clamped point among several" in Dark Hollow (5,022 at the dragon). `vcache.c` drew those polygons affine at whole pixels (#192: "no place can be told"), next to perspective-correct neighbours, so their textures didn't line up. No host route reached Dark Hollow.
+- **Chosen:**
+  - **Route H** (`tools/oracle/pads/route_dark_hollow.txt`): Dark Hollow from its start along the hedges to the dragon talk, and a host option `--vcache-every N` that prints the Vita's vcache window lines every N vblanks (`docs/host-build.md`). At `--tick60 --interp --widescreen --draw-distance 4 --vcache` it reproduces the owner's kind of counts (1,650, 743, 182, 3,198, 498 a window).
+  - **`res_several`** (`vcache.c`, where `resolve` returned `RW_CLAMP_SEV`): (1) **box rule:** if every place the key has in the frame (its whole chain) lies within `VC_CLBOX` = 4 px, the vertex is drawn at the box's centre, the same place for every polygon that takes the rule (no cracks), at most 2 px from its own point instead of tens of pixels at the saturated key; its depths are the near ones and `choose` picks among them. (2) **depth rule:** otherwise, if exactly one near point has depths under 4x of each found vertex's candidates, the vertex is drawn at that point (its oldest projection, as in #192) with that point's depths only. (3) Otherwise it stays `RW_CLAMP_SEV`. In #229's world-own path only the box rule runs. A log line counts both rules (`vcache clamped among several: …`).
+  - **The box size** is a trade-off measured on the debug data: 1 px covers ~13% of events, 2 px 32%, 4 px 64% (chosen), 8 px 75%.
+- **Checked:** route H, whole run: clamped among several 6,273 → 2,990 (box 3,204, depth 63); left ambiguous 6,471 → 3,192; "depths 4x apart" unchanged. Same answers (the kit's `same_answers_pairs.py`) on S, Si, P, Pf, T, D, D60 and H: no polygon handled before changed (newly handled S 739, Si 1,494, H 1,288). Gate: host tests 2,978 s ok, `noassets` ok. Vita3K, 8 routes against `base-e603aaa`: 685 shots identical; counters no worse (owner60 `vc.invalid` 86.5 → 60.7, `vc.clamped` 55.2 → 42.5 a frame; `vc.div`/`probe`/`lines` also move because the baseline predates D281). Runs in `runtime/autopilot/runs/vita/issue-302-1/`.
+- **Left** (filed): far mobys whose saturated points spread wider than 4 px and the dragon's close-ups (SX clamped at -1024, every near point at one depth) need the renderers to name each vertex's projection (#310, `moby_hand.c`, `pete_render_hand.c`; kb `ps1-wobble-fix-name-screen-points-by-projection`); route H to the fairy and a Vita3K twin (#311); polygons found whole with depths 4x apart, drawn affine (#312). Not checked on the Vita: the owner's eye on Dark Hollow.
+
+### D290. Hardware session 10 on develop 210da0c: D289 halves the clamped points in Artisans on the Vita at no cost; D286-D288 boot, read the pad and play sound with no audio gaps (2026-12-16)
+
+- **Why:** the owner's yes in the coordinator's conversation, "yes, run the Vita checks on develop's build", for #302/D289 (wobble fix at the owner's settings), #284/#307 (input and start-up) and #285 (audio). Results in `runtime/hw-210da0c/RESULTS.md`; scripts `runtime/autopilot/hw-session10.sh`, `hw-session10b.sh`; logs `logs/hw-hw10a1`, `hw10a2`, `hw10t`, `hw10k`, `hw10h`.
+- **Found:**
+  - **Artisans** (pause-ws pad, ap20-art keys: 16:9, interp=4, wobble fix, draw distance 400, virtual vblanks), against ap24a1 (bb41e76, the same route and keys): vertices left as a clamped point among several 971 → 471 (the box rule placed 451), left ambiguous 1,000 → 512, polygons found whole 99.796 → 99.800%. Its two runs gave identical counts. Vblanks 6,600-7,800: game thread 12.33 → 11.70 ms, busy 77.0 → 75.5%, 0 late in both.
+  - **Dark Hollow** at the owner's settings (the K route's menu test ends there): standing at the start for 3,500 vblanks, 0 clamped among several and 56 left ambiguous. The owner's 90c3bd2 log also had none at the start: its 9,239 came while walking the hedges, which no pad route reaches yet (#311).
+  - **Start-up and pad** (title.cfg, the owner's PAL disc): Encore's interface came up once, `vita pad 0 (Encore's platform interface)`, the title screen at vblank 437, the run ended at frames=2700. The pad routes drove the game as before, and menu_test opened the menu twice.
+  - **Audio** (the K route in real time, 18,000 vblanks, mixer=3): 0 pushes didn't fit and the queue never ran dry in 60 windows; grains of silence only in the first window (boot); the ring's low point never under 793 frames; the mixer took 0.26 ms a vblank.
+  - Develop's eboot is left on the Vita, READBACK IDENTICAL (afafb8c5…); the owner's files were back after every run.
+- **Not covered (the owner, by hand):** Dark Hollow along the hedges to the dragon and the fairy; SELECT+START (a pad script's buttons are ORed in after `vita_menu_filter`, so it can't test the combination); listening for crackle (#315).
+
+### D291. The Vita's vblank timing goes through Encore's `enc_vblank_count` and `enc_vblank_wait` (#286, #251 step 5, 2026-12-16)
+
+- **Why:** #251 moves the Vita onto Encore's platform interface one area per PR (D247); timing is step 5.
+- **Chosen:**
+  - `vblank.c`'s `vcount()` (D28's `psx_clock_due`) reads `enc_vblank_count()`: the display's counter widened by Encore's `vpk_vcount` (D90, kb `vita-vcount-16-bit-wraps`), less the vblanks spent suspended. `wait_display()` calls `enc_vblank_wait()`, `sceDisplayWaitVblankStart` at the backend's 60 Hz.
+  - `vcount_test=N` and a failed `enc_platform_init` keep the local widening: Encore reads the counter itself, so the test can't move it, and Encore's widening is the same `vpk_vcount_widen` that `tests/vcount` covers.
+  - The render thread's 16-bit view (`vita_display_vcount`, `vita_vblank_past_due`, D112) follows Encore's count through `s_vc_offset`, because `enc_vblank_count` updates backend state and isn't for a second thread. The game thread takes the offset again whenever the two disagree, which only happens after a suspend.
+  - G11 and G12 don't arise on the Vita: the source opens at the display's 60 Hz, so the backend never paces on a clock of its own, and the display's wait can't be refused.
+  - **Gap G19:** Encore's suspend skip only works if `enc_input_poll` runs before the first `enc_vblank_count` after a resume; spyro's `psx_clock_due` reads the count first, so the first VSync after a resume still clamps the gap to 8 catch-up vblanks, as before. Encore's fix: take the skip inside `enc_vblank_count`, and add a display count a render thread may read (#319).
+- **Checked:** 2 of 402 stripped objects differ (`vblank.c` +128 B `.text`, `savestate.c`'s build stamp). Gate: host tests 1,183 s ok, `noassets` ok. Vita3K 8 routes 685/685 identical to `base-e603aaa` (these run `realtime=0`, which doesn't call `vcount()`). `REALTIME=1` title, demo60 and `vcount_test=1500` on base and branch: 57.6-59.8 vblanks/s, late counts inside the base runs' spread (demo60 base 2,367 and 2,410, branch 2,407), the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-286-1/`.
+- **Not checked:** a suspend and resume, and a real 18-minute wrap through Encore's widening (hardware, #320).
+
+### D292. Route H goes on to Dark Hollow's first fairy, with a Vita3K twin `dark-hollow` (#311, 2026-12-16)
+
+- **Why:** #302's owner log (`logs/hw-owner-90c3bd2-1724`) has its worst Dark Hollow window at vblank 8,100 (885 left ambiguous, 776 "an invalid projection near"), and route H stopped before it.
+- **Chosen:**
+  - Route H (`tools/oracle/pads/route_dark_hollow.txt`) presses nothing through the first dragon's talk (it ends at +3,972 vblanks after Dark Hollow's first play vblank), puts Spyro back in front of the pedestal at +4,100 with three pokes, and stands; the pad's fairy (class 110, `moby_update.c`) starts its cutscene at +4,117. The route now runs to 11,400 frames.
+  - Its Vita3K twin is the autopilot's `dark-hollow` route (`tools/vita/hw-routes/dark-hollow.pad`, `autopilot/config.json`) at the owner's settings. It reaches Dark Hollow through the options menu's LEVEL WARP (`menu_test=6500`) in place of `--tour`, plays route H's lines at 6,656+N, and takes route H's pokes as `poke=V:ADDR=VALUE` config lines, since the Vita pad parser has no `poke:` or anchors. It plays the same relative vblanks as the host route.
+- **Found:** both reproduce the owner's worst window as 713 "invalid projection near" (host window 11,100: 772 / 713 / 43 / 11; Vita3K 10,800: 784 / 713 / 43 / 23). They come from the end of the dragon talk, as the camera swings back to Spyro; the fairy's own window has none. Follow-up: #318.
+- **Checked:** host route H exit 0; Vita3K `dark-hollow` on develop 210da0c, two runs exit 0, `invalid_accesses=0`, 111 shots identical between them; gate: host tests 3,490 s ok, `noassets` ok. Runs in `runtime/autopilot/runs/vita/issue-311-1/`.
+- **Baseline:** `base-e603aaa` has no `dark-hollow` route; `issue-311-1/dark-hollow` (develop 210da0c) is its first reference.
+- **Also found:** `--moby-dump` segfaults during a dragon talk (#316); a guest crash under `tools/tc` could leave the Docker queue held (#317).
+
+### D293. #271's draw-distance rule can be switched at run time: `dd_free=` and `--dd-free` (#295, 2026-12-16)
+
+- **Why:** D272's rule (#271, `LodConfig.grow_free`) was on by default with no way to turn it off without a rebuild (`-DSPYRO_DD_FREE_DEFAULT=0`), so a hardware A/B of it needed two VPKs.
+- **Chosen:** `dd_free=0|1` in the Vita config (`src/platform/vita/main.c` `read_config`) and `--dd-free 0|1` on the host (`src/platform/linux32/main.c`) set `g_lod.grow_free`. The default stays 1. The start-up log line says which. The host's lod line buffer (`src/platform/linux32/vblank.c`) goes from 400 to 640 bytes, as on the Vita's `picture.c`: host lod lines reach 463 characters, and the old buffer cut the `free` suffix.
+- **Checked:**
+  - Vita3K owner60, stone60, toasty60: `dd_free=0` gives the same lod lines and shots as a `-DSPYRO_DD_FREE_DEFAULT=0` build (no `free` suffix); `dd_free=1` the same as the default. On owner60, `dd_free=0` also matches base-20d3514 (before #271).
+  - Gate: the default VPK's 8 routes are 685/685 identical to `base-e603aaa`; host tests 1,413 s ok; `noassets` ok.
+  - Host O60, S60, T: the same pairs match. Host ctest 45/45, the transition sweep 5/5 (on the branch; develop had moved only in Vita-only files and docs since).
+  - Runs in `runtime/autopilot/runs/vita/issue-295-1/`.
+- **Note:** `base-20d3514` and `base-e603aaa` predate D283, so stone60's and toasty60's lod lines differ from them in both modes (D283's load rule), not from this change. Lod-line comparisons need a baseline from current develop.
+- **Open:** the hardware A/B (`runs/vita/issue-295-1/hw/hw-session-295.sh`: `dd_free=1, 0, 0, 1` on the owner60 and o-toasty pads in real time) waits for the owner's yes (#323).
+
+### D294. `tools/tc` bounds how long a command can hold the Docker queue (#317, 2026-12-16)
+
+- **Why:** on 2026-12-16 a qemu guest segfault (#316) left its `docker run` client hung with no container, holding the machine-wide Docker queue (`~/.cache/spyro-vita/docker.lock`) for 2 h 20 min despite an outer `perl alarm`; every gate and worker waited, and #314's first gate timed out.
+- **Chosen** (`tools/tc` only; both apply only when a command is given, not to a bare shell):
+  - Inside the container the command runs as `exec timeout -k 10 -v ${TC_TIMEOUT:-7200} CMD` (`--foreground` on a tty; `TC_TIMEOUT=0` = no limit). A hung guest gets TERM, then KILL 10 s later, and exits 124 or 137; the container ends and the queue is freed. The exec chain, PID, signals and the command's own exit code are otherwise unchanged.
+  - The container writes a heartbeat counter to `build/.tc/hb.*` every 5 s. Before the exec, `tools/tc` starts a watcher for the client's PID (which becomes run.sh, queue.py, then `docker run`; the watcher holds no lock fd). If the heartbeat stops for `TC_STALE` (default 120; 0 = off) of the watcher's own 1 s polls while the client still runs, it says why on stderr and sends TERM, then KILL 10 s later. Polls, not wall time, so a sleeping Mac doesn't trip it; no heartbeat at all (still queued) means no action. It removes the heartbeat file when the client exits.
+  - Not in Encore's `tools/docker/queue.py`: it execs `docker run` with the flock fd, so releasing the lock when the container is gone would change the protocol other ports' vendored copies share.
+- **Measured** (`runtime/autopilot/runs/vita/issue-317-1/`, through the real queue): a hung client whose container was killed was freed 31.8 s after (before: still holding at 94 s); a TERM-ignoring command with `TC_TIMEOUT=5` ended rc 137; a guest NULL write and `kill -SEGV` of qemu-i386 ended rc 139 with the queue free; no false stop on `sleep 45` with `TC_STALE=10`. Host ctest 45/45 under the watcher (worker 955 s, gate 999 s); `noassets` ok.
+- **Follow-up:** the sweep runs longer than 7,200 s at `-j5`: its command needs `TC_TIMEOUT=14400` (or 0), and `docs/host-build.md` should describe the limits (#322). `tools/pc/tc` and `tools/ps4/tc` have neither limit.
+- **Done in #322:** the sweep's command is `TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest ...` (`tests/sweep/CMakeLists.txt`, `docs/whole-game-host.md`), and `docs/host-build.md` "Time limits" describes both limits. Both variables are read on the Mac, so they go in front of `tools/tc`; `tools/tc env TC_TIMEOUT=...` sets it too late and applies no limit (checked: the prefix form exits 124 at 3 s, the `env` form runs to the end).
+
+### D295. Encore's `targets/vita/runtime/log` is vendored at the existing pin, and the `vpk_log.h` stopgap is gone (#297, after #283, 2026-12-16)
+
+- **Why:** #283 left a stopgap in `src/platform/vita/CMakeLists.txt` that wrote the `vpk_log.h` declarations into the build tree, because the log module wasn't vendored yet.
+- **Chosen:** `third_party/encore/VENDORED` gains `path targets/vita/runtime/log` (19 paths), still at commit d265f963; only that path was added, though Encore's head had newer `lp64/tools` and `targets/vita/tools` (the pin moves in #308). `ENC_VITA_LOG` always points at the vendored folder. Only the header is used: `video.c` still defines `vpk_log_open`, `vpk_log_write` and `vpk_log_flush` into the game's log, and `vpk_log.c` isn't built.
+- **How:** the pinned tree was exported with `git -C $KIT archive d265f963` into `runtime/`, and its own `tools/vendor.sh` copied from it. Because that folder lies inside spyro-vita's checkout, `vendor.sh`'s `git -C "$KIT"` calls ran against spyro-vita: it needed `--force` (which only skips the local-edits check) and recorded spyro-vita's HEAD as the commit, fixed by hand to d265f963. `vendor.sh --check` against the real Encore checkout then passed: all 19 paths match d265f963. Next time, export outside any git repo or use a separate clone (#324).
+- **Checked:** `enc_vita.c.obj` identical to the stopgap build's (SHA-1 4a98bd3d); the eboot differs only by the build stamp and `git describe`. Gate: host tests 1,130 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`. Runs in `runtime/autopilot/runs/vita/issue-297-1/`.
+
+### D296. The wobble fix's renderers name each saturated projection (#310, #302, 2026-12-16)
+
+- **Why:** after D289, the owner's Dark Hollow log and route H still had thousands of vertices left at "a clamped point among several": a projection that saturated the GTE (screen X or Y clamped) can't be told apart from its neighbours by its screen point alone.
+- **Chosen:**
+  - MobyDraw, SpecDraw and SpyroDraw (`src/game/moby_hand.c`, `src/game/pete_render_hand.c`) name each vertex whose RTPS saturated (GTE FLAG bits 24, 23, 18, 17, 14 or 13) by draw and vertex index; a moby record that named one names its other vertices too.
+  - Each face drawn keeps its vertices at their names, under the face's keys mixed together (Spyro's with u/v) and each vertex's place in the primitive, in a store of the cache's own (`VCD_NAMED = VCD_WHO_N`, defined in each .c past `psx_vcache.h`'s list, so the header and every other store are unchanged).
+  - `poly_full` (`src/platform/common/vcache.c`) uses the names only for a MobyDraw, SpecDraw or SpyroDraw polygon that nothing else found. Two names more than 0.5 px apart under one anchor are marked dead, not guessed.
+  - The names live on the draw's stack (`SatState`: the moby seq from the record's address plus which draw, Spyro's from its first primitive's address), so save states are unaffected (`savestate_globals` failed while they were statics).
+- **Measured, route H** (`--tick60 --interp --widescreen --draw-distance 4 --vcache --vcache-every 300`): a clamped point among several 2,990 → 264, left ambiguous 3,192 → 377, an invalid projection near 124 → 35; window 8,100 1,422 → 30, 9,000 811 → 222, 10,200 448 → 10. The 264 left: SpecDraw 222 (a far moby whose faces share the same keys, #325), MobyDraw 31, SpyroDraw 10 (depths 4x apart, #312), other 1. Owner60 `vc.misses` 0.996 → 0.629.
+- **Checked:** same answers (D251) on S, Si, P, Pf, T, D, D60, H: 0 changed, newly handled S 481, Si 990, H 1,244. Gate: host tests 1,131 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa` (the routes rarely meet the case). Runs in `runtime/autopilot/runs/vita/issue-310-1/`.
+- **Not checked:** the real Vita (the owner's Dark Hollow walk); #318 (the talk's end) can now measure what is left.
+
+### D297. The Vita names its data folder and its save/ through Encore's `enc_path`; config, log, shots and shader cache stay at the data folder's top (gap G20) (#287, #251 step 6, 2026-12-17)
+
+- **Why:** #251 moves the Vita onto Encore's platform interface one area per PR (D247); files and saves are step 6.
+- **Chosen:**
+  - `main.c` starts the interface right after `psx_arena_init()`, before the log and `config.txt` (it ran after `SDL_Init` before). `paths_init` takes `enc_path(ENC_DIR_DATA, "")` and `enc_path(ENC_DIR_SAVE, "")` once: `ux0:data/spyro` and `ux0:data/spyro/save`, the folders players already have; `enc_path` makes both, so the old `sceIoMkdir` calls are gone.
+  - `vita_data_dir()` and `vita_save_dir()` give those folders to the default disc folder (`disc=` still overrides), `config.txt`, the log, shots, `audio.wav`, the shader cache and its stamp, the data-folder shader compiler, `disc-verified.txt`, the memory cards and the save states (`main.c`, `log.c`, `gpu_gl.c`, `audio.c`, `savestate_vita.c`). If the interface didn't start, the literal folders are used and made by hand, and that is logged.
+  - `log.c` keeps the lines written before it opens (the backend's `encore-vita: spyro up`) in a 4 KB buffer and writes them first: one log (G14).
+- **Gap G20:** players, the README and `tools/vita/hw.game` find `config.txt`, `spyro.log`, `shots/`, `shader_cache/` and `audio.wav` at the data folder's top, but Encore's Vita backend puts ENC_DIR_CONFIG, LOG and CACHE in `config/`, `log/` and `cache/`; so the port names those files inside ENC_DIR_DATA, which the interface calls read-only. Smallest addition: per-EncDir folder names in `EncPlatformConfig` (`""` = the root itself, NULL = the backend's) (#326). The backend still makes an empty `log/` at init.
+- **Checked:** against develop, 5 of 402 stripped Vita objects differ (the five files). Gate: host tests 935 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa` (they read the extracted files from the default folder, now from `enc_path`); memory cards byte-identical. The disc image (bin+cue) and a made EBOOT.PBP read in place via `disc=`, on develop and the branch: same shots, same `save/disc-verified.txt`. Runs in `runtime/autopilot/runs/vita/issue-287-1/`.
+- **Not checked:** a real Store PBP (PGD/LZRC), a first start with no data folder, hardware (#328). `vblank.c` and `menu.c` still use `VITA_DATA_DIR` (same folder; #327).
+
+### D298. Encore's pin moves to c51130f (G17, G18, G19, API 4), and the Vita reads its pad only through Encore's backend (#308, 2026-12-17)
+
+- **Why:** Encore #163 (G17), #164 (G18) and #165 (G19) are merged in ShayVD/encore main. G17 retires `pad.c`'s `gap_ext` (D286) and its `sceCtrlSetSamplingModeExt` line (D287). #313 and #319 follow on the new pin.
+- **Chosen:**
+  - `third_party/encore` is vendored at c51130f, all 19 paths, by that commit's own `tools/vendor.sh` run from a separate `git clone --shared`, so its git calls saw Encore (D295's lesson); `vendor.sh --check` passes. Besides G17-G19 in `targets/vita/encore` and `core` (API 2 → 4: `EncAudioConfig.paced`, `enc_audio_stats`, `enc_vblank_peek`; `enc_vblank_count` is the game thread's), the move brings `targets/pc/encore` to API 4, `lp64/tools` 0afcba0 and `targets/vita/tools` (`hw_run.sh` exits 4 "NOT ANSWERING").
+  - No build change: `enc_vita.c`'s new headers sit beside it, and `enc_audio_ring_paced_config` is in `enc_audio_ring.c`, which `spyro_platform_common` already links. API 4 needs no change in `audio.c` or `vblank.c`.
+  - `pad.c` reads L3/R3 as `ENC_BTN_L3`/`ENC_BTN_R3` and the triggers as `EncPad.l2`/`r2`, through the same SDL curve; no `sceCtrl*` import is left in it. **One difference:** a pad that sets the L2/R2 bit with an analog value of 0 now counts as L2/R2 (Encore's 255 rule), where SDL's axis ignored it; in Vita3K this makes the L2/R2 keys work.
+- **Checked:** stripped Vita objects, develop → pin 4 of 402 differ (`enc_vita.c`, `enc_audio_ring.c`, `main.c`/`savestate.c` stamps), pin → `pad.c` 3 of 402 (`pad.c` .text −96 B, .bss −32 B, stamps); host linux32 2 of 451 (`enc_audio_ring.c.o`). Gate: host tests 1,026 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`; `dark-hollow` 111/111 against `issue-311-1`. A Vita3K key script (`KEYS=`, the real sceCtrl path) gives the same masks on develop and the branch for every button and SELECT+START, except L2/R2 (none → 0100/0200). Runs in `runtime/autopilot/runs/vita/issue-308-1/`.
+- **Not checked:** a handheld and a PS TV on hardware (`hw_pad_check.sh`, #328), including that a DualShock's L2/R2 are not reported as L1/R1.
+
+### D299. The wobble fix counts a polygon of one point apart; the talk's-end "invalid projection near" is Spyro's model behind the eye (#318, 2026-12-17)
+
+- **Why:** D292 found 713 vertices left at "an invalid projection near" at the end of Dark Hollow's first dragon talk (host window 11,100, Vita3K 10,800), the owner's worst window (776, `logs/hw-owner-90c3bd2-1724` at 8,100).
+- **Found:** after D296, 349 are left on the host. 311 of them come in 11,025-11,039: just after the talk ends (11,021) the play camera is about 1,700 units from Spyro, pulling away and still facing away, and SpyroDraw draws his model behind the eye, so every vertex's RTPS saturates to (1023,1023). Each such polygon is one screen point, with no area on the PS1 or here; resolve has no found vertex to anchor on, walks the key's whole chain (about 270 projections a frame, 100-260 with SZ3 <= 0) and stops at the first invalid one.
+- **Chosen:** `poly_full` (`vcache.c`) counts a polygon left ambiguous whose vertices all share one screen point (none at a clamped point's own place) as "on a polygon of one point", not under a reason; it stays in `miss_ambiguous`. The `vcache resolved:` line gains that count, and a windowed `vcache one point:` line splits it and "an invalid projection near" by renderer (SpyroDraw, SpyroShadow, DragonRing, MobyDraw, other). Counters only.
+- **Checked:** route H, window 11,100: invalid projection near 349 → 35, one point 314; Vita3K `dark-hollow`, window 10,800: the same figures. Same answers on S, Si, P, Pf, T, D, D60, H: 0 changed, 0 newly handled. Gate: host tests 958 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. Runs in `runtime/autopilot/runs/vita/issue-318-1/`.
+- **Left:** 35 vertices with area (SpyroShadow 21, DragonRing 10, SpyroDraw 4), each with a vertex at a saturated key whose near projections include one behind the eye, drawn affine at their keys as the PS1 draws them (#329). Skipping the chain walk for a one-point polygon would save work but could change answers where resolve now succeeds; not done.
+
+### D300. The Vita's sound goes through Encore's `enc_audio_push`, opened paced (G18); the backend owns the held-level ring and the output thread (#313, 2026-12-17)
+
+- **Why:** D288 called Encore's ring and `vpk_audio_out` directly because `enc_audio_*` had no held level (gap G18). D298 vendored Encore c51130f with `EncAudioConfig.paced`, `enc_audio_ring_paced_config` and `enc_audio_stats`.
+- **Chosen:**
+  - `audio.c` opens `{44100, 2 channels, latency_ms 0, paced 1}`. At 44,100, `enc_audio_ring_paced_config` gives exactly D88's levels {16384, 1, 2304, 3840, 6615, 16384, 2.0}; the open checks them against `psx_audio_ring.h` and logs a line if they differ.
+  - `psx_audio_out` writes the WAV first, then calls `enc_audio_push`, which never waits; the backend counts a push that doesn't fit.
+  - The `audio N:` line keeps D288's format, read from `enc_audio_stats`; refused pushes replace the file's own lost count.
+  - A loaded save state clears the queue by `enc_audio_close` and reopen, which clears the ring and keeps the port and thread.
+  - **Differences:** the output thread is the backend's ("encore_audio", priority 0x40, any core, in place of 0x68 on core 1; both above the mixer's 0x70); mixer.c's CPU line has no audio-out column (`vita_audio_out_thread` returns 0, as `vita.h` allows); the backend drops queued audio at SUSPEND/RESUME (Encore's rule, open in D288); `audio.c` .bss 82,224 B → 84 B.
+- **Checked:** stripped Vita objects 2 of 402 differ (`audio.c`, the `savestate.c` stamp). Gate: host tests 1,244 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. The title WAV (`28e90498…`) and the realtime=0 K route WAV with music (18,000 vblanks, `777941b8…`) are byte-identical on develop and the branch. At REALTIME=1 the K route's WAV differs between any two runs, two develop runs included, from about vblank 450; the branch's audio counts sit within develop's run-to-run range, with 0 refused pushes. Runs in `runtime/autopilot/runs/vita/issue-313-1/`.
+- **Not checked:** the owner's ear on hardware (`runs/vita/issue-313-1/hw_audio_listen.sh`, #328), including the output thread's new priority and core.
+- **Gap G21** (#330): `EncAudioConfig` can't set the output thread's priority or core, the interface can't name the thread for CPU accounting, and there is no `enc_audio_drop()` to clear the queue without close and reopen.
+
+### D301. The Vita's render thread reads its vblank count through Encore's `enc_vblank_peek` (#319, #321, 2026-12-17)
+
+- **Why:** D291 kept `s_vc_offset` so the render thread could follow Encore's count, which the game thread re-took after a suspend, and left gap G19 (the first VSync after a resume clamped the whole gap to 8 catch-up vblanks). Encore c51130f (D298, API 4) takes the wake inside `enc_vblank_count` whatever the poll order, and adds `enc_vblank_peek` for other threads.
+- **Chosen:**
+  - `vblank.c`'s `vcount()` returns `enc_vblank_count()` unchanged; the re-take is gone.
+  - `vita_display_vcount` and `vita_vblank_past_due` read `enc_vblank_peek()`'s low 16 bits (`display16()`). After a wake that count stands still until the game thread takes it, so the render thread is never ahead of the game's count.
+  - `vcount_test=N` and a failed `enc_platform_init` keep the local widening and `s_vc_offset` (now only the test's offset): Encore reads the display's counter itself, so the test can't move its wrap; Encore's widening and skip are covered by its `enc_vita_vblank_test.c`.
+  - `vita.h` says where the render thread's count comes from (#321).
+- **Checked:** stripped Vita objects 2 of 400 differ (`vblank.c`, same .text size; `main.c`'s stamp). Gate: host tests 3,506 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. `REALTIME=1` title, demo60 (×2) and `vcount_test=1500` on base and branch: 54.5–61.3 vblanks/s, late counts within the base runs' spread and D291's; the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-319-1/`.
+- **Not checked:** a suspend and resume on hardware, where G19's fix shows (#320).
+
+### D302. Hardware A/B of #271's draw-distance rule: `dd_free=1` stays the default (#323, 2026-12-17)
+
+- **Why:** D293 (#295) made #271's rule switchable at run time (`dd_free=1`, the default; `0`, the rule before #271). FPS and late vblanks count only from hardware.
+- **Run:** the owner's yes in the coordinator's conversation ("vita is free for testing if you need it", 2026-12-17). `artifacts/vita/1f9b635.vpk` (SHA-1 870ba7e1aaa4, develop with D293's key, already installed), VITA_IP 192.168.1.11, Vita lock respected; `runtime/autopilot/runs/vita/issue-323-1/hw-session-323.sh` (#295's script with the IP fixed): `REALTIME=1`, the owner's settings (`DEVICE_DEFAULTS=1`), `dd_free=1, 0, 0, 1` on the Artisans pause-ws pad and on o-toasty. All 8 runs reached `frames=` (rc 0). Logs `logs/hw-f271{a1..a4,t1..t4}/`.
+- **Results** (frames 1,200 to the end; late vblanks from the `vita vblank` lines, the draw distance from the `vita lod` lines):
+
+  | route | dd_free | late per 300 | draw distance, mean (max) |
+  |---|---|---|---|
+  | Artisans | 1 | 1.56, 1.70 | x2.38, x2.38 (4.00) |
+  | Artisans | 0 | 1.67, 1.67 | x1.90, x1.90 (4.00) |
+  | Toasty | 1 | 27.97, 26.42 | x1.94, x2.23 (4.00) |
+  | Toasty | 0 | 23.55, 26.09 | x1.73, x1.56 (4.00, 3.35) |
+
+  In Artisans `dd_free=1` draws 25% farther on average at the same late count. In Toasty it draws 12-43% farther, and its late count is about 2.4 per 300 higher on average, which is inside the run-to-run spread of the `dd_free=0` runs (2.5).
+- **Chosen:** the default stays `dd_free=1`. #323 is closed; no follow-up.
+
+### D303. Hardware session on develop 16257a4: the pad through Encore, the paced audio and a suspend pass on the owner's handheld (#320, #328, 2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("vita is free for testing if you need it", "yes install it"). `artifacts/vita/16257a4.vpk` installed with `hw_run.sh --put-eboot` (eboot SHA-1 cb2c4d46…, READBACK IDENTICAL, `logs/hw-put-16257a4/`), `stats=2` added to the owner's `config.txt` for the run and taken out after (the original kept as `config.txt.before-16257a4`). The owner played by hand with their own settings (PAL disc, widescreen, interp=4, draw distance 400, free camera); log `logs/hw-owner-16257a4-1217b/spyro.log` (10,200 vblanks). An earlier hand-played log, `logs/hw-owner-16257a4-1217/`, turned out to be the previous build (1f9b635, built Dec 16 21:11) and is kept only as its baseline.
+- **Pad (D298, #308):** every handheld button arrived with its PS1 mask: Cross 4000, Circle 2000, Square 8000, Triangle 1000, the d-pad 0010/0020/0040/0080, L 0400 and R 0800 (L1/R1), SELECT 0001, START 0008, SELECT+START 0009 (menu open at 4,406); the rear/front tap opened the menu at 4,651. L2/R2 and L3/R3 were not expected on a handheld with `free_camera=1`; the PS TV check stays in #328.
+- **Audio (D300, #313):** the owner: "sound was fine". Queue dry 6 and cut 7 times in 2.8 minutes, mostly around the menu at 4,500, 0 refused pushes; the previous build in the earlier log: 4 and 5 in 2.6 minutes.
+- **Suspend (D291, D301, #320):** the owner slept the Vita for about 30 s in play and woke it. The game carried on with no hang line and no long catch-up: 34 windows at 59.9 vblanks/s, 52 late vblanks in all, the worst 24 at 5,400 (the previous build's worst: 25 there). The log shows no window stretched by the sleep: Encore's suspend skip (G19) takes the slept vblanks out of the count.
+- **Pacing:** as the previous build's on the same route.
+- **Left in #328:** a first start with no data folder, the owner's Store copy read in place, and a PS TV with a DualShock.
+
+### D304. First start on hardware: an empty data folder gets its `save/` and the no-disc panel (#328, 2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("yes, you do it"). `runtime/autopilot/runs/vita/hw-1217/first-start.sh`: everything in `ux0:data/spyro` (25 entries: the disc images, saves, config, logs, shader cache) renamed into `ux0:data/spyro/hw-aside-1217/` (nothing deleted; `hw_ftp.py` refuses to rename the data folder itself, which is the tools' guard and stays), then develop 16257a4 (eboot SHA-1 cb2c4d46…) for 900 vblanks with `hw_run.sh`, then every entry renamed back. The data folder's listing afterwards was identical to the one before (`before.txt`, `after.txt`).
+- **Result:** the game made `save/` (empty, collected), logged and showed `NO DISC IMAGE FOUND` with the README's instructions (the .bin and .cue, a CloneCD .img, or the Store copy's EBOOT.PBP), waited out `frames=` and exited cleanly (render thread none, GPU quiet). Encore made its own `log/` (empty). Log `runtime/autopilot/runs/vita/hw-1217/first-start/spyro.log`.
+- **Not covered:** a data folder that doesn't exist at all (the top-level `sceIoMkdir`; the folder was emptied, not removed). The Store copy: no PS1 Classic of Spyro is installed under any `pspemu/PSP/GAME` on this Vita now, and the host has no `disc/psn/`, so #328 keeps it, with the PS TV pad check.
+
+### D305. Release hardware check on develop's code (16257a4): title, Artisans and Toasty in real time (2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("then you'll do a hardware test and get a pr into main"). develop has no code change since 16257a4 (`artifacts/vita/16257a4.vpk`, SHA-1 8720297f18da, eboot cb2c4d46…, installed at D303). `runtime/autopilot/runs/vita/release-1217/release-check.sh`: `REALTIME=1`, the owner's settings (`DEVICE_DEFAULTS=1`), VITA_IP 192.168.1.11, the Vita lock respected. Logs `logs/hw-rel1217-{title,art,toasty}/`. A first try of the script started no run (a `${pad:+PAD=...}` prefix is not an assignment in bash; fixed with `env`).
+- **Results:** all three reached `frames=` (rc 0), no hang line, the owner's files put back each time.
+
+  | route | windows | vblanks/s | late per 300 | pictures per 300 | audio dry / cut |
+  |---|---|---|---|---|---|
+  | title (`title.cfg`, 2,700) | 9 | 57.1 | 21.5 (30-37 in the five windows with a `shot_hd` picture, 0-1 in the others) | 296.2 | 6 / 7 |
+  | Artisans (pause-ws, 9,000) | 27 | 59.9 | 1.59 (D302: 1.56-1.70) | 298.7 | 6 / 7 |
+  | Toasty (o-toasty, 21,000) | 67 | 59.8 | 22.2 (D302 at `dd_free=1`: 26.4-28.0) | 289.4 | 8 / 9 |
+
+- **Chosen:** develop goes to `main` as it is. The title's late vblanks are the HD screenshots' (the route's own `shot_hd=1`), not the game's.

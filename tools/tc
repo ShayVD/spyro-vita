@@ -5,6 +5,24 @@
 #   tools/tc cmake --build build/linux32
 # TC_PORT=N also publishes container port N on the Mac's 127.0.0.1:N
 # (for spyro --serve N, decisions D22).
+#
+# Issue #317: the container's docker client holds the machine-wide Docker
+# queue (tools/docker/run.sh) for as long as it runs, so a command must never
+# keep it for ever. Two limits, both for a command only (a bare tools/tc, a
+# shell, has neither):
+#  - TC_TIMEOUT (seconds, default 7200; 0 for none): inside the container the
+#    command runs under `timeout -k 10 -v TC_TIMEOUT` (TERM, then KILL 10 s
+#    later; exit 124, or 137 after the KILL). A hung guest (qemu after a crash)
+#    ends there, its container with it, and the client lets the queue go.
+#    The transition sweep (tests/sweep, rows up to 3 h) needs a larger one.
+#  - TC_STALE (seconds, default 120; 0 for none): the container touches a
+#    heartbeat (build/.tc/hb.*, a counter, every 5 s) and a watcher on the Mac
+#    stops the client (TERM, KILL 10 s later) when the heartbeat stops while
+#    the client still runs: its container is gone but the client hangs (on
+#    2026-12-16 such a client held the queue 2 h 20 min and ignored TERM).
+#    The watcher counts its own 1 s polls, so a Mac asleep does not trip it;
+#    with no heartbeat at all (none written yet, or none visible) it does
+#    nothing. Its line on stderr says what it stopped.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 rel=${PWD#"$root"}
@@ -25,8 +43,11 @@ tty=()
 # executable (e_type EXEC or DYN, not a .so) without an execute bit gets it
 # back, with one line "restored execute bit: PATH" on stderr; with ctest, the
 # same for every path in its CTestTestfile.cmake add_test lines. Then the
-# command is exec'd as before (same PID, exit code and tty).
-xbit='x() {
+# heartbeat starts (issue #317, above) and the command is exec'd under timeout
+# (same PID, tty and signals; its exit code unless the limit ends it).
+# $1 is TC_TIMEOUT, $2 the heartbeat file ("" for none), then the command.
+xbit='t=$1 hb=$2; shift 2
+x() {
   case $1 in *.so | *.so.*) return 0 ;; esac
   [ -f "$1" ] && [ ! -x "$1" ] || return 0
   [ "$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d " \n")" = 7f454c46 ] || return 0
@@ -40,8 +61,52 @@ if [ "$1" = ctest ]; then
   d=.; p=; for a; do [ "$p" = --test-dir ] && d=$a; p=$a; done
   for a in $(find "$d" -name CTestTestfile.cmake -exec grep -h "^add_test" {} + 2>/dev/null | grep -o "\"[^\"]*\"" | tr -d "\"" | sort -u); do x "$a"; done
 fi
-exec "$@"'
+if [ -n "$hb" ]; then
+  (n=0; while [ -e "$hb" ]; do n=$((n + 1)); echo $n > "$hb" || :; sleep 5; done) </dev/null >/dev/null 2>&1 &
+fi
+case $t in "" | 0) exec "$@" ;; esac
+if [ -t 0 ]; then exec timeout --foreground -k 10 -v "$t" "$@"; fi
+exec timeout -k 10 -v "$t" "$@"'
+
+# The watcher (issue #317, above): $1 the client's PID (this script's, which
+# run.sh and queue.py exec into docker run), $2 the heartbeat file, $3 the
+# limit in polls. Exits when the client does, removing the heartbeat file
+# (which also ends the container's heartbeat loop if the container lives on).
+watch_client() {
+  set +e
+  local pid=$1 f=$2 stale=$3 v last= same=0 n
+  trap 'rm -f "$f"; exit 0' TERM HUP
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1 2>/dev/null
+    v=
+    read -r v < "$f" 2>/dev/null
+    [ -n "$v" ] || continue
+    if [ "$v" = "$last" ]; then same=$((same + 1)); else same=0; last=$v; fi
+    [ "$same" -ge "$stale" ] || continue
+    kill -0 "$pid" 2>/dev/null || break
+    echo "tools/tc: no heartbeat from the container for ${stale} s while its docker client (pid $pid) still runs; stopping the client so the Docker queue is free (issue #317, TC_STALE)" >&2
+    kill -TERM "$pid" 2>/dev/null
+    n=0
+    while kill -0 "$pid" 2>/dev/null && [ $n -lt 10 ]; do sleep 1 2>/dev/null; n=$((n + 1)); done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null
+      echo "tools/tc: the docker client (pid $pid) ignored TERM; sent KILL" >&2
+    fi
+    break
+  done
+  rm -f "$f"
+}
+
 cmd=("$@")
-[ $# -gt 0 ] && cmd=(sh -c "$xbit" tc "$@")
+if [ $# -gt 0 ]; then
+  hb= hbc=
+  stale=${TC_STALE:-120}
+  if [ "$stale" != 0 ] && mkdir -p "$root/build/.tc" 2>/dev/null &&
+     hb=$(mktemp "$root/build/.tc/hb.XXXXXX" 2>/dev/null); then
+    hbc=/work${hb#"$root"}
+    watch_client $$ "$hb" "$stale" </dev/null >/dev/null &
+  fi
+  cmd=(sh -c "$xbit" tc "${TC_TIMEOUT:-7200}" "$hbc" "$@")
+fi
 exec "$root/tools/docker/run.sh" --rm ${tty[@]+"${tty[@]}"} --security-opt seccomp=unconfined \
   "${mounts[@]}" -w "/work$rel" spyro-host ${cmd[@]+"${cmd[@]}"}

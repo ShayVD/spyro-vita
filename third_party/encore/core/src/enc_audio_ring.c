@@ -51,6 +51,23 @@ int enc_audio_ring_ppm(const EncAudioRing *r) {
   return (int)(r->drift * 1e6f + (r->drift < 0 ? -0.5f : 0.5f));
 }
 
+void enc_audio_ring_paced_config(EncAudioRingConfig *c, int rate, int latency_ms) {
+  /* spyro-vita's prime is 3840 frames at 44,100 (~87 ms), its low and max 3/5 and 441/256 of that. Less is not
+   * offered: its low point covers a pull and the routine late vblanks, and the model (audio_ring_test) runs dry
+   * below ~75 ms. */
+  long long base = (3840LL * rate + 22050) / 44100, p = (long long)latency_ms * rate / 1000;
+  if (p < base) p = base;
+  if (p > 7132) p = 7132;
+  memset(c, 0, sizeof *c);
+  c->frames = ENC_AUDIO_RING_MAX_FRAMES;
+  c->rate_control = 1;
+  c->prime = (unsigned)p;
+  c->low = (unsigned)(p * 3 / 5);
+  c->max = (unsigned)(p * 441 / 256);
+  c->window = 16384;
+  c->rise = 2.0f;
+}
+
 /* Back to prime frames: drop the oldest, start a new window. */
 static void trim(EncAudioRing *r, unsigned *rd, unsigned wr) {
   if (wr - *rd > r->cfg.prime) {

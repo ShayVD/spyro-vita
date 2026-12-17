@@ -4,7 +4,7 @@ spyro-vita took (its O2 to O4, D258, D262, D265, D267):
 
   1. p32_offset_check.py on the low-image build (x86-64) before the rewrite: the uses that skip the accessors fail;
   2. p32_offset_rewrite.py --apply: every load, store, compound and step rewritten (in ordinary text, a #define's
-     body, a whole macro's use), the token paste listed; the decomp's edits as a patch that applies with patch -p1, the
+     body, a whole macro's use, a store whose value is or ends in a system header's macro), the token paste listed; the decomp's edits as a patch that applies with patch -p1, the
      port's in place, no line moved;
   3. after the listed site is done by hand, p32_offset_check.py passes, and its mutant (an accessor removed) fails;
   4. the rewritten tree compiles for i686 to the same assembly as the original (the 32-bit builds don't change);
@@ -12,7 +12,8 @@ spyro-vita took (its O2 to O4, D258, D262, D265, D267):
      `(int)P32_GET(x)` P32_ENC by the textual pass; the result compiles there;
   6. p32_narrow_check.py lists the port's host address cut to 32 bits; --raw lists the slot read as a word, not the
      decoded one;
-  7. p32_decl_check.py: clean, and with a unit declaring a slot as a plain pointer, that name;
+  7. p32_decl_check.py: clean, and with a unit declaring a slot as a plain pointer, that name; with two generated
+     units the rewriter leaves out, it reads both;
   8. on macOS only: macho_syms.py's three edits on a Mach-O object (nm shows them, and a link proves the localised
      symbol is gone); asm_macho.py's output assembles and links, its data read back by C.
 
@@ -51,7 +52,7 @@ def ccdb(root, target, files, extra=()):
     b = os.path.join(root, "build-" + target[0].split("=")[1].split("-")[0])
     os.makedirs(b, exist_ok=True)
     flags = CLANG + target + ["-ffreestanding", "-std=gnu11", "-O1", "-include", os.path.join(P32_DIR, "lp64_p32.h"),
-                              "-I", os.path.join(root, "decomp", "include")] + list(extra)
+                              "-I", os.path.join(root, "decomp", "include"), "-I", os.path.join(root, "sys")] + list(extra)
     db = [{"directory": b, "file": f, "command": shlex.join(flags + ["-c", f, "-o", os.path.basename(f) + ".o"])}
           for f in files]
     with open(os.path.join(b, "compile_commands.json"), "w") as fh:
@@ -106,7 +107,9 @@ def main():
                      "P32_SET(g_Head , m);", "P32_ADD(m->m_Data , 4);", "P32_SUB(m->m_Data , 2);",
                      "*P32_POSTINC(m->m_Data)", "*P32_PREDEC(m->m_Data)", "P32_SET(m->m_Next , 0);",
                      "P32_GET(FIRST_MOBY)->m_Type", "P32_GET(SLOT_OF(Spare))->m_Flags", "P32_SET(m->m_List , g_Table);",
-                     "(*P32_GET(m->m_List))", "(int)P32_GET(g_Head)"):
+                     "(*P32_GET(m->m_List))", "(int)P32_GET(g_Head)",
+                     # a store whose value is, or ends in, a macro of a header the tool never edits (NULL)
+                     "P32_SET(m->m_Next , NIL);", "P32_SET(g_Head , n > 0 ? m : NIL);"):
             check(want in g, "game.c: " + want)
         check("((m)->P32_GET(m_Next)->m_Type)" in h or "(P32_GET((m)->m_Next)->m_Type)" in h,
               "game.h: NEXT_TYPE's body rewritten once")
@@ -129,8 +132,10 @@ def main():
         f32 = CLANG + ["--target=i686-linux-gnu", "-ffreestanding", "-std=gnu11", "-O1", "-include",
                        os.path.join(P32_DIR, "lp64_p32.h")]
         for f in ("decomp/src/game.c", "src/port.c"):
-            ra = asm(f32 + ["-I", os.path.join(root, "decomp", "include")], os.path.join(root, f))
-            rb = asm(f32 + ["-I", os.path.join(orig, "decomp", "include")], os.path.join(orig, f))
+            ra = asm(f32 + ["-I", os.path.join(root, "decomp", "include"), "-I", os.path.join(root, "sys")],
+                     os.path.join(root, f))
+            rb = asm(f32 + ["-I", os.path.join(orig, "decomp", "include"), "-I", os.path.join(orig, "sys")],
+                     os.path.join(orig, f))
             check(ra[0] == 0 and rb[0] == 0 and ra[1] == rb[1], f"i686: {f} the same assembly before and after")
 
         # 5. the casts, on the offset-model build
@@ -169,6 +174,14 @@ def main():
         r = tool("p32_decl_check.py", bbad, "--root", root)
         check(r.returncode == 1 and re.search(r"^g_Spare$", r.stdout, re.M) is not None,
               "p32_decl_check.py names a slot declared as a pointer elsewhere")
+        # generated units (a /gen/ path): the rewriter leaves them out, the declaration check reads every one
+        gen = [os.path.join(root, "gen", f) for f in ("gen_a.c", "gen_b.c")]
+        bgen, _ = ccdb(root, A64, units + gen)
+        r = tool("p32_decl_check.py", bgen, "--root", root)
+        print(r.stdout, end="")
+        print(r.stderr[-600:], end="")
+        check(r.returncode == 0 and "units: 4," in r.stdout and "slot/pointer mismatches: 0" in r.stdout,
+              "p32_decl_check.py reads two generated units past the rewriter's")
 
         # 8. Mach-O
         if platform.system() == "Darwin":

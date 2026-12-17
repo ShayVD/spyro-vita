@@ -76,7 +76,7 @@ static void on_event(const EncEvent *ev, void *user) {
  * devices driven from the script side. */
 static void lifecycle_checks(void) {
   static int16_t pcm[2 * 4410];
-  EncAudioConfig ac = {44100, 2, 200};
+  EncAudioConfig ac = {44100, 2, 200, 0};
   EncEvent ev;
   EncMotion m = {{0.0f, 0.0f, 1.0f}, {0.5f, 0.0f, -0.25f}, 0}, mg;
   EncTextConfig tc = {"Name", "Spyro", 0, ENC_TEXT_PLAIN};
@@ -93,13 +93,15 @@ static void lifecycle_checks(void) {
   dt = enc_time_us() - t0;
   CHECK("suspend: the clock stands still", dt < 1000);
   CHECK("suspend: the vblank count stands still", enc_vblank_count() - v0 <= 1);
+  CHECK("suspend: and so does the peek", enc_vblank_peek() - v0 <= 1);
   CHECK("suspend: the speaker stops (the queue keeps its audio)", enc_audio_queued() >= 4410 - 441 - 64);
   enc_host_resume();
   CHECK("resume: the queued audio is dropped", enc_audio_queued() == 0);
   enc_sleep_us(20000);
   dt = enc_time_us() - t0;
   CHECK("resume: the clock goes on from where it stopped", dt >= 19000 && dt < 120000);
-  CHECK("resume: so does the vblank count", enc_vblank_count() - v0 < 8);
+  CHECK("resume: so does the vblank count, counted before the poll", enc_vblank_count() - v0 < 8);
+  CHECK("resume: and the peek", enc_vblank_peek() - v0 < 8);
   enc_input_poll();
   CHECK("events: SUSPEND, then RESUME with its length",
         enc_event_poll(&ev) == 1 && ev.type == ENC_EVENT_SUSPEND && enc_event_poll(&ev) == 1 &&
@@ -149,7 +151,7 @@ static void host_checks(void) {
   static int16_t pcm[2 * 4410];
   EncVideoConfig vc = {320, 240, 60, ENC_ASPECT_4_3, 0, 0, ENC_GFX_NONE, 0, 0};
   EncFrame fr = {px, 320, 240, 320 * 4, ENC_PIX_XRGB8888};
-  EncAudioConfig ac = {44100, 2, 100};
+  EncAudioConfig ac = {44100, 2, 100, 0};
   EncPad set = {ENC_BTN_SOUTH | ENC_BTN_START, 1000, -2000, 0, 0, 0, 255, 1}, got;
   EncTouch t = {7, 0.25f, 0.75f}, tg[2];
   const uint32_t *disp;
@@ -182,11 +184,40 @@ static void host_checks(void) {
   CHECK("touch: the scripted point", enc_touch_read(ENC_TOUCH_REAR, tg, 2) == 1 && tg[0].id == 7 && tg[0].x == 0.25f);
   CHECK("touch: none on the front", enc_touch_read(ENC_TOUCH_FRONT, tg, 2) == 0);
 
-  CHECK("audio open", enc_audio_open(&ac) == ENC_OK);
-  CHECK("audio takes 100 ms", enc_audio_push(pcm, 4410) == 4410);
-  enc_sleep_us(250000);
-  CHECK("the speaker played it all", enc_audio_queued() == 0 && enc_host_audio_played() == 4410);
-  enc_audio_close();
+  {
+    EncAudioStats st0, st;
+    int took;
+    CHECK("audio stats before open", enc_audio_stats(&st0) == ENC_ERR_STATE);
+    CHECK("audio open", enc_audio_open(&ac) == ENC_OK);
+    CHECK("audio stats of nothing", enc_audio_stats(NULL) == ENC_ERR_ARG);
+    CHECK("audio stats", enc_audio_stats(&st0) == ENC_OK && st0.paced == 0);
+    CHECK("audio takes 100 ms", enc_audio_push(pcm, 4410) == 4410);
+    enc_sleep_us(250000);
+    CHECK("the speaker played it all", enc_audio_queued() == 0 && enc_host_audio_played() == 4410);
+    CHECK("audio stats: grains, an underrun, nothing refused",
+          enc_audio_stats(&st) == ENC_OK && st.grains > st0.grains && st.underruns == st0.underruns + 1 &&
+              st.silent > st0.silent && st.refused == st0.refused && st.level_sum > st0.level_sum);
+    took = enc_audio_push(pcm, 4410) + enc_audio_push(pcm, 4410); /* a 100 ms queue holds 9076 */
+    took += enc_audio_push(pcm, 4410);
+    CHECK("audio: a push that does not fit is counted",
+          took > 8820 && took < 3 * 4410 && enc_audio_stats(&st) == ENC_OK && st.refused == st0.refused + 1 &&
+              st.refused_frames == st0.refused_frames + (unsigned)(3 * 4410 - took));
+    enc_audio_close();
+    CHECK("audio stats after close", enc_audio_stats(&st) == ENC_ERR_STATE);
+  }
+  { /* paced (G18): the host's speaker runs on the vblank's clock, so it plays the queue as it is */
+    EncAudioConfig pc = ac;
+    EncAudioStats st0, st;
+    pc.paced = 1;
+    CHECK("paced audio open", enc_audio_open(&pc) == ENC_OK);
+    CHECK("paced audio: counts run on across a reopen", enc_audio_stats(&st0) == ENC_OK && st0.refused >= 1);
+    CHECK("paced audio takes 100 ms", enc_audio_push(pcm, 4410) == 4410);
+    enc_sleep_us(250000);
+    CHECK("paced audio: played as pushed", enc_audio_queued() == 0 && enc_host_audio_played() == 4410 &&
+                                               enc_audio_stats(&st) == ENC_OK && st.paced == 0 &&
+                                               st.refused == st0.refused && st.grains > st0.grains);
+    enc_audio_close();
+  }
 
   disc_checks();
   lifecycle_checks();

@@ -117,6 +117,78 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         }
       },
       "owner_yes": "Yes, run #259"
+    },
+    {
+      "target": "vita",
+      "date": "2026-12-16",
+      "vpk": "runtime/autopilot/artifacts/vita/210da0c.vpk",
+      "sha1": "88f12d81536b4a8a53b9cefbb4a2747f79e03b6a",
+      "eboot_sha1": "afafb8c5e8804a9f76a3be45836421fecbee7b7c",
+      "commit": "210da0c",
+      "runs": "hw10a1, hw10a2, hw10t, hw10k, hw10h (runtime/autopilot/hw-session10.sh, hw-session10b.sh)",
+      "fps": {
+        "artisans_6600_7800_pics_per_s": 59.6,
+        "artisans_late_per_300": 0
+      },
+      "result": "D290: Artisans clamped among several 971->471, game 12.33->11.70 ms; boot/pad via Encore ok; audio 0 pushes lost, 0 dry in 18000 vblanks; Dark Hollow hedges, SELECT+START, crackle left to the owner",
+      "owner_yes": "yes, run the Vita checks on develop's build"
+    },
+    {
+      "target": "vita",
+      "date": "2026-12-16",
+      "vpk": "runtime/autopilot/artifacts/vita/1f9b635.vpk",
+      "sha1": "870ba7e1aaa4",
+      "eboot_sha1": "b8b9d6ca552c258153f8114e5e41ff41ea60cd48",
+      "commit": "1f9b635",
+      "runs": "put-eboot only (logs/hw-put-1f9b635/), no routes; run by the parent session local_a25042ef",
+      "fps": null,
+      "result": "develop 1f9b635 (1237509 + #317, tools only) installed as the Vita eboot: READBACK IDENTICAL; sce_sys unchanged; lock released",
+      "owner_yes": "put the latest version on the vita (typed in the parent session, ~21:20Z)"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": 323,
+      "vpk": "artifacts/vita/1f9b635.vpk",
+      "sha1": "870ba7e1aaa4",
+      "routes": "pause-ws x4, o-toasty x4 (dd_free 1,0,0,1)",
+      "logs": "logs/hw-f271*",
+      "yes": "vita is free for testing if you need it",
+      "result": "D302"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "320/328",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "eboot_sha1": "cb2c4d465f4501e1f902b1d47dda2dcd66489a24",
+      "put": "READBACK IDENTICAL",
+      "logs": "logs/hw-put-16257a4",
+      "yes": "yes install it",
+      "note": "config.txt + stats=2, original kept as config.txt.before-16257a4"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "320/328",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "logs": "logs/hw-owner-16257a4-1217b",
+      "yes": "yes install it",
+      "result": "D303: pad, audio, suspend pass; config restored"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": 328,
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "logs": "runtime/autopilot/runs/vita/hw-1217/first-start",
+      "yes": "yes, you do it",
+      "result": "D304: first start pass; owner files restored, listing identical"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "release",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "routes": "title, pause-ws, o-toasty (REALTIME=1, owner settings)",
+      "logs": "logs/hw-rel1217-*",
+      "yes": "then you will do a hardware test and get a pr into main",
+      "result": "D305: all rc 0, no hangs"
     }
   ],
   "perf_candidates": [
@@ -230,6 +302,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "target": "vita",
       "ab": "runs/vita/issue-259-2/hw/hw-session-259-2.sh: Artisans owner60 virtual vblanks vc_fast_rec 1,7,3,5,7,1,5,3 at MAX 400; Toasty real time 1 then 7; win = game ms below mode 1 by more than the two mode-1 runs spread",
       "result": "2026-11-27 hw (logs/hw-ap24*, runs/vita/issue-259-2/hw/RESULTS.md): Artisans 6600-7800 game ms mode 1 12.33/12.33, 3 11.85 (-0.48), 5 12.06 (-0.28), 7 11.71 (-0.62; heaviest window -0.79); spread 0.00. Toasty real time 1 vs 7: late per 300 8.78 vs 5.89, lod x1.00 vs x1.5 in 12000-12600 (one run each). Short of the 0.9 ms for 2x; default change is the owner's call."
+    },
+    {
+      "title": "Hardware check of #285 (held-level ring for every mixer)",
+      "expected": "no silent grains, no pushes that did not fit, no dry counts outside loads over minutes of play; mixer=3 and mixer=1",
+      "issue": 315,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "minutes of play without loads, read the audio N: lines; owner listens for crackle"
     }
   ],
   "owner_decisions": [
@@ -299,7 +380,34 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "open"
     },
     "2026-11-26: #251 split into step 1 (#251) and #283-#288 (one area per PR, chained); #272 design split out as #282 (#272 depends on it). #264, #276, #279, #280, #281 run in their own sessions (pc-menu-279, pc-load-280, offset-vc-281, ps4-image-264, encore-zsh-276): left without a phase label so pick never takes them.",
-    "2026-11-27 08:40: owner: wait for the remaining work (#283 gate, #259 attempt 2) to finish, dispatch nothing new, then stop the loop, run the retro (Encore draft PR) and open the release PR to main."
+    "2026-11-27 08:40: owner: wait for the remaining work (#283 gate, #259 attempt 2) to finish, dispatch nothing new, then stop the loop, run the retro (Encore draft PR) and open the release PR to main.",
+    {
+      "question": "#309 Vita analog sticks: SDL curve or Encore linear",
+      "default_taken": "SDL2 2.32 curve kept in pad.c (#284)",
+      "switch": "none (today's behaviour)",
+      "issue": 309
+    },
+    {
+      "issue": 315,
+      "date": "2026-12-16",
+      "decision": "no crackling on hardware (D290's session build)",
+      "owner_words": "sound is fine, no crackling",
+      "switch": null
+    },
+    {
+      "issue": 308,
+      "date": "2026-12-16",
+      "decision": "Encore side in its own session (PR to ShayVD/encore main); spyro-vita side here after it merges",
+      "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
+      "switch": null
+    },
+    {
+      "issue": 313,
+      "date": "2026-12-16",
+      "decision": "as #308",
+      "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
+      "switch": null
+    }
   ],
   "attempts": {
     "161": 1,
@@ -381,6 +489,12 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "head": "a6cf0ac3452fc638bfe1225b2dbef04c0cfd7a7d",
       "opened": "2026-11-27",
       "merged_at": null
+    },
+    {
+      "branch": "release/phase8-balloon-fix-d283",
+      "commit": "5ffb8bac28ebf23bf0b1b71cfe4d7c5c69cafc35",
+      "pr": 305,
+      "merged_at": "2026-12-14T17:25:21Z"
     }
   ]
 }
@@ -640,3 +754,41 @@ continue.
 - 2026-11-27T15:52Z hw: the owner asked for the newest game on the Vita; put-eboot of develop 4c8ab8b (VPK 2e5669d874c1, eboot b2fa484aa22a, read back identical; sce_sys unchanged). No route run.
 - 2026-11-27T20:05Z hw: the owner asked for the fixed build on the Vita; put-eboot of develop 5ca2261 (#301 merged; VPK 8179f9ddcabc, eboot 52f2edc4798f, read back identical; LiveArea left as installed). No route run.
 - 2026-12-14T10:40Z hw: owner "when vita is free ... you install and test what you need". Balloon crash route (D283) on the Vita at 192.168.1.11: 5ca2261 crashed at vblank 7812 in the ride (logs/hw-balloon-base, dump); develop e81d4b7 reached Peace Keepers (8514) and frames=8800 (logs/hw-balloon-fix). e81d4b7 installed (eboot 7ddd7c8aa160, read back identical). The first run to the new IP uploaded the whole app, so sce_sys is now the committed assets/livearea art.
+- 2026-12-15T23:40Z shared 5, vita 8: resumed (env.sh refreshed from template, env-check ok); #302 labelled phase-8 p1 fix, scoped (Files/Done when/Notes), earlier session's WIP saved to runs/issue-302-prior and that session stood down; #276 closed (done in Encore aee773f); dispatched #302, #284; Vita3K: none
+- 2026-12-16T03:20Z shared 5, vita 8: merged #284 (D286; decisions-4.md started); filed #307, #308 (needs-owner), #309 (needs-owner, SDL stick curve kept); Vita3K now uses Cubeb audio (V3K_CONFIG) after CoreAudio crashes on every run; #302 still working
+- 2026-12-16T06:20Z shared 5, vita 8: #302 incomplete-but-useful (6273 -> 2990 clamped among several, same answers PASS) gating with intent to merge; follow-ups #310 (p1, renderers name projections), #311 (route H to the fairy + Vita3K twin), #312 (depths 4x apart); #307 and #285 done, gating (gates queued behind #302 on the locks); filed #313 (Encore G18, needs-owner), #314 (SDL audio cleanup), #315 (hardware check, needs-owner, queued in perf_candidates; no config.hw_routes so no hw key)
+- 2026-12-16T07:30Z shared 5, vita 8: merged #307 (D287); #302 gate scripted PASS (tests 2978 s), its Vita build and routes pending; #285 gate queued; kb hits recorded for #307, #302, #285 (from their reports)
+- 2026-12-16T07:50Z shared 5, vita 8: merged #285 (D288); #302 Vita build and routes running
+- 2026-12-16T08:30Z shared 5, vita 8: merged #302 (D289; part one, 6273 -> 2990 on route H, 685 Vita3K shots identical); #310-#312 unblocked
+- 2026-12-16T11:25Z hardware session 10 (owner's yes): develop 210da0c, D290; dispatch resumed
+- 2026-12-16T12:00Z owner (relayed): #315 closed, no crackling; #309 closed, SDL curve kept; #308/#313 blocked on Encore PRs from their own sessions, then vendor Encore and finish here
+- 2026-12-16T13:00Z merged #314 (a line under D288); CLAUDE.md's Audio and CD line still says SDL2 audio on the Vita (the edit was refused by the permission check: left for the owner)
+- 2026-12-16T15:10Z #311 reported (route H to the fairy, Vita3K dark-hollow twin); gate running; filed #316 (--moby-dump segfault), #317 (tools/tc queue held after a guest crash), #318 (talk-end 713 invalid projections near, after #310)
+- 2026-12-16T15:30Z merged #286 (D291); filed #319 (Encore G19, blocked), #320 (hw suspend/resume, needs-owner), #321 (vita.h comment)
+- 2026-12-16T19:15Z #295 and #317 reported, gating; #311 re-gate (timeout 7200) running; #317's first gate failed on its own crash-test core files in the worktree (removed, re-gated); filed #322 (sweep TC_TIMEOUT + host-build docs, after #317)
+- 2026-12-16T19:40Z merged #311 (D292); dark-hollow route baseline: runs/vita/issue-311-1/dark-hollow (develop 210da0c)
+- 2026-12-16T19:55Z #319: Encore session started (owner's yes in the parent session); keep blocked until its Encore PR merges, then vendor + vblank.c here
+- 2026-12-16T20:10Z merged #295 (D293); filed #323 (hw A/B dd_free, needs-owner)
+- 2026-12-16T20:30Z merged #317 (D294). From now on run the sweep as tools/tc env TC_TIMEOUT=14400 ... (or TC_TIMEOUT=14400 tools/tc ...) until #322 lands
+- 2026-12-16T20:50Z #322 reported, gating; brief-common-r14.md's sweep line now TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ...; after #322 merges, apply runs/vita/issue-322-1/whole-game-host-sweep.patch on develop (docs/whole-game-host.md:213)
+- 2026-12-16T21:00Z Encore #163/#164/#165 merged (main c51130f); #308/#313/#319 unblocked: #308 also moves the Encore pin d265f963 -> c51130f (after #297), then #313 and #319. Parent session is building develop in MAIN for a --put-eboot (owner's yes there)
+- 2026-12-16T21:25Z hardware (parent session, owner's yes there): develop 1f9b635 put on the Vita (--put-eboot, eboot b8b9d6ca, READBACK IDENTICAL, logs/hw-put-1f9b635/); no routes
+- 2026-12-16T21:45Z merged #297 (D295); filed #324 (Encore vendor.sh, blocked)
+- 2026-12-16T22:00Z merged #322 (documents D294); whole-game-host.md sweep line fixed; sweep command: TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure
+- 2026-12-16T22:05Z dispatched #316; closed #321 (folded into #319, which now lists vita.h)
+- 2026-12-16T22:30Z merged #310 (D296; route H clamped among several 2,990 -> 264); filed #325
+- 2026-12-16T23:30Z merged #316 (trace.c moby dump in a dragon talk; no decision)
+- 2026-12-17T01:20Z merged #287 (D297); filed #326 (Encore G20, blocked), #327 (vita_data_dir cleanup, after #319), #328 (hw first start/Store PBP/pad, needs-owner)
+- 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
+- 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)
+- 2026-12-17T02:20Z merged #318 (D299); filed #329 (SpyroShadow/DragonRing naming, after #325)
+- 2026-12-17T02:30Z #259 now depends on #272 (its remaining ~0.3 ms is the core-2 helper); dispatched #272 (D270 steps 2-4)
+- 2026-12-17T11:00Z merged #313 (D300); filed #330 (Encore G21, blocked); hw listen added to #328; #288 commented (audio clear at RESUME now Encore's). Gates waited ~6.8 h for a test slot behind #272's same-answers script (asked the worker to take one testlock per run)
+- 2026-12-17T12:10Z owner (in this conversation): "vita is free for testing if you need it". Started #323's unattended A/B (dd_free 1,0,0,1 on pause-ws and o-toasty, REALTIME=1) on artifacts/vita/1f9b635.vpk (sha1 870ba7e1aaa4, already installed, has D293's key), VITA_IP=192.168.1.11, Vita lock respected; runs/vita/issue-323-1/, logs/hw-f271*. #320 and #328 need the owner's hands: asked.
+- 2026-12-17T13:35Z merged #319 (D301); #323 hw A/B finished 13:05 (8 runs rc=0); owner chose the hands-on session after it, with first start + Store copy
+- 2026-12-17T14:20Z D303: owner's hand-played run on develop 16257a4 (installed, readback identical): pad, audio ("sound was fine"), suspend ~30 s pass; closed #320; #328 keeps first start, Store copy, PS TV. Owner's config.txt restored (stats=2 removed).
+- 2026-12-17T14:35Z tick: #272 worker bisecting its Si polygon (testlock); #327 next (unblocked by #319) but held: another session's container busy (salsaas-arq-worker-1 ~108% CPU), so one worker at a time; disk 14 GB free
+- 2026-12-17T14:25Z D304: first start on hw (emptied data folder) pass, owner files restored (identical listing). #328 needs-owner: Store PBP not on the Vita or host; PS TV pad.
+- 2026-12-17T15:00Z #272 attempt 1 incomplete (reports/272-1.md): helper answers identical across modes, but route Si differs from develop by 1 polygon in every mode (layout-dependent read in pre-#272 vcache code) -> filed #331 (blocks #272); branch perf/272-... and worktree spyro-vita-issue-272 kept for attempt 2 (+ perfcount patch)
+- 2026-12-17T15:10Z worker on #331 (branch fix/331-vertex-cache-a-layout-dependent-read, brief-common-r15 + brief-331); #327 still held (one worker while a foreign container is busy)
+- 2026-12-17T16:40Z #331 attempt 1 incomplete (reports/331-1.md, stopped on the owner's wrap-up): not an uninit local in platform_common; trace binaries built (worktree spyro-vita-issue-331, gitignored build/) for attempt 2. Owner: finish up, stop the loop, then a hardware test and a PR to main. Loop stopped.

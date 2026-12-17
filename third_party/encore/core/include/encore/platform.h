@@ -10,7 +10,8 @@
  *   - Calls return ENC_OK (0) or a negative EncError; nothing else is an error. A call a target cannot do returns
  *     ENC_ERR_UNSUPPORTED and the game carries on (enc_platform_info()->caps says which up front).
  *   - Call enc_platform_init first and enc_platform_shutdown last, from the main thread. Video and input calls
- *     come from one thread (the game's); audio pushes from one thread; the rest are thread-safe.
+ *     and enc_vblank_count come from one thread (the game's); audio pushes from one thread; the rest are
+ *     thread-safe (enc_vblank_peek is the vblank count for any other thread).
  *   - No call allocates per frame. No call blocks unless its comment says so.
  *   - Struct fields and parameters that take an enum's values are int: the layout must not depend on
  *     -fshort-enums (kh1-vita builds the runtime with it, most builds do not).
@@ -31,7 +32,7 @@
 extern "C" {
 #endif
 
-#define ENC_PLATFORM_API 2 /* bumped on any change that breaks a backend or a caller (docs/versioning.md) */
+#define ENC_PLATFORM_API 4 /* bumped on any change that breaks a backend or a caller (docs/versioning.md) */
 
 typedef enum {
   ENC_OK = 0,
@@ -106,7 +107,8 @@ void enc_log_flush(void); /* before anything that may crash: a crash loses what 
  *
  * Across a suspend (rules every backend keeps, checked by the host's conformance run):
  *   - enc_time_us and enc_vblank_count stand still from SUSPEND to RESUME: the time spent suspended is not counted,
- *     so a catch-up loop does not run the missed vblanks. RESUME's suspended_us says how long it was (0: unknown).
+ *     so a catch-up loop does not run the missed vblanks, whether the game counts or polls first after the wake.
+ *     RESUME's suspended_us says how long it was (0: unknown).
  *   - audio: the device is paused at SUSPEND; at RESUME whatever was queued is dropped (enc_audio_queued() reads 0)
  *     and the device plays on. Focus changes leave audio alone: the game mutes or pauses if it wants to. */
 typedef enum {
@@ -315,8 +317,16 @@ typedef struct {
   int rate;           /* the game's rate (44100, 48000, 22050 ...): the backend resamples to the device's */
   int channels;       /* 1 or 2 */
   int latency_ms;     /* what the backend should keep queued, about (0 = its default) */
+  /* 0: the game paces itself on enc_audio_queued (it mixes until enough is queued). 1: the game is paced by another
+   * clock, the vblank (it pushes a vblank's worth each vblank and never waits), so where the device plays by a clock
+   * of its own the backend corrects the difference in what it plays: the Vita runs its ring at the held level
+   * (encore/audio_ring.h, rate_control 1; low, prime and max from latency_ms by enc_audio_ring_paced_config: 0, or
+   * anything under ~87 ms, is spyro-vita's ~87 ms), which a plain queue would run dry ~45 s after the last load. The game's samples do not
+   * change. The host's speaker runs on the vblank's own clock and needs nothing; the PC does not correct it yet. */
+  int paced;
 } EncAudioConfig;
 
+/* ENC_ERR_UNSUPPORTED on a reopen at another rate, or (Vita) in the other paced mode: the first open sets them. */
 int enc_audio_open(const EncAudioConfig *cfg);
 /* Queues interleaved signed 16-bit frames: the frames taken (>= 0; fewer than given when the queue is full, never
  * blocking). */
@@ -324,6 +334,25 @@ int enc_audio_push(const int16_t *pcm, int frames);
 int enc_audio_queued(void);         /* frames queued and not yet played (the game's pacing reads it) */
 int enc_audio_set_volume(int percent);
 void enc_audio_close(void);
+
+/* The queue's counts, for a game's audio log line. They run on from the first open for the life of the app (a close
+ * or reopen does not reset them): diff two reads. Read from the device's thread without a lock, so only about
+ * right within a grain. A backend leaves 0 what it does not track. */
+typedef struct {
+  int paced;              /* 1 when the backend runs the held level (then low, play_ppm and clock_ppm mean something) */
+  unsigned refused;       /* enc_audio_push calls the queue had no room for (all or part) */
+  unsigned refused_frames;/* the frames they did not take */
+  unsigned underruns;     /* times the queue ran out */
+  unsigned grains;        /* buffers handed to the device */
+  unsigned silent;        /* of them, those with any silence in them */
+  unsigned trims;         /* held level: times it dropped the oldest back to its level (a catch-up, a load's end) */
+  unsigned trimmed;       /* held level: the frames dropped so */
+  unsigned long long level_sum; /* frames queued, summed at each grain: (level_sum diff) / (grains diff) is the mean */
+  int low;                /* held level: the low point now (frames) */
+  int play_ppm;           /* held level: the rate it plays at, parts per million from 1 */
+  int clock_ppm;          /* held level: the clocks' ratio it has measured, parts per million from 1 */
+} EncAudioStats;
+int enc_audio_stats(EncAudioStats *stats); /* ENC_ERR_STATE when not open */
 
 /* ---- files and disc ------------------------------------------------------------------------------------------- */
 
@@ -352,8 +381,13 @@ void enc_disc_close(EncDisc *disc);
 uint64_t enc_time_us(void);         /* monotonic, from an arbitrary start */
 void enc_sleep_us(uint64_t us);
 /* The source's vblank (EncVideoConfig.refresh_hz, 60 before a video open): the count since init, and a wait for the
- * next one. On a display with the same rate it is the display's; otherwise it is timed. */
+ * next one. On a display with the same rate it is the display's; otherwise it is timed. enc_vblank_count is the game
+ * thread's (a backend may update its own state in it: the Vita widens the display's 16-bit counter and takes a wake
+ * there); enc_vblank_peek is the same count for any other thread (a render thread showing a frame at its vblank): it
+ * changes nothing, stands still across a suspend as the count does, and is never ahead of what enc_vblank_count
+ * would return at that moment. It assumes the game thread counts at least once every 65,536 vblanks (18 minutes). */
 uint64_t enc_vblank_count(void);
+uint64_t enc_vblank_peek(void);
 int enc_vblank_wait(void);
 
 /* ---- threads and coroutines ----------------------------------------------------------------------------------- */

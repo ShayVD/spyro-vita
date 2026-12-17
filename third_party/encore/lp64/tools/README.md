@@ -39,14 +39,17 @@ Changed from spyro-vita's (`tools/ps4/p32_offset_*.py`, `p32_decl_check.py`, `p3
   qualifiers first (`__uptr __ptr32 Moby *`), which spyro's suffix test missed (the kit's test found it);
 - a slot read *inside* a token-paste macro's expression (`#define F(n) (g_##n->m_X)`) is listed instead of the whole
   macro use being wrapped (`P32_GET(F(a))`, a compile error): the whole-use check spyro ran for casts only now runs
-  for slots too, and a pasted whole name (`#define S(n) g_##n`) is still wrapped (the kit's test found it);
+  for slots too, and a pasted whole name (`#define S(n) g_##n`) is still wrapped (the kit's test found it); a site
+  that ends in a macro of a header the tool doesn't edit (`x = NULL`) is wrapped as spyro's was (spyro-vita's
+  re-vendor found 17 such stores listed: its D279);
 - `p32_decl_check.py` takes Apple clang's `union (unnamed at ...)` as well as clang 19's `unnamed union at`;
 - `asm_macho.py`: any `.L` local label (spyro's was `.Ls1` only).
 
 **Test:** `test/offset_tools_test.py` on a stand-in decomp and port (`test/offset_fixture/`): the check fails before,
-the rewrite (a patch that applies, no line moved, the token paste listed), the check passes after and fails its
+the rewrite (a patch that applies, no line moved, the token paste listed, `x = NIL` from a stand-in system
+header wrapped), the check passes after and fails its
 mutant, i686 assembly unchanged, the casts pass on aarch64, the narrowing and raw reads listed, the declaration
-mismatch found; on macOS `macho_syms.py`'s edits (nm and a link) and `asm_macho.py`'s output assembled and read back.
+mismatch found, two generated units read; on macOS `macho_syms.py`'s edits (nm and a link) and `asm_macho.py`'s output assembled and read back.
 `CLANG=cc` on a Mac, clang 19 in the lp64 image.
 
 ## A host-only list

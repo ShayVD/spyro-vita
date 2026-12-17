@@ -1,4 +1,5 @@
 /* PS Vita entry point (docs/vita-testing.md, decisions D25-D26).
+ * The folders come from Encore's enc_path (ENC_DIR_DATA, ENC_DIR_SAVE; #287):
  *
  *   ux0:data/spyro/            the user's own disc: its image (.bin + .cue,
  *                              or .img; read directly, D60), or the files
@@ -122,8 +123,9 @@
  *                       for its mix; 0 the game thread, as before. 3
  *                       (default, D88): the native mix on that thread (D84:
  *                       SPU RAM decoded to PCM once, NEON, XA decoded on the
- *                       read-ahead thread, sceAudioOut instead of SDL2's
- *                       audio; the same samples); 4: 3 in lockstep
+ *                       read-ahead thread; the same samples); 4: 3 in
+ *                       lockstep. Every mixer's sound goes through Encore's
+ *                       held-level ring to sceAudioOut (D288)
  *       render_thread=0 GL on the game thread, as before D63 (default 1:
  *                       with gpu=1, every GL call on a render thread of its
  *                       own on core 2, the game thread on core 0; D68)
@@ -341,6 +343,12 @@
  *                       draw keeps under LOD_BUDGET_60, 48 KB of primitives,
  *                       as the default was until #212 (D175); dd_budget=N
  *                       (2-1024): under N KB
+ *       dd_free=0       with a 60 Hz budget, a draw over it holds the
+ *                       longer distance back as before #271. The default,
+ *                       1, still lets the scale grow while each draw writes
+ *                       no more bytes and vertex-cache records than the
+ *                       last 1x draw, and backs off as soon as it writes
+ *                       more (the owner's decision of 2026-11-26; lod.c)
  *       tex_cache=0     with gpu=1, sample textures from VRAM with the
  *                       palette lookup per pixel instead of the decoded
  *                       atlas (default 1; the same pixels; D41)
@@ -393,6 +401,8 @@
 #include "../../game/cheats_port.h"
 #include "../../game/present.h" /* port_present_pres_join (D126) */
 #include "../../game/lod.h"     /* dd_budget= (D175, #185) */
+#include "encore/platform.h"
+#include "vpk_log.h"
 /* lod_time.c: dd_budget=auto (#212) */
 void vita_lod_time_set_auto(int on);
 void vita_lod_time_init(void);
@@ -418,7 +428,13 @@ void vita_lod_time_init(void);
 int _newlib_heap_size_user = 128 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
-VitaOpts g_vita_opts = {.disc_dir = VITA_DATA_DIR, .stats = 1, .filter = 1, .realtime = 1,
+/* the data folder and its save/ through Encore's enc_path (paths_init, #287);
+ * log.c, audio.c, gpu_gl.c and savestate_vita.c declare them too */
+const char *vita_data_dir(void);
+const char *vita_save_dir(void);
+
+/* disc_dir: the data folder, set in main from enc_path (#287) */
+VitaOpts g_vita_opts = {.stats = 1, .filter = 1, .realtime = 1,
                         .gpu = 1, .gpu_readback = 1, .gpu_time = 0, .widescreen = 1, .interp = 4 /* D150 */,
                         .persp = 1, .subpixel = 1, .wobble = 0, /* #177: PSX WOBBLE off, the fix on */
                         .interp_budget = 1, .mixer = 3, .tex_cache = 1, .analog = 1,
@@ -475,11 +491,12 @@ static void shacc_free(void *p) { vglFree(p); }
 static int s_shacc_code;
 
 static int shader_compiler(void) {
-  static const char *const paths[3] = {"ur0:data/libshacccg.suprx",
-                                       "ur0:data/external/libshacccg.suprx",
-                                       VITA_DATA_DIR "/libshacccg.suprx"};
+  char own[160];
+  const char *const paths[3] = {"ur0:data/libshacccg.suprx", "ur0:data/external/libshacccg.suprx",
+                                own};
   int first = g_vita_opts.shacc_ur0 ? 0 : 2, i, r;
   int stat_code[2] = {0, 0};
+  snprintf(own, sizeof own, "%s/libshacccg.suprx", vita_data_dir());
   if (!g_vita_opts.shacc_ur0)
     vita_log("gpu: shacc_ur0=0: ur0:data counts as unreadable (a test of D163)");
   for (i = first; i < 2; i++) {
@@ -578,7 +595,9 @@ static void read_config(void) {
   int *const switches[3] = {&g_vita_opts.render_thread, &g_vita_opts.xa_ahead,
                             &g_vita_opts.gpu_opaque};
   int switch_line[3] = {0, 0, 0};
-  FILE *f = fopen(VITA_DATA_DIR "/config.txt", "r");
+  FILE *f;
+  snprintf(line, sizeof line, "%s/config.txt", vita_data_dir());
+  f = fopen(line, "r");
   if (!f)
     return;
   while (fgets(line, sizeof line, f)) {
@@ -768,6 +787,8 @@ static void read_config(void) {
                      : kb > 0                      ? (kb > 1024 ? 1024 : kb) * 1024
                                                    : 0;
     }
+    else if (!strcmp(line, "dd_free")) /* #271: 0 the 60 Hz budget alone, as before */
+      g_lod.grow_free = atoi(v) != 0;
     else if (!strcmp(line, "state_test"))
       vita_savestate_config(v);
     else if (vita_watchdog_config(line, v))
@@ -937,20 +958,85 @@ void vita_restart(void) {
     sceKernelDelayThread(1000000);
 }
 
+/* Encore's Vita backend logs through these three (enc_vita.c's enc_log):
+ * here they write into this log (log.c), so there is one log, not the
+ * backend's own ux0:data/spyro/log/spyro.log beside it (the PC's G14), and
+ * stdout and stderr stay log.c's (vpk_log.c's open would take them). The
+ * backend's lines from enc_platform_init come before the log opens (the
+ * log's folder is enc_path's, #287): log.c keeps them until it does. The
+ * backend still makes an empty log/ folder at its start (G14). */
+int vpk_log_open(const char *path, const char *first_line) {
+  (void)path;
+  (void)first_line;
+  return 0;
+}
+
+void vpk_log_write(const void *buf, int n) {
+  vita_log("%.*s", n, (const char *)buf); /* a line ending \n, which vita_log drops */
+}
+
+int vpk_log_flush(void) {
+  vita_log_flush();
+  return 1;
+}
+
+/* Encore's platform interface (#251; D277 planned it here, #307), started
+ * once on the main thread, with either renderer: before the boot panels
+ * read the pad (panel_wait), the pad (pad.c), and the video with gpu=1
+ * (video.c, gpu_gl.c's GLES mode on the render thread). The backend also
+ * sets sceCtrl's wide analog mode, starts the touch panels and sceMotion,
+ * and runs its power callback's thread. If it fails, gpu=1 can't start
+ * (video.c) and gpu=0 runs with no pad, as with no controller before. */
+static void enc_start(void) {
+  static const EncPlatformConfig cfg = {"spyro", "Spyro Vita", 0, NULL};
+  int r = enc_platform_init(&cfg);
+  if (r != ENC_OK)
+    vita_log("encore: the platform interface didn't start: %s", enc_error_name(r));
+}
+
+/* The data folder and its save/ (#287, #251 step 6): Encore's enc_path
+ * names them, ENC_DIR_DATA and ENC_DIR_SAVE (ux0:data/spyro and
+ * ux0:data/spyro/save: the backend's root is ux0:data/<game>, so the
+ * folders are the ones players have used since D7). Asked once, right after
+ * enc_start and before the log and config.txt, and kept: enc_path makes the
+ * folders at every call, and other threads read them later (the shader
+ * cache, savestate_vita.c). If the interface didn't start, the same folders
+ * are named here and made by hand.
+ * Gap G20: what players and the tools look for at the data folder's top
+ * (config.txt, spyro.log, shots/, shader_cache/, audio.wav, pad.txt,
+ * libshacccg.suprx) stays there, inside ENC_DIR_DATA, not in the backend's
+ * ENC_DIR_CONFIG, ENC_DIR_LOG and ENC_DIR_CACHE (its config/, log/ and
+ * cache/), which would move the files the README, config.txt's users and
+ * tools/vita/hw.game (HW_LOG, HW_NAMES) name. */
+static char s_dir_data[128], s_dir_save[128];
+
+static void paths_init(void) {
+  if (enc_path(ENC_DIR_DATA, "", s_dir_data, sizeof s_dir_data) != ENC_OK ||
+      enc_path(ENC_DIR_SAVE, "", s_dir_save, sizeof s_dir_save) != ENC_OK) {
+    snprintf(s_dir_data, sizeof s_dir_data, "%s", VITA_DATA_DIR);
+    snprintf(s_dir_save, sizeof s_dir_save, "%s/save", VITA_DATA_DIR);
+    sceIoMkdir(s_dir_data, 0777); /* a first start has no data folder yet (an unsafe build may start
+                                   * from the installed Store copy alone, D158) */
+    sceIoMkdir(s_dir_save, 0777);
+    vita_log("files: no enc_path (the platform interface is down): %s and %s", s_dir_data,
+             s_dir_save);
+  }
+}
+
+const char *vita_data_dir(void) { return s_dir_data; }
+const char *vita_save_dir(void) { return s_dir_save; }
+
 /* A boot panel is up (bootscreen.c): wait for a press of X, O or Start, not
  * a button held since the bubble. 1: pressed; 0: `frames` vblanks went by
- * without one (frames > 0: a scripted run). */
+ * without one (frames > 0: a scripted run). The pad through Encore, as
+ * pad.c reads it (#307; SDL's game controller until then). */
 static int panel_wait(int frames) {
-  int buttons[] = {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_START};
-  int held = 1, frame = 0, pressed = 0, i;
-  SDL_GameController *c = NULL;
-  for (; !pressed; frame++) {
-    int down = 0;
-    SDL_PumpEvents();
-    if (!c && SDL_NumJoysticks() > 0)
-      c = SDL_GameControllerOpen(0);
-    for (i = 0; c && i < (int)(sizeof buttons / sizeof *buttons); i++)
-      down |= SDL_GameControllerGetButton(c, buttons[i]);
+  const uint32_t buttons = ENC_BTN_SOUTH | ENC_BTN_EAST | ENC_BTN_START; /* X, O, Start */
+  int held = 1, frame = 0, pressed = 0;
+  for (;; frame++) {
+    EncPad p;
+    int down = enc_input_poll() == ENC_OK && enc_pad_read(0, &p) == ENC_OK && p.connected &&
+               (p.buttons & buttons) != 0;
     pressed = down && !held;
     held = down;
     if (pressed)
@@ -959,8 +1045,6 @@ static int panel_wait(int frames) {
     if (frames > 0 && frame >= frames)
       break;
   }
-  if (c)
-    SDL_GameControllerClose(c); /* pad.c opens it again for the game */
   return pressed;
 }
 
@@ -989,8 +1073,8 @@ static void no_shader_compiler(void) {
            "The GPU renderer needs Sony's shader compiler, libshacccg.suprx, and it could not "
            "be loaded (%08X). The game will run on the software renderer, which is much "
            "slower.\n\nInstall it as the README's step 3 says. If it is already in ur0:data, "
-           "this app can't read it there: copy it to " VITA_DATA_DIR "/ as well.",
-           (unsigned)s_shacc_code);
+           "this app can't read it there: copy it to %s/ as well.",
+           (unsigned)s_shacc_code, vita_data_dir());
   vita_boot_panel("NO SHADER COMPILER", text, "PRESS X TO CONTINUE");
   if (!panel_wait(g_vita_opts.frames > 0 ? NO_SHACC_FRAMES : 0))
     vita_log("gpu: the shader compiler's screen left after %d vblanks (frames=)", NO_SHACC_FRAMES);
@@ -1026,6 +1110,12 @@ int main(int argc, char **argv) {
    * in the menu, and only the presenter draws their frames) */
   pres_draw_want();
   psx_arena_init();
+  /* the one start of Encore's platform interface (#307), then the folders
+   * it names (#287): before the log and config.txt, which live there. Its
+   * own lines wait in log.c until the log opens (G14: one log) */
+  enc_start();
+  paths_init();
+  snprintf(g_vita_opts.disc_dir, sizeof g_vita_opts.disc_dir, "%s", s_dir_data); /* disc= may move it */
   vita_log_open();
   vita_log("Spyro Vita (" __DATE__ " " __TIME__ ")");
   /* what the clocks above came to (docs/fps-plan.md) */
@@ -1045,11 +1135,11 @@ int main(int argc, char **argv) {
   vita_cores_probe(); /* may a thread of ours run on core 3? (D71) */
   if (g_vita_opts.bench == 1) /* the GPU options measured at 30 fps */
     g_vita_opts.interp = 0;
-  sceIoMkdir(VITA_DATA_DIR, 0777); /* a first start has no data folder yet: made, so the save folder below can be
-                                    * (an unsafe build may start from the installed Store copy alone, D158) */
-  sceIoMkdir(VITA_DATA_DIR "/save", 0777);
-  if (g_vita_opts.nshots || g_vita_opts.shot_every)
-    sceIoMkdir(VITA_DATA_DIR "/shots", 0777);
+  if (g_vita_opts.nshots || g_vita_opts.shot_every) {
+    char shots[160];
+    snprintf(shots, sizeof shots, "%s/shots", s_dir_data);
+    sceIoMkdir(shots, 0777);
+  }
 
   /* gpu=1 needs vitaGL's runtime shader compiler; without it, gpu=0 */
   if (g_vita_opts.gpu && !shader_compiler()) {
@@ -1062,18 +1152,22 @@ int main(int argc, char **argv) {
   vita_log("renderer: %s", g_vita_gpu ? "GPU (vitaGL, gpu=1)" : "software (gpu=0)");
 
   SDL_SetMainReady();
-  /* with gpu=1 vitaGL owns the GXM display; SDL is only the pad and audio */
-  /* mixer=3, 4 send the audio to sceAudioOut themselves (audio.c, D84) */
-  if (SDL_Init((g_vita_gpu ? 0 : SDL_INIT_VIDEO) | (g_vita_opts.mixer >= 3 ? 0 : SDL_INIT_AUDIO) |
-               SDL_INIT_GAMECONTROLLER) != 0) {
+  /* SDL is only gpu=0's video: with gpu=1 vitaGL owns the GXM display, the
+   * pad is Encore's (#284, #307), and every mixer sends its audio through
+   * Encore's held-level ring to sceAudioOut (audio.c, D84, D288) */
+  if (SDL_Init(g_vita_gpu ? 0 : SDL_INIT_VIDEO) != 0) {
     vita_log("SDL_Init failed: %s", SDL_GetError());
     vita_exit(1);
   }
   if (no_shacc)
-    no_shader_compiler(); /* needs SDL's pad; before the disc's own screens */
+    no_shader_compiler(); /* needs the pad; before the disc's own screens */
   /* the disc before the renderer: its screens (a first-start check, or why
    * the game can't start) go straight to the display (bootscreen.c, D60) */
-  psx_cd_set_verify(VITA_DATA_DIR "/save/disc-verified.txt", disc_progress);
+  {
+    char marker[160];
+    snprintf(marker, sizeof marker, "%s/disc-verified.txt", s_dir_save);
+    psx_cd_set_verify(marker, disc_progress); /* copied */
+  }
   psx_cd_set_clock(now_us);
 #ifdef SPYRO_UNSAFE
   /* an unsafe app (-DSPYRO_UNSAFE=ON) can read the PSP emulator's folders: with no image in the
@@ -1169,7 +1263,7 @@ int main(int argc, char **argv) {
 #endif
   { /* the disc's region's folder (D132): save/ for the US disc, save/pal, save/jp */
     char dir[256];
-    psx_mcrd_set_root(psx_region_path(dir, sizeof dir, VITA_DATA_DIR "/save", NULL, 1));
+    psx_mcrd_set_root(psx_region_path(dir, sizeof dir, s_dir_save, NULL, 1));
     vita_log("disc: Spyro the Dragon (%s), %s; saves in %s", psx_region()->area,
              psx_region()->serial, dir);
   }
