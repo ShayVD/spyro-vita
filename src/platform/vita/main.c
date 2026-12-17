@@ -298,6 +298,13 @@
  *                       read up front, 1 the short path alone, 0 the full
  *                       body for every polygon (as before #233; D226; the
  *                       same pictures; #274)
+ *       vc_helper=N     with persp or subpixel, the logic draw's kept
+ *                       projections: 1 worked out by a helper on core 2
+ *                       while the game thread records (#272, D270), 2
+ *                       every one kept for the walk while the store has
+ *                       room (a diagnostic: the game thread's cost of a
+ *                       kept projection), 0 (default) neither, as before.
+ *                       The same pictures in each; a vchelp line with 1, 2
  *       tex_filter=N    with gpu=1, filter textures after the palette lookup:
  *                       1 bilinear (the GPU's own, cheap), 2 3-point (N64
  *                       style, by hand, slower) (default 0: off; D43;
@@ -467,6 +474,8 @@ static int s_vc_lazy_logic = 1; /* vc_lazy_logic= (#196): psx_vcache_set_lazy_lo
 static int s_vc_repeat = 2;     /* vc_repeat= (#228, #259): psx_vcache_set_repeat */
 static int s_vc_fast_rec = 7;   /* vc_fast_rec= (#259, D281): psx_vcache_set_fast_record */
 static int s_found_fast = 2;    /* found_fast= (#274): psx_vcache_set_found_fast (D226) */
+static int s_vc_helper = 0;     /* vc_helper= (#272, D270): psx_vcache_set_helper */
+int vita_vchelp_init(void);     /* pres_thread.c (#272) */
 void nd_init(void (*log)(const char *fmt, ...));
 
 /* src/game/port.c: the data labels' pointers into the arena (D25). */
@@ -755,6 +764,10 @@ static void read_config(void) {
     else if (!strcmp(line, "found_fast")) { /* #233 (D226), #274: 0 to 2 */
       const int m = atoi(v);
       s_found_fast = m < 0 ? 0 : m > 2 ? 2 : m;
+    }
+    else if (!strcmp(line, "vc_helper")) { /* #272: 0 to 2 */
+      const int m = atoi(v);
+      s_vc_helper = m < 0 ? 0 : m > 2 ? 2 : m;
     }
     else if (!strcmp(line, "interp_budget")) /* a menu row until D75 */
       g_vita_opts.interp_budget = atoi(v);
@@ -1224,13 +1237,19 @@ int main(int argc, char **argv) {
   psx_vcache_set_repeat(s_vc_repeat);         /* #228, #259 */
   psx_vcache_set_fast_record(s_vc_fast_rec); /* #259 */
   psx_vcache_set_found_fast(s_found_fast);   /* #233 (D226), #274 */
+  psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
+  if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
+    s_vc_helper = 0;
+    psx_vcache_set_helper(0);
+  }
   vita_log("threads: parse_thread=%d pres_thread=%d pres_core=%d pres_prio=0x%x "
            "pres_demo_inline=%d vc_lazy=%d vc_lazy_logic=%d vc_repeat=%d vc_fast_rec=%d "
-           "found_fast=%d: the presenter's placement, the projections' deferral, the record's "
-           "form and the walk's lookup (#195, D222, #193, D188, #259, D226)",
+           "found_fast=%d vc_helper=%d: the presenter's placement, the projections' deferral, "
+           "the record's form, the walk's lookup and the kept projections' helper (#195, D222, "
+           "#193, D188, #259, D226, #272)",
            g_vita_opts.parse_thread, g_vita_opts.pres_thread, g_vita_opts.pres_core,
            (unsigned)g_vita_pres_prio, g_present_demo_inline, s_vc_lazy, s_vc_lazy_logic,
-           s_vc_repeat, s_vc_fast_rec, s_found_fast);
+           s_vc_repeat, s_vc_fast_rec, s_found_fast, s_vc_helper);
   nd_init(vita_log);
   vita_log("native_draw=%d nd_fast=%d nd_ab=%d nd_direct=%d: %s", g_native_draw, g_nd_fast,
            g_nd_ab, g_nd_direct,

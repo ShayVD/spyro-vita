@@ -467,9 +467,51 @@ extern VCacheCounters g_vcache_ctr[2];
  * that cost (the records' part of g_vcache_cost, which has both), and the
  * 32-byte lines of the store the kept ones were written to (a model, as the
  * table's; not in g_vcache_cost, as #193 left the presenter's). Each thread
- * adds its own once a frame. */
-enum { VCR_KEPT, VCR_ONCE, VCR_WORKED, VCR_DIV, VCR_PROBES, VCR_LINES, VCR_STORE, VCR_N };
-extern unsigned g_vcache_rec[2][VCR_N];
+ * adds its own once a frame.
+ * #272 (D270, docs/vcache-core2.md): [2] the core-2 helper's (vc_helper=1),
+ * and the helper's words after VCR_STORE: the projections the game thread
+ * worked out at once because the helper was behind (VCR_BEHIND, [0]),
+ * entries an owner took before the helper reached them (VCR_STEAL, [0] the
+ * game thread, [1] the walk), owners' waits for an entry the helper held
+ * (VCR_WAIT, VCR_WAIT_US) and the entries the helper worked out (VCR_ENTS,
+ * [2]); 0 with vc_helper=0. */
+enum {
+  VCR_KEPT, VCR_ONCE, VCR_WORKED, VCR_DIV, VCR_PROBES, VCR_LINES, VCR_STORE,
+  VCR_BEHIND, VCR_STEAL, VCR_WAIT, VCR_WAIT_US, VCR_ENTS, VCR_N
+};
+extern unsigned g_vcache_rec[3][VCR_N];
+
+/* #272 (D270, docs/vcache-core2.md): the vertex cache's helper, a thread
+ * that works out the logic draw's kept projections while the game thread
+ * records (on the Vita core 2, below the render thread: pres_thread.c).
+ * psx_vcache_set_helper, before the cache records: 0 (the default) none,
+ * today's code; 1 the helper (its thread then runs
+ * psx_vcache_helper_loop); 2 a diagnostic with no helper: every projection
+ * of a lazy logic frame is kept while the store has room, so the walk
+ * works them all out (the game thread's cost of a kept projection). The
+ * same answers in each. Host builds read VC_HELPER=0/1/2
+ * (psx_vcache_enable) and start the helper's thread themselves. */
+typedef struct {
+  void (*sleep)(unsigned us); /* the helper's: until wake() or us microseconds */
+  void (*wake)(void);         /* the game thread's: the helper has work */
+} PsxVcacheHelperOps;
+void psx_vcache_set_helper(int mode);
+int psx_vcache_helper_mode(void);
+void psx_vcache_helper_loop(const PsxVcacheHelperOps *ops); /* the thread's body; never returns */
+/* running totals since the start (each word written by one thread, or by
+ * atomic adds; read as a word each), for the platform's line */
+typedef struct {
+  unsigned worked;   /* projections the helper worked out (its repeats skipped among them) */
+  unsigned ents;     /* entries it worked out (a claim each) */
+  unsigned busy_us;  /* its time on a table with work */
+  unsigned kept;     /* the logic draw's projections the game thread kept */
+  unsigned behind;   /* ... worked out at once because the helper was behind */
+  unsigned steal;    /* entries owners took before the helper */
+  unsigned wait, wait_us, wait_max_us; /* owners' waits for an entry the helper held */
+  unsigned hs_wait;  /* tables the game thread waited for the helper to leave */
+  unsigned far_full; /* far or lfar slots refused, the array full (VCacheStats far_full, both kinds) */
+} PsxVcacheHelperStats;
+void psx_vcache_helper_stats(PsxVcacheHelperStats *out);
 
 /* Renderer contexts (#211): which renderer wrote a polygon, so a vertex
  * left with no entry can be told apart: missed (a 3D renderer's vertex the
