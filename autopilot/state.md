@@ -20,7 +20,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/vcache.c",
         "docs/translation-log.md"
       ],
-      "agent": "a78a0153ad4ef6570"
+      "agent": "a78a0153ad4ef6570",
+      "reported": true
     },
     {
       "issue": 313,
