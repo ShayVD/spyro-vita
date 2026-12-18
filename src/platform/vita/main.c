@@ -394,6 +394,7 @@
 #include "psx_cdimage.h"
 #include "psx_cdnative.h"
 #include "psx_hooks.h"
+#include "psx_mcrd_import.h"
 #include "psx_clock.h"
 #include "psx_region.h"
 #include "psx_spu.h"
@@ -1175,6 +1176,9 @@ int main(int argc, char **argv) {
   psx_cdimage_scan_installed(1);
   vita_log("disc: an unsafe build: with no image in %s, ux0:pspemu is searched for the digital copy "
            "(SPYRO_UNSAFE, D157)", g_vita_opts.disc_dir);
+  /* and the PS1 Classics' own memory cards (SCEVMC0/1.VMP in pspemu/PSP/SAVEDATA), which the
+   * card import reads when port A has no save yet (libmcrd.c, #337) */
+  psx_mcrd_import_installed(1);
 #endif
   {
     unsigned long long t0 = now_us();

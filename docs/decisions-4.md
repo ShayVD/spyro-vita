@@ -230,3 +230,14 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - It stays reference-only, and `tools/check_reference_overlap.py` still runs before releases.
   - What would change this: a written grant from its copyright holder (MIT or similar) for the files wanted. That would get its own decision.
 - **What to take** (filed as issues): OpenPete v0.5.x's Spyro 1 fixes, each first reproduced on our port; PSP/PS3 `.vmp`, DexDrive `.gme` and VGS `.mem` memory-card import (the Vita's PS1 Classics saves are `.vmp`); its SPU envelope measurements against our gate-only SPU; and a bug-report recorder of the last 30-60 s of play.
+
+### D307. Memory-card import: a card the player copies into the data folder fills port A's empty save (#337, D306, 2026-12-18)
+
+- **Why:** players moving from a PS1 Classic, a DexDrive or an emulator have their Spyro save in another card format; the port's port A starts empty.
+- **Chosen:** when port A has no save of the running region, its first use imports that save from a card in the data folder (or the save folder): a raw `.mcr`/`.mcd`, DexDrive `.gme`, VGS `.mem` or PS1 Classics `.vmp` (`src/platform/common/mcrd_import.c`, called from `libmcrd.c`'s `card_present`).
+  - The card is only read. The `.vmp` signature (HMAC-SHA1, its key from the header's seed through AES-128), the card's header and directory XOR bytes, the block chain, and the save's "SC" header and three slot checksums are all checked; anything else is refused with one log line.
+  - An existing port save is never overwritten: the import writes `<name>.import` and renames it only onto a missing name (kb save-replace-file-safely). Only the running region's file goes into port A.
+  - The safe VPK never opens `ux0:pspemu`. An unsafe app (`SPYRO_UNSAFE`, D157) also reads `SCEVMC0/1.VMP` under `pspemu/PSP/SAVEDATA` (`main.c` switches it on).
+  - OpenPete (D306): the container table (sizes, header lengths, magics) is adapted from `core/host/memcard.c` at 8bc1e67, credited in the file and `docs/translation-log.md`. The `.vmp` MAC is written from its public description (no code copied); OpenPete doesn't check it.
+- **Checked:** host ctest 47/47 with two new tests (`mcrd_import`: four formats, both regions, 18 refused cards, a known answer for the MAC computed apart with Python and OpenSSL; `mcrd_import_mutant`: the signature check removed must fail, and does). Gate: scope, merge and tests ok (579 s), `noassets` ok. Vita3K: the 8 routes and `dark-hollow` on the branch's VPK, 795/795 pictures identical to `base-e603aaa` and `issue-311-1`. Vita builds safe and unsafe.
+- **Not checked:** a real PS1 Classics `.vmp` on hardware (#340).
