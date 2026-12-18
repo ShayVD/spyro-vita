@@ -216,27 +216,21 @@ static void hold(void) {
  *    vcount_test moves its 16 bits so they wrap N vblanks after the first
  *    read, not up to 18 minutes on. Encore reads the display's counter
  *    itself, so its own widening can't be moved; it is the same
- *    vpk_vcount_widen (tests/vcount on the host).
- * s_vc_offset: what the display's 16 bits need added to be this count's
- * low 16 bits, for the render thread (vita_display_vcount below): the test
- * offset, or with Encore the vblanks it left out (0 until a suspend). Only
- * the game thread writes it. */
+ *    vpk_vcount_widen (tests/vcount on the host), and Encore's suspend
+ *    skip has its own test (enc_vita_vblank_test.c).
+ * s_vc_offset: vcount_test's offset, what the display's 16 bits need added
+ * to be the local count's low 16 bits (0 without the test). The game
+ * thread sets it once, at its first read; the render thread reads it
+ * (display16 below). */
 static volatile unsigned s_vc_offset;
 
 static int enc_up(void) { return g_vita_opts.vcount_test <= 0 && enc_platform_info() != NULL; }
 
 static int vcount(void) {
-  unsigned raw = (unsigned)sceDisplayGetVcount();
-  if (enc_up()) {
-    unsigned count = (unsigned)enc_vblank_count();
-    /* the render thread's view: the display's 16 bits less the vblanks
-     * Encore skipped. Taken afresh only when the counter didn't move
-     * across Encore's own read (raw then is the value Encore read). */
-    if (((raw + s_vc_offset - count) & 0xffffu) != 0 &&
-        (unsigned)sceDisplayGetVcount() == raw)
-      s_vc_offset = (count - raw) & 0xffffu;
-    return (int)count;
-  }
+  unsigned raw;
+  if (enc_up())
+    return (int)enc_vblank_count(); /* takes a wake itself, whatever the poll order (G19) */
+  raw = (unsigned)sceDisplayGetVcount();
   if (!s_vc.valid && g_vita_opts.vcount_test > 0) {
     s_vc_offset = 0x10000u - (unsigned)g_vita_opts.vcount_test - raw;
     vita_log("vcount_test: the display's 16-bit vcount wraps in %d vblanks (D90)",
@@ -249,17 +243,24 @@ static int vcount(void) {
  * vblanks. The widened vcount less the clock's base is our vblank the
  * display is at (psx_clock_due); the 16 bits the display gives are enough
  * for a difference of a few vblanks, so no widening here (it's the game
- * thread's). */
-unsigned vita_display_vcount(void) {
+ * thread's). With Encore up, its enc_vblank_peek (G19): the game thread's
+ * count read from here, changing nothing, standing still after a wake
+ * until the game thread takes it; else the display's 16 bits with
+ * vcount_test's offset, as vcount() widens them. */
+static unsigned display16(void) {
+  if (enc_up())
+    return (unsigned)enc_vblank_peek() & 0xffffu;
   return ((unsigned)sceDisplayGetVcount() + s_vc_offset) & 0xffffu;
 }
+
+unsigned vita_display_vcount(void) { return display16(); }
 
 int vita_vblank_past_due(int due) {
   int base;
   unsigned raw;
   if (!psx_clock_display_base(&base))
     return VITA_DUE_UNCOUNTED;
-  raw = ((unsigned)sceDisplayGetVcount() + s_vc_offset) & 0xffffu;
+  raw = display16();
   /* at 50 Hz (PAL, D138) the display vblank `due` starts at, and ours past it */
   return psx_clock_display_to_ours(
       (int16_t)(uint16_t)(raw - (unsigned)psx_clock_display_due(base, due)));
@@ -289,6 +290,7 @@ void psx_platform_vsync(void) {
   n = psx_clock_due(1, vcount, wait_display, &late);
   prof_leave();
   s_stat_late += late;
+  vita_bugrep_steps(psx_clock_count() + 1, n); /* a late tick's vblanks, for a bug report (#339) */
   if (vita_gpu_due_mode()) {
     /* 7c (D112): each vblank takes the frame due at it; the render thread
      * shows it at the display's vblank. Only the PS1 display is posted. */

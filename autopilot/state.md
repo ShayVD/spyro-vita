@@ -9,31 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 313,
-      "branch": "refactor/313-encore-a-paced-held-level-ring-for-enc",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-313",
-      "started_at": "2026-12-17T01:35:30Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/audio.c"
-      ],
-      "agent": "a00757f58a40fa02c"
-    },
-    {
-      "issue": 319,
-      "branch": "refactor/319-encore-g19-take-the-suspend-skip-inside",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-319",
-      "started_at": "2026-12-17T01:35:33Z",
-      "last_commit_at": null,
-      "files": [
-        "src/platform/vita/vblank.c",
-        "src/platform/vita/vita.h"
-      ],
-      "agent": "a7ad6a378a3e3a4ec"
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -168,6 +144,51 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "fps": null,
       "result": "develop 1f9b635 (1237509 + #317, tools only) installed as the Vita eboot: READBACK IDENTICAL; sce_sys unchanged; lock released",
       "owner_yes": "put the latest version on the vita (typed in the parent session, ~21:20Z)"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": 323,
+      "vpk": "artifacts/vita/1f9b635.vpk",
+      "sha1": "870ba7e1aaa4",
+      "routes": "pause-ws x4, o-toasty x4 (dd_free 1,0,0,1)",
+      "logs": "logs/hw-f271*",
+      "yes": "vita is free for testing if you need it",
+      "result": "D302"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "320/328",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "eboot_sha1": "cb2c4d465f4501e1f902b1d47dda2dcd66489a24",
+      "put": "READBACK IDENTICAL",
+      "logs": "logs/hw-put-16257a4",
+      "yes": "yes install it",
+      "note": "config.txt + stats=2, original kept as config.txt.before-16257a4"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "320/328",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "logs": "logs/hw-owner-16257a4-1217b",
+      "yes": "yes install it",
+      "result": "D303: pad, audio, suspend pass; config restored"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": 328,
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "logs": "runtime/autopilot/runs/vita/hw-1217/first-start",
+      "yes": "yes, you do it",
+      "result": "D304: first start pass; owner files restored, listing identical"
+    },
+    {
+      "date": "2026-12-17",
+      "issue": "release",
+      "vpk": "artifacts/vita/16257a4.vpk",
+      "routes": "title, pause-ws, o-toasty (REALTIME=1, owner settings)",
+      "logs": "logs/hw-rel1217-*",
+      "yes": "then you will do a hardware test and get a pr into main",
+      "result": "D305: all rc 0, no hangs"
     }
   ],
   "perf_candidates": [
@@ -460,20 +481,26 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "branch": "release/phase8-round13-encore-d278",
       "commit": "af1b951ebd3dcc8c36153f3386ec406daa285141",
       "pr": 298,
-      "merged_at": null
+      "merged_at": "2026-11-27T10:20:51Z"
     },
     {
       "pr": 300,
       "branch": "release/phase8-d281-vc-fast-rec-7",
       "head": "a6cf0ac3452fc638bfe1225b2dbef04c0cfd7a7d",
       "opened": "2026-11-27",
-      "merged_at": null
+      "merged_at": "2026-11-27T15:59:16Z"
     },
     {
       "branch": "release/phase8-balloon-fix-d283",
       "commit": "5ffb8bac28ebf23bf0b1b71cfe4d7c5c69cafc35",
       "pr": 305,
       "merged_at": "2026-12-14T17:25:21Z"
+    },
+    {
+      "branch": "release/phase8-encore-platform-d305",
+      "commit": "35de08ccebd5c5aa66e2b0fc3b531e1e9a720336",
+      "pr": 332,
+      "merged_at": "2026-12-17T16:39:14Z"
     }
   ]
 }
@@ -761,3 +788,21 @@ continue.
 - 2026-12-17T01:25Z #288 now depends on #319 (same vblank.c, needs G19 in use first)
 - 2026-12-17T01:45Z merged #308 (D298; Encore pin c51130f)
 - 2026-12-17T02:20Z merged #318 (D299); filed #329 (SpyroShadow/DragonRing naming, after #325)
+- 2026-12-17T02:30Z #259 now depends on #272 (its remaining ~0.3 ms is the core-2 helper); dispatched #272 (D270 steps 2-4)
+- 2026-12-17T11:00Z merged #313 (D300); filed #330 (Encore G21, blocked); hw listen added to #328; #288 commented (audio clear at RESUME now Encore's). Gates waited ~6.8 h for a test slot behind #272's same-answers script (asked the worker to take one testlock per run)
+- 2026-12-17T12:10Z owner (in this conversation): "vita is free for testing if you need it". Started #323's unattended A/B (dd_free 1,0,0,1 on pause-ws and o-toasty, REALTIME=1) on artifacts/vita/1f9b635.vpk (sha1 870ba7e1aaa4, already installed, has D293's key), VITA_IP=192.168.1.11, Vita lock respected; runs/vita/issue-323-1/, logs/hw-f271*. #320 and #328 need the owner's hands: asked.
+- 2026-12-17T13:35Z merged #319 (D301); #323 hw A/B finished 13:05 (8 runs rc=0); owner chose the hands-on session after it, with first start + Store copy
+- 2026-12-17T14:20Z D303: owner's hand-played run on develop 16257a4 (installed, readback identical): pad, audio ("sound was fine"), suspend ~30 s pass; closed #320; #328 keeps first start, Store copy, PS TV. Owner's config.txt restored (stats=2 removed).
+- 2026-12-17T14:35Z tick: #272 worker bisecting its Si polygon (testlock); #327 next (unblocked by #319) but held: another session's container busy (salsaas-arq-worker-1 ~108% CPU), so one worker at a time; disk 14 GB free
+- 2026-12-17T14:25Z D304: first start on hw (emptied data folder) pass, owner files restored (identical listing). #328 needs-owner: Store PBP not on the Vita or host; PS TV pad.
+- 2026-12-17T15:00Z #272 attempt 1 incomplete (reports/272-1.md): helper answers identical across modes, but route Si differs from develop by 1 polygon in every mode (layout-dependent read in pre-#272 vcache code) -> filed #331 (blocks #272); branch perf/272-... and worktree spyro-vita-issue-272 kept for attempt 2 (+ perfcount patch)
+- 2026-12-17T15:10Z worker on #331 (branch fix/331-vertex-cache-a-layout-dependent-read, brief-common-r15 + brief-331); #327 still held (one worker while a foreign container is busy)
+- 2026-12-17T16:40Z #331 attempt 1 incomplete (reports/331-1.md, stopped on the owner's wrap-up): not an uninit local in platform_common; trace binaries built (worktree spyro-vita-issue-331, gitignored build/) for attempt 2. Owner: finish up, stop the loop, then a hardware test and a PR to main. Loop stopped.
+- 2026-12-17T17:00Z D305 release hw check pass; host tests 45/45 at 0009297; opened PR #332 (release/phase8-encore-platform-d305 -> main) on the owner's ask; not merged. Loop stopped.
+- 2026-12-18 loop restarted on the owner's yes (D306: OpenPete MIT with credit; issues #334-#339). Workers: #331 attempt 2 (trace), #337 (card import), #338 (SPU envelopes); brief-common-r16 carries D306's rules. #334-#336 and #339 wait (they touch src/platform/common/ broadly, colliding with #331). PR #332 merged into main 2026-12-17T16:39Z.
+- 2026-12-18T18:15Z tick: disk 9.8 GB free (under 10 GB: nothing new started); workers #331, #337 (committed b3c2c66), #338 running; two other sessions' containers busy. Asked the owner whether to prune closed issues' gate run folders (~20 GB).
+- 2026-12-18T18:30Z cleanup (owner: "Yes delete every closed issues stuff. Do a good clean up"): removed the run folders of 37 closed issues, 5 old vita baselines and 4 pre-targets folders (26 GB); kept base-e603aaa, issue-311-1 and issue-318-1 (dark-hollow/counters), open issues' runs, and the hw route files (moved to runs/vita/hw-kept/, release-check.sh updated); pruned worktree metadata, deleted merged branches of closed issues, kept the 2 newest VPKs. Disk 38 GB free.
+- 2026-12-18T18:35Z owner: "Start again": worker on #339 (bug-report recorder; told to keep off #331/#337/#338's files). #334-#336 wait for #331 (vcache/wobble/draw-distance code). Machine load ~21 on 8 cores.
+- 2026-12-18T20:00Z merged #337 (D307, card import; routes 795/795 identical); filed the real-.vmp hardware check. #339 will collide on README.md.
+- 2026-12-18T21:30Z merged #339 (D308, bug reports; 796/796 pictures identical); filed its replay and hardware follow-ups. #331 and #338 gating.
+- 2026-12-18T21:45Z merged #331 (D309, names table probes to a free place; Si one answer in 8 layouts) and #338 (D310, envelopes stay a gate, docs only). Retro: Encore ps1_spu_env.c misses the decay dip (338-1 report). Next: #272 attempt 2.

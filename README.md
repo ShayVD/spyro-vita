@@ -223,7 +223,8 @@ is open. Up/down picks a row, left/right or ✕ changes it, ○ closes it. Setti
 | | Camera recentre (off: the camera keeps its heading instead of swinging back behind Spyro; flight levels always recentre) | on |
 | | Rear touch L2/R2 | off |
 | | Touch to open menu | on |
-| GAME | Skip intro logos | off |
+| GAME | Bug reports, save bug report ([below](#sending-a-bug-report)) | on |
+| | Skip intro logos | off |
 | | 99 lives, levels open, credits, warp to level | the game's own cheats, applied once |
 | SAVE | State slot, save state, load state | slot 1 |
 
@@ -243,6 +244,53 @@ Every option, and the extra ones `config.txt` takes, is described in
   card, and a state only loads in the build that made it: after installing a new VPK, old states
   show `OTHER BUILD`. Nothing is saved automatically when you close the app.
 - The log of the last run is `ux0:data/spyro/spyro.log`. Please include it with any bug report.
+
+### Bringing over a save from another player
+
+Spyro Vita can take the game's save from a memory card file made elsewhere:
+
+| Where the save comes from | The file |
+|---|---|
+| The PS1 Classic on this Vita (or a PSP or PS3) | `SCEVMC0.VMP` or `SCEVMC1.VMP`, in that game's folder under `ux0:pspemu/PSP/SAVEDATA/` |
+| A DexDrive | a `.gme` file |
+| Connectix VGS | a `.mem` file |
+| An emulator or a card dumped with a PC tool | a raw 128 KB `.mcr` or `.mcd` file |
+
+With VitaShell, **copy the file into `ux0:data/spyro/`** (beside the `save` folder) and start
+Spyro Vita. The first time the game opens its memory card, the port finds the Spyro save on that
+card and copies it into `ux0:data/spyro/save/card0` (the European disc's into `save/pal/card0`).
+The log then has a line starting with `memory card: imported`. Your file is only read, never
+changed, and other games' saves on the card are left out.
+
+- **It only fills an empty slot.** If Spyro Vita already has a save, nothing is imported and the
+  log says `a save is already there`. To replace it, move `ux0:data/spyro/save/card0/BASCUS-94228SPYRO`
+  (the European save is `save/pal/card0/BESCES-01438SPYRO`) somewhere safe first.
+- **A damaged card is refused.** A `.vmp` is signed: one that was edited after signing, or a card
+  whose header, directory or save checksums don't add up, is not imported, and the log says why.
+- **The unsafe VPK** (`spyro-vita-unsafe.vpk`) can also read the PS1 Classic's cards where the
+  Vita keeps them, in `ux0:pspemu/PSP/SAVEDATA/`, so there is nothing to copy. The safe VPK can't
+  open that folder: copy the file as above.
+
+### Sending a bug report
+
+When something goes wrong, press **L1 + R1 + SELECT** together right after it happens (or choose
+*Save bug report* at the top of the menu's GAME section). The game pauses for a moment and shows
+`BUG REPORT SAVED`. The report is a folder in `ux0:data/spyro/reports/`, named by date, time and
+frame. It holds:
+
+- your controller input since the game started, with the last 60 seconds also on their own;
+- a save state of that moment;
+- your memory cards as they were when the game started;
+- the log and your `config.txt`.
+
+It holds nothing from the disc. To send it, copy the whole folder off the Vita (VitaShell's FTP or
+USB), zip it and attach it to a [GitHub issue](https://github.com/ShayVD/spyro-vita/issues) with a
+line saying what went wrong. A developer can replay it on a PC with the same build and see what
+you saw (`tools/bugrep_replay.py`). Loading a save state during the session cuts the replay short,
+so make the report without loading one first if you can.
+
+The recorder only keeps your button presses, a few kilobytes a minute, and costs nothing you can
+measure. *Bug reports* in the GAME section turns it off.
 
 ### The European (PAL) disc
 

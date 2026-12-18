@@ -22,3 +22,8 @@
 {"date": "2026-12-17", "id": "user-disc-read-in-place-refuse-early", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#287"}
 {"date": "2026-12-17", "id": "ps1-wobble-fix-name-screen-points-by-projection", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#318"}
 {"date": "2026-12-17", "id": "same-answers-hash-per-polygon", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#318"}
+{"date": "2026-12-17", "id": "audio-held-level-for-vblank-paced-mixer", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#313"}
+{"date": "2026-12-17", "id": "vita-vcount-16-bit-wraps", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#319"}
+{"date": "2026-12-17", "id": "same-answers-hash-per-polygon", "note": "the per-polygon FNV stream and fnvcmp gave answers A/B/C exactly per build, which showed that initialising every platform local does not make the answer stable across layouts.", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#331"}
+{"date": "2026-12-17", "id": "same-answers-hash-per-polygon", "note": "the FNV per-polygon gate found route Si's one-polygon difference, and it showed the helper's own streams are byte-identical across modes.", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#272"}
+{"date": "2026-12-18", "id": "save-replace-file-safely", "note": "the import's `.import` file is renamed only onto a name that doesn't exist (an existing save is never replaced), so the Vita's rename-doesn't-replace trap can't happen and the old copy is never at risk", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#337"}

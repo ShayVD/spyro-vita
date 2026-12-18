@@ -151,3 +151,120 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Chosen:** `poly_full` (`vcache.c`) counts a polygon left ambiguous whose vertices all share one screen point (none at a clamped point's own place) as "on a polygon of one point", not under a reason; it stays in `miss_ambiguous`. The `vcache resolved:` line gains that count, and a windowed `vcache one point:` line splits it and "an invalid projection near" by renderer (SpyroDraw, SpyroShadow, DragonRing, MobyDraw, other). Counters only.
 - **Checked:** route H, window 11,100: invalid projection near 349 → 35, one point 314; Vita3K `dark-hollow`, window 10,800: the same figures. Same answers on S, Si, P, Pf, T, D, D60, H: 0 changed, 0 newly handled. Gate: host tests 958 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. Runs in `runtime/autopilot/runs/vita/issue-318-1/`.
 - **Left:** 35 vertices with area (SpyroShadow 21, DragonRing 10, SpyroDraw 4), each with a vertex at a saturated key whose near projections include one behind the eye, drawn affine at their keys as the PS1 draws them (#329). Skipping the chain walk for a one-point polygon would save work but could change answers where resolve now succeeds; not done.
+
+### D300. The Vita's sound goes through Encore's `enc_audio_push`, opened paced (G18); the backend owns the held-level ring and the output thread (#313, 2026-12-17)
+
+- **Why:** D288 called Encore's ring and `vpk_audio_out` directly because `enc_audio_*` had no held level (gap G18). D298 vendored Encore c51130f with `EncAudioConfig.paced`, `enc_audio_ring_paced_config` and `enc_audio_stats`.
+- **Chosen:**
+  - `audio.c` opens `{44100, 2 channels, latency_ms 0, paced 1}`. At 44,100, `enc_audio_ring_paced_config` gives exactly D88's levels {16384, 1, 2304, 3840, 6615, 16384, 2.0}; the open checks them against `psx_audio_ring.h` and logs a line if they differ.
+  - `psx_audio_out` writes the WAV first, then calls `enc_audio_push`, which never waits; the backend counts a push that doesn't fit.
+  - The `audio N:` line keeps D288's format, read from `enc_audio_stats`; refused pushes replace the file's own lost count.
+  - A loaded save state clears the queue by `enc_audio_close` and reopen, which clears the ring and keeps the port and thread.
+  - **Differences:** the output thread is the backend's ("encore_audio", priority 0x40, any core, in place of 0x68 on core 1; both above the mixer's 0x70); mixer.c's CPU line has no audio-out column (`vita_audio_out_thread` returns 0, as `vita.h` allows); the backend drops queued audio at SUSPEND/RESUME (Encore's rule, open in D288); `audio.c` .bss 82,224 B → 84 B.
+- **Checked:** stripped Vita objects 2 of 402 differ (`audio.c`, the `savestate.c` stamp). Gate: host tests 1,244 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. The title WAV (`28e90498…`) and the realtime=0 K route WAV with music (18,000 vblanks, `777941b8…`) are byte-identical on develop and the branch. At REALTIME=1 the K route's WAV differs between any two runs, two develop runs included, from about vblank 450; the branch's audio counts sit within develop's run-to-run range, with 0 refused pushes. Runs in `runtime/autopilot/runs/vita/issue-313-1/`.
+- **Not checked:** the owner's ear on hardware (`runs/vita/issue-313-1/hw_audio_listen.sh`, #328), including the output thread's new priority and core.
+- **Gap G21** (#330): `EncAudioConfig` can't set the output thread's priority or core, the interface can't name the thread for CPU accounting, and there is no `enc_audio_drop()` to clear the queue without close and reopen.
+
+### D301. The Vita's render thread reads its vblank count through Encore's `enc_vblank_peek` (#319, #321, 2026-12-17)
+
+- **Why:** D291 kept `s_vc_offset` so the render thread could follow Encore's count, which the game thread re-took after a suspend, and left gap G19 (the first VSync after a resume clamped the whole gap to 8 catch-up vblanks). Encore c51130f (D298, API 4) takes the wake inside `enc_vblank_count` whatever the poll order, and adds `enc_vblank_peek` for other threads.
+- **Chosen:**
+  - `vblank.c`'s `vcount()` returns `enc_vblank_count()` unchanged; the re-take is gone.
+  - `vita_display_vcount` and `vita_vblank_past_due` read `enc_vblank_peek()`'s low 16 bits (`display16()`). After a wake that count stands still until the game thread takes it, so the render thread is never ahead of the game's count.
+  - `vcount_test=N` and a failed `enc_platform_init` keep the local widening and `s_vc_offset` (now only the test's offset): Encore reads the display's counter itself, so the test can't move its wrap; Encore's widening and skip are covered by its `enc_vita_vblank_test.c`.
+  - `vita.h` says where the render thread's count comes from (#321).
+- **Checked:** stripped Vita objects 2 of 400 differ (`vblank.c`, same .text size; `main.c`'s stamp). Gate: host tests 3,506 s ok, `noassets` ok, 8 Vita3K routes 685/685 identical to `base-e603aaa`, `dark-hollow` 111/111 against `issue-311-1`. `REALTIME=1` title, demo60 (×2) and `vcount_test=1500` on base and branch: 54.5–61.3 vblanks/s, late counts within the base runs' spread and D291's; the wrap at 1,500 logged and passed. Runs in `runtime/autopilot/runs/vita/issue-319-1/`.
+- **Not checked:** a suspend and resume on hardware, where G19's fix shows (#320).
+
+### D302. Hardware A/B of #271's draw-distance rule: `dd_free=1` stays the default (#323, 2026-12-17)
+
+- **Why:** D293 (#295) made #271's rule switchable at run time (`dd_free=1`, the default; `0`, the rule before #271). FPS and late vblanks count only from hardware.
+- **Run:** the owner's yes in the coordinator's conversation ("vita is free for testing if you need it", 2026-12-17). `artifacts/vita/1f9b635.vpk` (SHA-1 870ba7e1aaa4, develop with D293's key, already installed), VITA_IP 192.168.1.11, Vita lock respected; `runtime/autopilot/runs/vita/issue-323-1/hw-session-323.sh` (#295's script with the IP fixed): `REALTIME=1`, the owner's settings (`DEVICE_DEFAULTS=1`), `dd_free=1, 0, 0, 1` on the Artisans pause-ws pad and on o-toasty. All 8 runs reached `frames=` (rc 0). Logs `logs/hw-f271{a1..a4,t1..t4}/`.
+- **Results** (frames 1,200 to the end; late vblanks from the `vita vblank` lines, the draw distance from the `vita lod` lines):
+
+  | route | dd_free | late per 300 | draw distance, mean (max) |
+  |---|---|---|---|
+  | Artisans | 1 | 1.56, 1.70 | x2.38, x2.38 (4.00) |
+  | Artisans | 0 | 1.67, 1.67 | x1.90, x1.90 (4.00) |
+  | Toasty | 1 | 27.97, 26.42 | x1.94, x2.23 (4.00) |
+  | Toasty | 0 | 23.55, 26.09 | x1.73, x1.56 (4.00, 3.35) |
+
+  In Artisans `dd_free=1` draws 25% farther on average at the same late count. In Toasty it draws 12-43% farther, and its late count is about 2.4 per 300 higher on average, which is inside the run-to-run spread of the `dd_free=0` runs (2.5).
+- **Chosen:** the default stays `dd_free=1`. #323 is closed; no follow-up.
+
+### D303. Hardware session on develop 16257a4: the pad through Encore, the paced audio and a suspend pass on the owner's handheld (#320, #328, 2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("vita is free for testing if you need it", "yes install it"). `artifacts/vita/16257a4.vpk` installed with `hw_run.sh --put-eboot` (eboot SHA-1 cb2c4d46…, READBACK IDENTICAL, `logs/hw-put-16257a4/`), `stats=2` added to the owner's `config.txt` for the run and taken out after (the original kept as `config.txt.before-16257a4`). The owner played by hand with their own settings (PAL disc, widescreen, interp=4, draw distance 400, free camera); log `logs/hw-owner-16257a4-1217b/spyro.log` (10,200 vblanks). An earlier hand-played log, `logs/hw-owner-16257a4-1217/`, turned out to be the previous build (1f9b635, built Dec 16 21:11) and is kept only as its baseline.
+- **Pad (D298, #308):** every handheld button arrived with its PS1 mask: Cross 4000, Circle 2000, Square 8000, Triangle 1000, the d-pad 0010/0020/0040/0080, L 0400 and R 0800 (L1/R1), SELECT 0001, START 0008, SELECT+START 0009 (menu open at 4,406); the rear/front tap opened the menu at 4,651. L2/R2 and L3/R3 were not expected on a handheld with `free_camera=1`; the PS TV check stays in #328.
+- **Audio (D300, #313):** the owner: "sound was fine". Queue dry 6 and cut 7 times in 2.8 minutes, mostly around the menu at 4,500, 0 refused pushes; the previous build in the earlier log: 4 and 5 in 2.6 minutes.
+- **Suspend (D291, D301, #320):** the owner slept the Vita for about 30 s in play and woke it. The game carried on with no hang line and no long catch-up: 34 windows at 59.9 vblanks/s, 52 late vblanks in all, the worst 24 at 5,400 (the previous build's worst: 25 there). The log shows no window stretched by the sleep: Encore's suspend skip (G19) takes the slept vblanks out of the count.
+- **Pacing:** as the previous build's on the same route.
+- **Left in #328:** a first start with no data folder, the owner's Store copy read in place, and a PS TV with a DualShock.
+
+### D304. First start on hardware: an empty data folder gets its `save/` and the no-disc panel (#328, 2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("yes, you do it"). `runtime/autopilot/runs/vita/hw-1217/first-start.sh`: everything in `ux0:data/spyro` (25 entries: the disc images, saves, config, logs, shader cache) renamed into `ux0:data/spyro/hw-aside-1217/` (nothing deleted; `hw_ftp.py` refuses to rename the data folder itself, which is the tools' guard and stays), then develop 16257a4 (eboot SHA-1 cb2c4d46…) for 900 vblanks with `hw_run.sh`, then every entry renamed back. The data folder's listing afterwards was identical to the one before (`before.txt`, `after.txt`).
+- **Result:** the game made `save/` (empty, collected), logged and showed `NO DISC IMAGE FOUND` with the README's instructions (the .bin and .cue, a CloneCD .img, or the Store copy's EBOOT.PBP), waited out `frames=` and exited cleanly (render thread none, GPU quiet). Encore made its own `log/` (empty). Log `runtime/autopilot/runs/vita/hw-1217/first-start/spyro.log`.
+- **Not covered:** a data folder that doesn't exist at all (the top-level `sceIoMkdir`; the folder was emptied, not removed). The Store copy: no PS1 Classic of Spyro is installed under any `pspemu/PSP/GAME` on this Vita now, and the host has no `disc/psn/`, so #328 keeps it, with the PS TV pad check.
+
+### D305. Release hardware check on develop's code (16257a4): title, Artisans and Toasty in real time (2026-12-17)
+
+- **Run:** the owner's yes in the coordinator's conversation ("then you'll do a hardware test and get a pr into main"). develop has no code change since 16257a4 (`artifacts/vita/16257a4.vpk`, SHA-1 8720297f18da, eboot cb2c4d46…, installed at D303). `runtime/autopilot/runs/vita/release-1217/release-check.sh`: `REALTIME=1`, the owner's settings (`DEVICE_DEFAULTS=1`), VITA_IP 192.168.1.11, the Vita lock respected. Logs `logs/hw-rel1217-{title,art,toasty}/`. A first try of the script started no run (a `${pad:+PAD=...}` prefix is not an assignment in bash; fixed with `env`).
+- **Results:** all three reached `frames=` (rc 0), no hang line, the owner's files put back each time.
+
+  | route | windows | vblanks/s | late per 300 | pictures per 300 | audio dry / cut |
+  |---|---|---|---|---|---|
+  | title (`title.cfg`, 2,700) | 9 | 57.1 | 21.5 (30-37 in the five windows with a `shot_hd` picture, 0-1 in the others) | 296.2 | 6 / 7 |
+  | Artisans (pause-ws, 9,000) | 27 | 59.9 | 1.59 (D302: 1.56-1.70) | 298.7 | 6 / 7 |
+  | Toasty (o-toasty, 21,000) | 67 | 59.8 | 22.2 (D302 at `dd_free=1`: 26.4-28.0) | 289.4 | 8 / 9 |
+
+- **Chosen:** develop goes to `main` as it is. The title's late vblanks are the HD screenshots' (the route's own `shot_hd=1`), not the game's.
+
+### D306. OpenPete's own code may be used, with credit; psxrecomp stays reference-only (2026-12-18)
+
+- **Why it changed:** CLAUDE.md listed OpenPete as closed source and PolyForm Noncommercial, so off-limits. Its repository (`github.com/tyscorp/openpete`) went public on 2026-11-20 under the MIT licence (Copyright (c) 2026 Tyson Cleary). Its `NOTICE.md` says the MIT terms cover the files its authors wrote, not `third_party/`, the decomp submodules or its DuckStation patch series. Its author also told the owner we could use it. The owner, 2026-12-18: "yes take it all, including psxrecomp parts if it helps better our code".
+- **Chosen:**
+  - OpenPete's own files may be copied or adapted. The MIT notice goes in `THIRD_PARTY_NOTICES.md`, and each use names the OpenPete commit and file in `docs/translation-log.md`.
+  - Never its assets, and nothing that needs Sony's PsyQ headers (its spyro-1 decomp build uses the user's PsyQ 4.0 headers; our port does not, CLAUDE.md).
+- **Not applied: psxrecomp.** OpenPete vendors PSXRecomp at `third_party/psxrecomp`. That is Matthew Stanley's code under PolyForm Noncommercial 1.0.0 (the same licence as `../psxrecomp-ref`), not Tyson Cleary's, so OpenPete's author can't license it to us. Copying it into this MIT repository would break the MIT licence for the release, and taking the bounty's payment for it would likely count as commercial use.
+  - It stays reference-only, and `tools/check_reference_overlap.py` still runs before releases.
+  - What would change this: a written grant from its copyright holder (MIT or similar) for the files wanted. That would get its own decision.
+- **What to take** (filed as issues): OpenPete v0.5.x's Spyro 1 fixes, each first reproduced on our port; PSP/PS3 `.vmp`, DexDrive `.gme` and VGS `.mem` memory-card import (the Vita's PS1 Classics saves are `.vmp`); its SPU envelope measurements against our gate-only SPU; and a bug-report recorder of the last 30-60 s of play.
+
+### D307. Memory-card import: a card the player copies into the data folder fills port A's empty save (#337, D306, 2026-12-18)
+
+- **Why:** players moving from a PS1 Classic, a DexDrive or an emulator have their Spyro save in another card format; the port's port A starts empty.
+- **Chosen:** when port A has no save of the running region, its first use imports that save from a card in the data folder (or the save folder): a raw `.mcr`/`.mcd`, DexDrive `.gme`, VGS `.mem` or PS1 Classics `.vmp` (`src/platform/common/mcrd_import.c`, called from `libmcrd.c`'s `card_present`).
+  - The card is only read. The `.vmp` signature (HMAC-SHA1, its key from the header's seed through AES-128), the card's header and directory XOR bytes, the block chain, and the save's "SC" header and three slot checksums are all checked; anything else is refused with one log line.
+  - An existing port save is never overwritten: the import writes `<name>.import` and renames it only onto a missing name (kb save-replace-file-safely). Only the running region's file goes into port A.
+  - The safe VPK never opens `ux0:pspemu`. An unsafe app (`SPYRO_UNSAFE`, D157) also reads `SCEVMC0/1.VMP` under `pspemu/PSP/SAVEDATA` (`main.c` switches it on).
+  - OpenPete (D306): the container table (sizes, header lengths, magics) is adapted from `core/host/memcard.c` at 8bc1e67, credited in the file and `docs/translation-log.md`. The `.vmp` MAC is written from its public description (no code copied); OpenPete doesn't check it.
+- **Checked:** host ctest 47/47 with two new tests (`mcrd_import`: four formats, both regions, 18 refused cards, a known answer for the MAC computed apart with Python and OpenSSL; `mcrd_import_mutant`: the signature check removed must fail, and does). Gate: scope, merge and tests ok (579 s), `noassets` ok. Vita3K: the 8 routes and `dark-hollow` on the branch's VPK, 795/795 pictures identical to `base-e603aaa` and `issue-311-1`. Vita builds safe and unsafe.
+- **Not checked:** a real PS1 Classics `.vmp` on hardware (#340).
+
+### D308. Bug reports: the Vita records the pad since boot and writes a report the host replays (#339, 2026-12-18)
+
+- **Why:** a player's bug on hardware is hard to reproduce from a description; the game is deterministic from its pad input, so the input is the bug report.
+- **Chosen:** the Vita records the 8 pad bytes the game got each vblank, only when they change (12 B a change, chained 48 KB blocks, capped by `bug_report_kb`, default 4096; at the cap it becomes a ring and says so), plus the vblanks a real-time VSync caught up (`src/platform/common/bugrep.c`).
+  - L1+R1+SELECT, or SAVE BUG REPORT at the top of the menu's GAME section, writes `ux0:data/spyro/reports/<date-time>-v<vblank>/`: the log as a host `--pad` script, `--hitch` lines, the last 60 s on their own, the memory cards as they were at boot, a save state with its chunk hashes, `spyro.log`, `config.txt`, and the logic settings as host options read from the live globals.
+  - On by default (`bug_report=0` turns it off): it costs about 1.7 µs a vblank (0.01% in Vita3K).
+  - A Vita save state can't load on the host (D51), so `tools/bugrep_replay.py` replays from boot on the native-memory linux32 host (`-DSPYRO_NATIVE_MEM=ON`) and checks the state it reaches: the address-free chunks' hashes equal, every other difference an address of each build.
+  - New menu rows go at the top of GAME, so the rows that the toasty60 and dark-hollow routes count from the bottom don't move.
+- **Checked:** host ctest 47/47 with `bugrep_log` and `bugrep_compare` (gate: 532 s, `noassets` ok). Vita3K: the 8 routes and `dark-hollow` on the merged branch, 796/796 pictures identical. Two Vita3K reports, at `realtime=0` and at `realtime=1` with 14 late VSyncs, replayed on the host to the report's state (`runtime/autopilot/runs/vita/issue-339-1/replay-final-rt{0,1}.txt`).
+- **Not done:** more than 16 late VSyncs, a state loaded or a setting changed during the session, and replaying the last 60 s alone (#342); a report made on hardware (#343).
+
+### D309. The vertex cache's names table probes to a free place, so route Si has one answer in every layout (#331, 2026-12-18)
+
+- **Why:** route Si's same-answers stream had two polygons (14,963,464; 14,975,777) whose answer changed with the build's layout (develop's three answers A/B/C; #272 blocked on it).
+- **Found:** the presenter's moby names (`nm`, #310). A name's anchors hold its record's address (`moby_hand.c` `MOBY_NAME`, seq = rec >> 3), and the presenter's records are in `g_pres_work` (.bss), so the names' hash homes moved with text and data size. `nm_slot` probed 8 slots from 2048 homes (>> 21 on a 4096-slot table), so which names found no place moved too: 10-14 lost on Si by build. Per-polygon traces: the frame's log, lc, entries and own points identical in every layout, only `nm` different; `-falign-functions` alone moved the answer (addresses, not code generation).
+- **Chosen:** `nm_slot` takes its home from the hash's top 12 bits and probes to a free place (`src/platform/common/vcache.c`); the table is full only with all 4096 taken.
+- **Checked:** Si's stream byte-identical (SHA-1 6964123b817f, 0 names lost) across develop plain, `-falign-functions=32/64`, pattern and zero init, and #272's three layouts. Develop's same-answers base moves by one polygon: 14,975,777 is newly handled; nothing handled before changed. Gate: host tests ok (490 s), `noassets` ok; Vita3K 8 routes and `dark-hollow`, 796/796 pictures identical (names never fill there). Run folder `runtime/autopilot/runs/vita/issue-331-2`.
+- **Not done:** the presenter's seq could come from the record's offset in its work area rather than its address (`moby_hand.c`); no longer needed for the answers.
+
+### D310. Spyro's SPU envelopes stay a gate (#338, D306, 2026-12-18)
+
+- **Why:** OpenPete measured the SPU's ADSR envelopes; our SPU treats every envelope as a gate.
+- **Found:** Spyro sets one ADSR, at init (`spu.c:39-58`; PsyQ packs it as ADSR1 000F, ADSR2 0000). The host counted that one setting for every key-on over the whole-game tour, the attract demos and route A (416, 442 and 242 key-ons). Against OpenPete's measured envelopes (8bc1e67 `tests/unit/data/spu-envelope/reference.env`; its reference is DuckStation with the SCPH1001 BIOS, not a console), that ADSR is a gate except for 6 samples after a key-on (0, 0.44, 0.87, 1.0, a one-sample dip to 0.50, 0.94) and 2 after a key-off.
+- **Chosen:** no switch and no envelope model. A host A/B with the measured envelope gives identical traces, and WAVs that differ in 48 and 14 frames (69.5 and 84.1 dB below the mix). Details: `docs/spu-envelope.md`.
+- **Recheck** if a measurement from a console disagrees with DuckStation's.
+- **Found on the way:** Encore's `ps1_spu_env.c` misses the decay's dip (29 of 68 of OpenPete's cases match; 62 with the decay stepping before its compare), for the port retro. A voice keyed on and off in one `SpuUpdate`: #344.
