@@ -96,6 +96,21 @@ def explain(a, b, ra, rb):
         (a0, a1), (b0, b1) = ra[k], rb[k]
         if a0 <= a < a1 and b0 <= b < b1 and a - a0 == b - b0:
             return k
+    # an address kept relative to the block's base (src/game/psx_mem.h's
+    # packed addresses): the data labels at the same offset
+    ta, tb = (a + ra["block"][0]) & 0xFFFFFFFF, (b + rb["block"][0]) & 0xFFFFFFFF
+    (a0, a1), (b0, b1) = ra["labels"], rb["labels"]
+    if a0 <= ta < a1 and b0 <= tb < b1 and ta - a0 == tb - b0:
+        return "block-relative labels"
+    # packed addresses (src/game/psx_mem.h, the native build): the low bits of
+    # the host address, which decode relative to the block's base; the bits
+    # above them (an OT tag's length) the same in both
+    for name, mask, shift in (("24-bit", 0xFFFFFF, 0), ("21-bit", 0x1FFFFF, 0), ("halved", 0x1FFFFF, 1)):
+        if (a & ~mask) == (b & ~mask):
+            oa = (((a & mask) << shift) - ra["block"][0]) & ((mask << shift) | shift)
+            ob = (((b & mask) << shift) - rb["block"][0]) & ((mask << shift) | shift)
+            if oa == ob and oa < ra["block"][1] - ra["block"][0]:
+                return name + " packed"
     for k in ("code", "image"):  # not checked further: another compiler's layout
         (a0, a1), (b0, b1) = ra[k], rb[k]
         if a0 <= a < a1 and b0 <= b < b1:

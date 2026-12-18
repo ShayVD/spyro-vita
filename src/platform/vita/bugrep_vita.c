@@ -35,6 +35,7 @@
 
 extern int g_psx_spu_native;     /* psx_spu.h: the native mix (mixer=3) */
 const char *psx_mcrd_root(void); /* libmcrd.c: the memory cards' folder */
+extern int g_native_draw, g_nd_fast, g_nd_direct; /* src/game/native_draw.c (D82, D92, D99) */
 const char *vita_data_dir(void);  /* main.c */
 const char *vita_save_dir(void);  /* main.c */
 
@@ -66,6 +67,7 @@ typedef struct {
   int analog, free_camera, invert_x, invert_y, speed, no_recentre;
   int widescreen, ws_logic, ws_exact, interp, interp_mobys, interp_anim;
   int tick60, lod_scale, lod_budget, lod_free, skip_logos, cd_native, spu_native, pal50;
+  int native_draw, nd_fast, nd_direct; /* what the renderers write to the primitive buffers */
 } Logic;
 
 static Logic s_logic;
@@ -92,6 +94,9 @@ static void logic_now(Logic *l) {
   l->cd_native = g_vita_opts.cd_native;
   l->spu_native = g_psx_spu_native;
   l->pal50 = g_RegionPal50;
+  l->native_draw = g_native_draw;
+  l->nd_fast = g_nd_fast;
+  l->nd_direct = g_nd_direct;
 }
 
 static void host_args(FILE *f, const Logic *l) {
@@ -128,6 +133,9 @@ static void host_args(FILE *f, const Logic *l) {
     fprintf(f, " --mixer 3");
   if (l->pal50)
     fprintf(f, " --pal50");
+  if (l->native_draw) /* the primitive buffers hold what the native draw lists leave (D82) */
+    fprintf(f, "%s --nd-fast %d%s", l->native_draw == 2 ? " --native-draw-parse" : " --native-draw",
+            l->nd_fast, l->nd_direct ? " --nd-direct" : "");
   fputc('\n', f);
 }
 
