@@ -241,3 +241,14 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - OpenPete (D306): the container table (sizes, header lengths, magics) is adapted from `core/host/memcard.c` at 8bc1e67, credited in the file and `docs/translation-log.md`. The `.vmp` MAC is written from its public description (no code copied); OpenPete doesn't check it.
 - **Checked:** host ctest 47/47 with two new tests (`mcrd_import`: four formats, both regions, 18 refused cards, a known answer for the MAC computed apart with Python and OpenSSL; `mcrd_import_mutant`: the signature check removed must fail, and does). Gate: scope, merge and tests ok (579 s), `noassets` ok. Vita3K: the 8 routes and `dark-hollow` on the branch's VPK, 795/795 pictures identical to `base-e603aaa` and `issue-311-1`. Vita builds safe and unsafe.
 - **Not checked:** a real PS1 Classics `.vmp` on hardware (#340).
+
+### D308. Bug reports: the Vita records the pad since boot and writes a report the host replays (#339, 2026-12-18)
+
+- **Why:** a player's bug on hardware is hard to reproduce from a description; the game is deterministic from its pad input, so the input is the bug report.
+- **Chosen:** the Vita records the 8 pad bytes the game got each vblank, only when they change (12 B a change, chained 48 KB blocks, capped by `bug_report_kb`, default 4096; at the cap it becomes a ring and says so), plus the vblanks a real-time VSync caught up (`src/platform/common/bugrep.c`).
+  - L1+R1+SELECT, or SAVE BUG REPORT at the top of the menu's GAME section, writes `ux0:data/spyro/reports/<date-time>-v<vblank>/`: the log as a host `--pad` script, `--hitch` lines, the last 60 s on their own, the memory cards as they were at boot, a save state with its chunk hashes, `spyro.log`, `config.txt`, and the logic settings as host options read from the live globals.
+  - On by default (`bug_report=0` turns it off): it costs about 1.7 µs a vblank (0.01% in Vita3K).
+  - A Vita save state can't load on the host (D51), so `tools/bugrep_replay.py` replays from boot on the native-memory linux32 host (`-DSPYRO_NATIVE_MEM=ON`) and checks the state it reaches: the address-free chunks' hashes equal, every other difference an address of each build.
+  - New menu rows go at the top of GAME, so the rows that the toasty60 and dark-hollow routes count from the bottom don't move.
+- **Checked:** host ctest 47/47 with `bugrep_log` and `bugrep_compare` (gate: 532 s, `noassets` ok). Vita3K: the 8 routes and `dark-hollow` on the merged branch, 796/796 pictures identical. Two Vita3K reports, at `realtime=0` and at `realtime=1` with 14 late VSyncs, replayed on the host to the report's state (`runtime/autopilot/runs/vita/issue-339-1/replay-final-rt{0,1}.txt`).
+- **Not done:** more than 16 late VSyncs, a state loaded or a setting changed during the session, and replaying the last 60 s alone (#342); a report made on hardware (#343).
