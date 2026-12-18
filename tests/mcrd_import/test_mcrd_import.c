@@ -11,7 +11,7 @@
 #include "psx_mcrd_import.h"
 #include "psx_region.h"
 
-#include <encore/discimage.h>
+#include "psx_cdimage.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -186,14 +186,14 @@ static void write_file(const char *path, const unsigned char *b, long n) {
 static void sha1_file(const char *path, char hex[41]) {
   unsigned char buf[4096];
   size_t n;
-  EncSha1 s;
+  PsxSha1 s;
   FILE *f = fopen(path, "rb");
-  enc_sha1_init(&s);
+  psx_sha1_init(&s);
   while (f && (n = fread(buf, 1, sizeof buf, f)) > 0)
-    enc_sha1_update(&s, buf, (unsigned)n);
+    psx_sha1_update(&s, buf, (unsigned)n);
   if (f)
     fclose(f);
-  enc_sha1_hex(&s, hex);
+  psx_sha1_hex(&s, hex);
 }
 
 static int exists(const char *path) {

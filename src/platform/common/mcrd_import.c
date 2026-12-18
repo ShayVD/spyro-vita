@@ -14,7 +14,7 @@
 #include "psx_mcrd_import.h"
 #include "psx_aes128.h"
 
-#include <encore/discimage.h> /* enc_sha1_* */
+#include "psx_cdimage.h" /* psx_sha1_*: Encore's SHA-1 */
 
 #include <dirent.h>
 #include <errno.h>
@@ -71,10 +71,10 @@ static unsigned rd32(const unsigned char *p) {
   return p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24;
 }
 
-static void sha1_bytes(EncSha1 *s, unsigned char out[20]) {
+static void sha1_bytes(PsxSha1 *s, unsigned char out[20]) {
   char hex[41];
   int i;
-  enc_sha1_hex(s, hex);
+  psx_sha1_hex(s, hex);
   for (i = 0; i < 20; i++) {
     char two[3] = {hex[i * 2], hex[i * 2 + 1], 0};
     out[i] = (unsigned char)strtoul(two, NULL, 16);
@@ -86,7 +86,7 @@ void psx_vmp_mac(const unsigned char *vmp, unsigned char mac[20]) {
   const unsigned char *seed = vmp + VMP_SEED;
   unsigned char key[64], pad[64], dec[16], enc[16], inner[20];
   PsxAes128 aes;
-  EncSha1 s;
+  PsxSha1 s;
   int i;
   /* the HMAC key: the seed's first block decrypted and whitened with the IV,
    * then its first block encrypted, mixed with the seed's last 4 bytes, 4
@@ -102,17 +102,17 @@ void psx_vmp_mac(const unsigned char *vmp, unsigned char mac[20]) {
   /* HMAC-SHA1 over the file with the signature zeroed */
   for (i = 0; i < 64; i++)
     pad[i] = key[i] ^ 0x36;
-  enc_sha1_init(&s);
-  enc_sha1_update(&s, pad, 64);
-  enc_sha1_update(&s, vmp, VMP_MAC);
-  enc_sha1_update(&s, zero, 20);
-  enc_sha1_update(&s, vmp + VMP_MAC + 20, VMP_HEADER + PSX_CARD_SIZE - (VMP_MAC + 20));
+  psx_sha1_init(&s);
+  psx_sha1_update(&s, pad, 64);
+  psx_sha1_update(&s, vmp, VMP_MAC);
+  psx_sha1_update(&s, zero, 20);
+  psx_sha1_update(&s, vmp + VMP_MAC + 20, VMP_HEADER + PSX_CARD_SIZE - (VMP_MAC + 20));
   sha1_bytes(&s, inner);
   for (i = 0; i < 64; i++)
     pad[i] = key[i] ^ 0x5C;
-  enc_sha1_init(&s);
-  enc_sha1_update(&s, pad, 64);
-  enc_sha1_update(&s, inner, 20);
+  psx_sha1_init(&s);
+  psx_sha1_update(&s, pad, 64);
+  psx_sha1_update(&s, inner, 20);
   sha1_bytes(&s, mac);
 }
 
