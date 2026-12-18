@@ -23,7 +23,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/vcache/CMakeLists.txt"
       ],
       "agent": "adfc52694a57ea6cd",
-      "reported": false
+      "reported": true
     },
     {
       "issue": 338,
@@ -37,7 +37,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/"
       ],
       "agent": "a6ea829651002916f",
-      "reported": false
+      "reported": true
     },
     {
       "issue": 339,
