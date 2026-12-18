@@ -44,3 +44,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D304 #328 first start on hardware (2026-12-17T14:19:20Z)
 - D305 release hardware check 2026-12-17 (2026-12-17T16:24:02Z)
 - D306 OpenPete MIT code allowed; psxrecomp stays reference-only (2026-12-18T16:49:56Z)
+- D307 #337 memory-card import (2026-12-18T19:56:17Z)
