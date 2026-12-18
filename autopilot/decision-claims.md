@@ -46,3 +46,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D306 OpenPete MIT code allowed; psxrecomp stays reference-only (2026-12-18T16:49:56Z)
 - D307 #337 memory-card import (2026-12-18T19:56:17Z)
 - D308 #339 bug reports (2026-12-18T21:33:07Z)
+- D309 #331 names table (2026-12-18T21:34:34Z)
