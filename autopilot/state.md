@@ -53,7 +53,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "README.md"
       ],
       "agent": "a624aabf2103ad5d1",
-      "reported": false
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
