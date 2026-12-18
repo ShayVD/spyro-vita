@@ -26,24 +26,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "reported": false
     },
     {
-      "issue": 337,
-      "branch": "feat/337-import-ps1-classics-vmp-dexdrive-gme-and",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-337",
-      "pids": [],
-      "started_at": "2026-12-18T00:00Z",
-      "last_commit_at": "2026-12-18T00:00Z",
-      "files": [
-        "src/platform/common/libmcrd.c",
-        "src/platform/common/",
-        "src/platform/vita/main.c",
-        "tests/",
-        "docs/translation-log.md",
-        "README.md"
-      ],
-      "agent": "abd11388a7d78afc7",
-      "reported": true
-    },
-    {
       "issue": 338,
       "branch": "test/338-check-spyro-s-spu-envelopes-against",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-338",
@@ -867,3 +849,4 @@ continue.
 - 2026-12-18T18:15Z tick: disk 9.8 GB free (under 10 GB: nothing new started); workers #331, #337 (committed b3c2c66), #338 running; two other sessions' containers busy. Asked the owner whether to prune closed issues' gate run folders (~20 GB).
 - 2026-12-18T18:30Z cleanup (owner: "Yes delete every closed issues stuff. Do a good clean up"): removed the run folders of 37 closed issues, 5 old vita baselines and 4 pre-targets folders (26 GB); kept base-e603aaa, issue-311-1 and issue-318-1 (dark-hollow/counters), open issues' runs, and the hw route files (moved to runs/vita/hw-kept/, release-check.sh updated); pruned worktree metadata, deleted merged branches of closed issues, kept the 2 newest VPKs. Disk 38 GB free.
 - 2026-12-18T18:35Z owner: "Start again": worker on #339 (bug-report recorder; told to keep off #331/#337/#338's files). #334-#336 wait for #331 (vcache/wobble/draw-distance code). Machine load ~21 on 8 cores.
+- 2026-12-18T20:00Z merged #337 (D307, card import; routes 795/795 identical); filed the real-.vmp hardware check. #339 will collide on README.md.
