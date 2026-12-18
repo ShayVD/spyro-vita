@@ -31,10 +31,14 @@
  *
  * Usage: test_vcache_helper_real [--passes N] [--frames N] [--seed S] [--stress]
  * VC_RACE_MUTANT=1|2|3 (vcache.c VH_MUTANT; the test must fail):
- *  1 an owner works an entry out while the helper holds it;
- *  2 the helper clears T_PEND as it starts, so an owner's fast path reads
- *    the entry while it is half done;
- *  3 an owner's flush ignores cov and works the helper's records out again. */
+ *  1 the helper stages its copy whatever the claim word (a store, not the
+ *    CAS W -> S), so an owner's take while it worked is lost;
+ *  2 an owner adopts a staged copy but not its end (cov), so its flush works
+ *    the helper's records out again;
+ *  3 an owner's flush ignores cov and works the helper's records out again.
+ * (#272 attempt 2: the helper works on a copy, plan B, so an owner never
+ * waits; attempt 1's mutants 1 and 2, an owner working out an entry the
+ * helper held and the helper clearing T_PEND, have no place left.) */
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <sched.h>
@@ -84,6 +88,21 @@ void vh_test_delay(void) {
   unsigned d;
   for (d = 0; d < s_hdelay; d++)
     relax();
+}
+/* #272 attempt 2: the helper preempted while it has an entry (W), 1 in
+ * s_hpause times (0: never), for 20-275 us, so owners take entries from it
+ * (its copy dropped) as the render thread's preemptions make them do on the
+ * Vita: where 0, after its copy and before the copy's check; 1, before it
+ * stages the copy */
+static unsigned s_hpause;
+void vh_test_pause(int where) {
+  static unsigned n;
+  struct timespec ts = {0, 0};
+  if (!s_hpause || ++n % s_hpause)
+    return;
+  (void)where;
+  ts.tv_nsec = 20000 + (long)((n * 2654435761u) >> 24) * 1000;
+  nanosleep(&ts, NULL);
 }
 
 /* ---- the frames ---- */
@@ -482,11 +501,13 @@ int main(int argc, char **argv) {
   /* vc_helper=1 under varied timing */
   psx_vcache_set_helper(1);
   for (p = 0; p < passes; p++) {
-    static const unsigned hd[] = {0, 0, 40, 400}, wd[] = {0, 0, 20, 200}, gd[] = {0, 0, 64, 1024};
+    static const unsigned hd[] = {0, 0, 40, 400}, wd[] = {0, 0, 20, 200}, gd[] = {0, 0, 64, 1024},
+                          hp[] = {0, 64, 16, 4};
     uint32_t r = seed * 7919u + (uint32_t)p * 104729u + 1u;
     char what[64];
     rnd(&r);
     s_hdelay = stress || g_vh_test_mutant ? 200 + rnd(&r) % 400 : hd[rnd(&r) % 4];
+    s_hpause = stress || g_vh_test_mutant ? 4 + rnd(&r) % 12 : hp[rnd(&r) % 4];
     s_wdelay = stress ? rnd(&r) % 200 : wd[rnd(&r) % 4];
     s_gdelay = stress ? 256 + rnd(&r) % 2048 : gd[rnd(&r) % 4];
     snprintf(what, sizeof what, "vc_helper=1 pass %d", p);
@@ -505,10 +526,10 @@ int main(int argc, char **argv) {
     printf("vcache helper real: %d frames, then vc_helper=2 and %d passes of vc_helper=1, %llu "
            "polygons compared; the helper worked out %u projections (%u entries); the game "
            "thread kept %u, worked out %u at once with the helper behind; owners took %u entries "
-           "before the helper and waited %u times for one it held (worst %u us); %u handshake "
-           "waits; far_full %u%s (#272)\n",
-           frames, passes, s_polys, hs.worked, hs.ents, hs.kept, hs.behind, hs.steal, hs.wait,
-           hs.wait_max_us, hs.hs_wait, hs.far_full, g_vh_test_mutant ? " (mutant)" : "");
+           "before the helper, %u while it worked on its copy (dropped) and adopted %u copies; "
+           "%u handshake waits (worst %u us); far_full %u%s (#272)\n",
+           frames, passes, s_polys, hs.worked, hs.ents, hs.kept, hs.behind, hs.steal, hs.drop,
+           hs.adopt, hs.hs_wait, hs.hs_max_us, hs.far_full, g_vh_test_mutant ? " (mutant)" : "");
     printf("vcache helper real: %llu answers different, %llu passes with projections worked out "
            "twice, %llu with some never\n",
            s_fail_ans, s_fail_twice, s_fail_never);

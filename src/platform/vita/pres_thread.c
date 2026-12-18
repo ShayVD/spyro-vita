@@ -221,9 +221,11 @@ int vita_vchelp_init(void) {
 
 /* "vchelp" line (with vc_helper set): per vblank the projections the
  * helper worked out and its busy time, the game thread's keeps and its
- * projections worked out at once with the helper behind, owners' takes
- * before the helper and waits for it, the handshake's waits, and far_full
- * (vcache.c's `vcache far:` line has it too) */
+ * projections worked out at once with the helper behind; owners' takes
+ * before the helper, while it worked on its copy (dropped) and of its
+ * staged copies (adopted): an owner never waits for it (#272 attempt 2);
+ * the handshake's waits and the longest, and far_full (vcache.c's `vcache
+ * far:` line has it too) */
 static void vchelp_report(int vblank) {
   static unsigned long long t0;
   static int v0;
@@ -235,16 +237,16 @@ static void vchelp_report(int vblank) {
   psx_vcache_helper_stats(&s);
   if (t0 && vblank > v0) {
     const unsigned n = (unsigned)(vblank - v0), wall = (unsigned)(t - t0),
-                   b = s.busy_us - l.busy_us, w = s.wait - l.wait;
+                   b = s.busy_us - l.busy_us;
     vita_log("vchelp %d: vc_helper=%d; the helper worked out %u projections per vblank (%u "
              "entries), busy %u.%02u ms per vblank (%u%%); the game thread kept %u, worked out "
-             "%u at once with the helper behind; owners took %u entries before it and waited "
-             "%u times for one it held (%u us, worst %u us since the start); %u table handovers "
-             "waited; far_full %u",
+             "%u at once with the helper behind; owners took %u entries before it, %u while it "
+             "worked on them (its copies dropped) and adopted %u of its copies, never waiting; "
+             "%u table handovers waited (worst %u us since the start); far_full %u",
              vblank, psx_vcache_helper_mode(), (s.worked - l.worked) / n, s.ents - l.ents,
              b / n / 1000, b / n % 1000 / 10, wall ? (unsigned)(b * 100ull / wall) : 0,
-             (s.kept - l.kept) / n, (s.behind - l.behind) / n, s.steal - l.steal, w,
-             s.wait_us - l.wait_us, s.wait_max_us, s.hs_wait - l.hs_wait,
+             (s.kept - l.kept) / n, (s.behind - l.behind) / n, s.steal - l.steal,
+             s.drop - l.drop, s.adopt - l.adopt, s.hs_wait - l.hs_wait, s.hs_max_us,
              s.far_full - l.far_full);
   }
   t0 = t;

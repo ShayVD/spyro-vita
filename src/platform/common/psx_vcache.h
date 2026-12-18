@@ -472,12 +472,14 @@ extern VCacheCounters g_vcache_ctr[2];
  * and the helper's words after VCR_STORE: the projections the game thread
  * worked out at once because the helper was behind (VCR_BEHIND, [0]),
  * entries an owner took before the helper reached them (VCR_STEAL, [0] the
- * game thread, [1] the walk), owners' waits for an entry the helper held
- * (VCR_WAIT, VCR_WAIT_US) and the entries the helper worked out (VCR_ENTS,
- * [2]); 0 with vc_helper=0. */
+ * game thread, [1] the walk), entries an owner took while the helper was
+ * working on its copy, which it then dropped (VCR_DROP, [0] or [1]; #272
+ * attempt 2: an owner never waits for the helper), the entries the helper
+ * worked out (VCR_ENTS, [2]) and the staged copies owners adopted
+ * (VCR_ADOPT, [0] or [1]); 0 with vc_helper=0. */
 enum {
   VCR_KEPT, VCR_ONCE, VCR_WORKED, VCR_DIV, VCR_PROBES, VCR_LINES, VCR_STORE,
-  VCR_BEHIND, VCR_STEAL, VCR_WAIT, VCR_WAIT_US, VCR_ENTS, VCR_N
+  VCR_BEHIND, VCR_STEAL, VCR_DROP, VCR_ADOPT, VCR_ENTS, VCR_N
 };
 extern unsigned g_vcache_rec[3][VCR_N];
 
@@ -507,8 +509,10 @@ typedef struct {
   unsigned kept;     /* the logic draw's projections the game thread kept */
   unsigned behind;   /* ... worked out at once because the helper was behind */
   unsigned steal;    /* entries owners took before the helper */
-  unsigned wait, wait_us, wait_max_us; /* owners' waits for an entry the helper held */
+  unsigned drop;     /* ... while it worked on its copy (the copy dropped; never a wait) */
+  unsigned adopt;    /* its staged copies owners adopted */
   unsigned hs_wait;  /* tables the game thread waited for the helper to leave */
+  unsigned hs_max_us; /* the longest of those waits since the start */
   unsigned far_full; /* far or lfar slots refused, the array full (VCacheStats far_full, both kinds) */
 } PsxVcacheHelperStats;
 void psx_vcache_helper_stats(PsxVcacheHelperStats *out);
