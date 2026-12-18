@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Replay a spyro-vita bug report on the linux32 host and check it reaches the
+report's state (issue #339; src/platform/vita/bugrep_vita.c writes reports).
+
+  tools/bugrep_replay.py REPORT_DIR --bin SPYRO [--disc disc/files] [--out DIR]
+                         [--runner "tools/tc"] [--force]
+  tools/bugrep_replay.py --compare A.bin B.bin
+
+A report holds the pad since boot (pad.txt), the late VSyncs of a real-time
+run (steps.txt), the memory cards at boot, the game's settings as the host's
+options (report.txt host_args=), a save state of the moment (state1.bin) and
+each of its chunks' hashes. The host plays pad.txt from boot with those
+options and the cards, asks for a save state at the loop top the Vita asked
+at (vblank_request), so it is written at the next loop top as the Vita's was,
+and hashes every chunk there (--state-hash).
+
+SPYRO must be a native-memory host build (-DSPYRO_NATIVE_MEM=ON,
+docs/host-build.md: build/linux32-native), whose states are format 2 as the
+Vita's. A state holds addresses (D51), and the Vita's and the host's differ, so
+no build loads the other's state. The check instead:
+  - chunks without addresses (scratchpad, kernel RAM, VRAM, SPU, XA, the
+    card's result, the vblank, the 60 Hz rules, PAL's) must hash the same;
+  - every other chunk must be identical but for words that are an address in
+    both builds: the same offset into the game's memory block (BLCK) or the
+    data labels (LABL), or a code or other image address in each.
+Exit 0 when the replay reached the same state, 1 when it didn't, 2 when it
+couldn't run (a bad report, a report the host can't replay).
+
+What the host can't follow (report.txt and its notes say): a state loaded on
+the Vita during the session (from_boot=0), a log that outgrew its cap, a
+setting changed in the menu (the replay keeps the report's settings), more
+than 16 late VSyncs or one over 9 vblanks (the host's --hitch), and in real
+time anything else the clock decides (a CD read's completion with cd_async=1,
+dd_budget=auto's draw distance at 60 Hz)."""
+import argparse
+import collections
+import os
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+
+HDR = struct.Struct("<8sII64s6I3iI")  # src/game/savestate.c's Header
+# chunks that hold no address of the build (savestate.c k_chunks)
+NO_ADDRESSES = {"SCRP", "KRAM", "VRAM", "SPU ", "XA  ", "MCRD", "PLAT", "T60 ", "REGN"}
+HITCH_MAX, HITCH_N_MAX = 16, 8  # the host's --hitch (host.h, main.c)
+
+
+def read_state(path):
+    d = open(path, "rb").read()
+    h = HDR.unpack_from(d, 0)
+    hdr = dict(magic=h[0], format=h[1], header_size=h[2], build=h[3].rstrip(b"\0").decode(),
+               layout=h[4:10], vblank=h[10], gamestate=h[11], level=h[12], nchunks=h[13])
+    if hdr["magic"] != b"SPYVSTAT":
+        raise ValueError(f"{path}: not a save state")
+    o = hdr["header_size"]
+    chunks = collections.OrderedDict()
+    for _ in range(hdr["nchunks"]):
+        tag, n = struct.unpack_from("<4sI", d, o)
+        o += 8
+        chunks[tag.decode()] = d[o:o + n]
+        o += n
+    return hdr, chunks
+
+
+def hash32(p, h=0x811C9DC5):
+    """savestate.c hash32."""
+    n = len(p) & ~3
+    for (w,) in struct.iter_unpack("<I", p[:n]):
+        h = ((h ^ w) * 0x01000193) & 0xFFFFFFFF
+        h ^= h >> 15
+    for b in p[n:]:
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def regions(hdr, chunks):
+    """The build's address ranges: name -> (start, end), from the header's
+    layout words (format 2: block, labels, text end, bss end, two functions)."""
+    L = hdr["layout"]
+    blk = chunks.get("BLCK", b"")
+    lab = chunks.get("LABL", b"")
+    text_lo = min(L[4], L[5]) & ~0xFFFFFF
+    return {
+        "block": (L[0], L[0] + len(blk)),
+        "labels": (L[1], L[1] + len(lab)),
+        "code": (text_lo, L[2]),
+        "image": (L[2], L[3]),
+    }
+
+
+def explain(a, b, ra, rb):
+    """The kind of address a (build A) and b (build B) both are, or None."""
+    for k in ("block", "labels"):
+        (a0, a1), (b0, b1) = ra[k], rb[k]
+        if a0 <= a < a1 and b0 <= b < b1 and a - a0 == b - b0:
+            return k
+    for k in ("code", "image"):  # not checked further: another compiler's layout
+        (a0, a1), (b0, b1) = ra[k], rb[k]
+        if a0 <= a < a1 and b0 <= b < b1:
+            return k
+    return None
+
+
+def compare(path_a, path_b, out=sys.stdout, show=12):
+    """0 when the two states (two builds) are the same but for addresses."""
+    ha, ca = read_state(path_a)
+    hb, cb = read_state(path_b)
+    ok = True
+    print(f"A {path_a}: build {ha['build']!r}, vblank {ha['vblank']}, gamestate {ha['gamestate']}, "
+          f"level {ha['level']}", file=out)
+    print(f"B {path_b}: build {hb['build']!r}, vblank {hb['vblank']}, gamestate {hb['gamestate']}, "
+          f"level {hb['level']}", file=out)
+    for k in ("format", "vblank", "gamestate", "level"):
+        if ha[k] != hb[k]:
+            print(f"header {k}: {ha[k]} / {hb[k]}: differs", file=out)
+            ok = False
+    if list(ca) != list(cb):
+        print(f"chunks: {list(ca)} / {list(cb)}: differ", file=out)
+        return 1
+    ra, rb = regions(ha, ca), regions(hb, cb)
+    for tag in ca:
+        xa, xb = ca[tag], cb[tag]
+        if len(xa) != len(xb):
+            print(f"chunk {tag}: length {len(xa)} / {len(xb)}", file=out)
+            ok = False
+            continue
+        if xa == xb:
+            print(f"chunk {tag}: {len(xa)} bytes, identical (hash {hash32(xa):08x})", file=out)
+            continue
+        kinds = collections.Counter()
+        bad = []
+        n4 = len(xa) & ~3
+        wa = struct.unpack_from(f"<{n4 // 4}I", xa)
+        wb = struct.unpack_from(f"<{n4 // 4}I", xb)
+        for i, (a, b) in enumerate(zip(wa, wb)):
+            if a == b:
+                continue
+            k = explain(a, b, ra, rb) if tag not in NO_ADDRESSES else None
+            if k:
+                kinds[k] += 1
+            else:
+                bad.append((i * 4, a, b))
+        if xa[n4:] != xb[n4:]:
+            bad.append((n4, -1, -1))
+        desc = ", ".join(f"{n} {k}" for k, n in kinds.most_common())
+        if bad:
+            ok = False
+            print(f"chunk {tag}: {len(xa)} bytes, {len(bad)} words differ that are not addresses"
+                  + (f" ({desc} addresses)" if desc else ""), file=out)
+            for o, a, b in bad[:show]:
+                print(f"  {tag}+{o:#x}: {a:#010x} / {b:#010x}", file=out)
+        else:
+            print(f"chunk {tag}: {len(xa)} bytes, the same but for addresses ({desc})", file=out)
+    print("SAME: the two states differ only in addresses" if ok else "DIFFERENT: see above", file=out)
+    return 0 if ok else 1
+
+
+def self_test():
+    """compare() on made-up states of two builds (ctest bugrep_compare)."""
+    import io
+    import tempfile
+
+    def state(blk, lab, f1, f2, etext, end, words, vram):
+        chunks = [("BLCK", struct.pack("<16I", *words(blk, lab, f1))),
+                  ("LABL", struct.pack("<4I", blk + 8, 0, 0, 7)),
+                  ("VRAM", bytes(vram))]
+        h = HDR.pack(b"SPYVSTAT", 2, HDR.size, b"test", blk, lab, etext, end, f1, f2, 100, 4, 10,
+                     len(chunks))
+        return h + b"".join(struct.pack("<4sI", t.encode(), len(d)) + d for t, d in chunks)
+
+    def words(blk, lab, f1, bad=0):
+        w = [0] * 16
+        w[0], w[1], w[2], w[3] = blk + 0x20, lab + 4, f1 + 0x40, 0x1234
+        w[4] = 0x5678 + bad
+        return w
+
+    vita = (0x88005000, 0x8140ABE0, 0x81000100, 0x81000200, 0x81300000, 0x81500000)
+    host = (0x3FBED000, 0x082EEBE0, 0x08049000, 0x08049100, 0x08200000, 0x08400000)
+    cases = [  # (what, host's words, host's VRAM, the result wanted)
+        ("only addresses differ", lambda b, l, f: words(b, l, f), [1, 2, 3, 4], 0),
+        ("a data word differs", lambda b, l, f: words(b, l, f, 1), [1, 2, 3, 4], 1),
+        ("a pointer to another place", lambda b, l, f: [b + 0x24] + words(b, l, f)[1:], [1, 2, 3, 4], 1),
+        ("a chunk without addresses differs", lambda b, l, f: words(b, l, f), [1, 2, 3, 5], 1),
+    ]
+    fails = 0
+    with tempfile.TemporaryDirectory() as d:
+        a = os.path.join(d, "a.bin")
+        open(a, "wb").write(state(*vita, words, [1, 2, 3, 4]))
+        for what, w, vram, want in cases:
+            b = os.path.join(d, "b.bin")
+            open(b, "wb").write(state(*host, w, vram))
+            out = io.StringIO()
+            got = compare(a, b, out=out)
+            print(f"self-test: {what}: {'ok' if got == want else 'WRONG'} ({got}, want {want})")
+            if got != want:
+                print(out.getvalue())
+                fails += 1
+    return 1 if fails else 0
+
+
+def read_report(path):
+    kv, notes, in_notes = {}, [], False
+    for line in open(os.path.join(path, "report.txt")):
+        line = line.rstrip("\n")
+        if line.startswith("#") or not line:
+            continue
+        if line == "[notes]":
+            in_notes = True
+        elif in_notes:
+            notes.append(line)
+        elif "=" in line:
+            k, v = line.split("=", 1)
+            kv[k] = v
+    return kv, notes
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("report", nargs="?")
+    ap.add_argument("--bin", help="the native-memory linux32 host's spyro")
+    ap.add_argument("--disc", default="disc/files")
+    ap.add_argument("--out", help="the replay's folder (default REPORT/replay)")
+    ap.add_argument("--runner", default="", help="a command the host runs under (tools/tc)")
+    ap.add_argument("--force", action="store_true", help="replay what the host can't follow anyway")
+    ap.add_argument("--compare", nargs=2, metavar=("A", "B"), help="only compare two states")
+    ap.add_argument("--self-test", action="store_true", help="the compare on made-up states")
+    args = ap.parse_args()
+    if args.self_test:
+        return self_test()
+    if args.compare:
+        return compare(*args.compare)
+    if not args.report or not args.bin:
+        ap.error("REPORT and --bin are needed")
+    rep = args.report
+    kv, notes = read_report(rep)
+    out = args.out or os.path.join(rep, "replay")
+    for n in notes:
+        print(f"note: {n}")
+    problems = []
+    if kv.get("format") != "1":
+        print(f"bugrep_replay: report format {kv.get('format')}: this tool reads 1")
+        return 2
+    if kv.get("from_boot") != "1":
+        problems.append("the pad log doesn't start at boot (a state was loaded, or it outgrew its cap)")
+    hitches = [l.strip() for l in open(os.path.join(rep, "steps.txt")) if l.strip()]
+    if len(hitches) > HITCH_MAX or any(not 1 <= int(h.split(":")[1]) <= HITCH_N_MAX for h in hitches):
+        problems.append(f"{len(hitches)} late VSyncs: the host's --hitch takes {HITCH_MAX}, "
+                        f"each 1 to {HITCH_N_MAX} more vblanks")
+    if kv.get("pad_types") == "3":
+        problems.append("the pad switched between digital and analog")
+    if kv.get("realtime") == "1":
+        print("note: a real-time report: the replay follows its late VSyncs; what else the clock "
+              "decided (cd_async, dd_budget=auto) it can't")
+    for p in problems:
+        print(f"bugrep_replay: {p}")
+    if problems and not args.force:
+        print("bugrep_replay: the host can't replay this report (--force to try)")
+        return 2
+    vreq, vstate = int(kv["vblank_request"]), int(kv["vblank_state"])
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(os.path.join(out, "save"))
+    for c in ("card0", "card1"):
+        if os.path.exists(os.path.join(rep, c)):
+            shutil.copy(os.path.join(rep, c), os.path.join(out, "save", c))
+    cmd = shlex.split(args.runner) + [
+        args.bin, "--disc", args.disc, "--pad", os.path.join(rep, "pad.txt"),
+        "--save", os.path.join(out, "save"), "--state", f"{vreq}:save:1",
+        "--state-hash", os.path.join(out, "hash.tsv"), "--frames", str(vstate + 4),
+        "--shot-dir", out]
+    cmd += shlex.split(kv.get("host_args", ""))
+    for h in hitches:
+        cmd += ["--hitch", h]
+    print("bugrep_replay: " + " ".join(shlex.quote(c) for c in cmd))
+    with open(os.path.join(out, "host.txt"), "w") as log:
+        rc = subprocess.call(cmd, stdout=log, stderr=subprocess.STDOUT)
+    if rc != 0:
+        print(f"bugrep_replay: the host exited {rc} (see {out}/host.txt)")
+        return 2
+    host_state = os.path.join(out, "save", "state1.bin")
+    if not os.path.exists(host_state):
+        print(f"bugrep_replay: the host wrote no state (see {out}/host.txt)")
+        return 1
+    # the chunks' hashes at the state's loop top
+    want = {k[5:]: v for k, v in kv.items() if k.startswith("hash.")}
+    got = None
+    for line in open(os.path.join(out, "hash.tsv")):
+        f = line.rstrip("\n").split("\t")
+        if int(f[0]) == vstate:
+            got = dict(x.split("=", 1) for x in f[1:])  # the last line at that vblank: after the save
+    ok = True
+    if got is None:
+        print(f"bugrep_replay: the host had no loop top at vblank {vstate}")
+        ok = False
+    else:
+        for tag, h in want.items():
+            tag4 = (tag + "    ")[:4]
+            same = got.get(tag4) == h
+            if tag4 in NO_ADDRESSES:
+                print(f"hash {tag4}: {h} / {got.get(tag4)}: {'same' if same else 'DIFFERS'}")
+                ok &= same
+            else:
+                print(f"hash {tag4}: {h} / {got.get(tag4)}: "
+                      f"{'same' if same else 'holds addresses: compared below'}")
+    with open(os.path.join(out, "compare.txt"), "w") as f:
+        rc = compare(os.path.join(rep, "state1.bin"), host_state, out=f)
+    print(open(os.path.join(out, "compare.txt")).read(), end="")
+    ok &= rc == 0
+    print("REPLAYED: the host reached the report's state" if ok
+          else "NOT REPLAYED: the host's state differs (see above)")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

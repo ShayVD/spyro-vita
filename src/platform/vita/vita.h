@@ -282,6 +282,16 @@ void vita_gpu_walk_submitted(void); /* gpu_thread.c: the display state for that 
 /* savestate_vita.c: save states (D51) */
 void vita_savestate_init(void);
 void vita_savestate_config(const char *v); /* config.txt state_test= */
+/* bugrep_vita.c: bug reports (#339) */
+extern int g_vita_bugrep_on;              /* bug_report= (savestate_vita.c's BUG REPORTS row) */
+void vita_bugrep_on_change(void);
+int vita_bugrep_report_now(void);         /* the menu's SAVE BUG REPORT */
+int vita_bugrep_config(const char *key, const char *v); /* config.txt bug_report_*=; 1 = taken */
+void vita_bugrep_init(void);
+void vita_bugrep_vblank(int vblank, uint16_t buttons, const unsigned char *filled); /* pad.c */
+void vita_bugrep_steps(int vblank, int n); /* vblank.c: VSync(0) ran n vblanks from vblank */
+void vita_bugrep_tick(int vblank);         /* savestate_vita.c, every loop top */
+const char *vita_bugrep_saved(const char *msg, int vblank); /* savestate_vita.c */
 
 /* prof.c: per-vblank CPU time by part ("time" lines in the log) */
 enum { PROF_GAME, PROF_OT, PROF_RASTER, PROF_SPU, PROF_PRESENT, PROF_WAIT, PROF_COUNT };

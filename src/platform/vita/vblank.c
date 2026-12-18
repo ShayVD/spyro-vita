@@ -290,6 +290,7 @@ void psx_platform_vsync(void) {
   n = psx_clock_due(1, vcount, wait_display, &late);
   prof_leave();
   s_stat_late += late;
+  vita_bugrep_steps(psx_clock_count() + 1, n); /* a late tick's vblanks, for a bug report (#339) */
   if (vita_gpu_due_mode()) {
     /* 7c (D112): each vblank takes the frame due at it; the render thread
      * shows it at the display's vblank. Only the PS1 display is posted. */
