@@ -406,6 +406,36 @@ This is free and unencumbered software released into the public domain.
 
 (the full text in `third_party/tiny-AES-c/unlicense.txt`).
 
+### OpenPete
+
+Since D306 (2026-12-18), code in this repository may be copied or adapted from OpenPete
+(<https://github.com/tyscorp/openpete>), its own files only, not its `third_party/` trees. Each
+use names the OpenPete commit and file in `docs/translation-log.md`.
+
+```
+MIT License
+
+Copyright (c) 2026 Tyson Cleary
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### The PS1 Classics format (research credits, no code)
 
 `src/platform/common/pbp.c` reads the PlayStation Store's PS1 Classic `EBOOT.PBP` (decisions
@@ -422,4 +452,6 @@ nothing from it is in this repository. `tools/check_reference_overlap.py` compar
 or more characters of its own code with this repository's tracked files. Run on 2026-10-31, the
 35 shared lines were CMake idioms, `glTexParameteri` calls, `sys.path` lines and the PS1 GTE
 register lists that come from PsyCross's `MFC2` (`src/psx/INLINE_C.C`), none from psxrecomp.
-OpenPete was not used at all.
+OpenPete was not used before D306 (2026-12-18). Since then its own files are usable under MIT
+(above, "OpenPete"); its `third_party/psxrecomp` and anything derived from it stay excluded, by the
+same PolyForm Noncommercial rule.

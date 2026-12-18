@@ -219,3 +219,14 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   | Toasty (o-toasty, 21,000) | 67 | 59.8 | 22.2 (D302 at `dd_free=1`: 26.4-28.0) | 289.4 | 8 / 9 |
 
 - **Chosen:** develop goes to `main` as it is. The title's late vblanks are the HD screenshots' (the route's own `shot_hd=1`), not the game's.
+
+### D306. OpenPete's own code may be used, with credit; psxrecomp stays reference-only (2026-12-18)
+
+- **Why it changed:** CLAUDE.md listed OpenPete as closed source and PolyForm Noncommercial, so off-limits. Its repository (`github.com/tyscorp/openpete`) went public on 2026-11-20 under the MIT licence (Copyright (c) 2026 Tyson Cleary). Its `NOTICE.md` says the MIT terms cover the files its authors wrote, not `third_party/`, the decomp submodules or its DuckStation patch series. Its author also told the owner we could use it. The owner, 2026-12-18: "yes take it all, including psxrecomp parts if it helps better our code".
+- **Chosen:**
+  - OpenPete's own files may be copied or adapted. The MIT notice goes in `THIRD_PARTY_NOTICES.md`, and each use names the OpenPete commit and file in `docs/translation-log.md`.
+  - Never its assets, and nothing that needs Sony's PsyQ headers (its spyro-1 decomp build uses the user's PsyQ 4.0 headers; our port does not, CLAUDE.md).
+- **Not applied: psxrecomp.** OpenPete vendors PSXRecomp at `third_party/psxrecomp`. That is Matthew Stanley's code under PolyForm Noncommercial 1.0.0 (the same licence as `../psxrecomp-ref`), not Tyson Cleary's, so OpenPete's author can't license it to us. Copying it into this MIT repository would break the MIT licence for the release, and taking the bounty's payment for it would likely count as commercial use.
+  - It stays reference-only, and `tools/check_reference_overlap.py` still runs before releases.
+  - What would change this: a written grant from its copyright holder (MIT or similar) for the files wanted. That would get its own decision.
+- **What to take** (filed as issues): OpenPete v0.5.x's Spyro 1 fixes, each first reproduced on our port; PSP/PS3 `.vmp`, DexDrive `.gme` and VGS `.mem` memory-card import (the Vita's PS1 Classics saves are `.vmp`); its SPU envelope measurements against our gate-only SPU; and a bug-report recorder of the last 30-60 s of play.
