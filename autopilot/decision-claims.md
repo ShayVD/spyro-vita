@@ -43,3 +43,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D303 hardware session 2026-12-17: pad, audio, suspend on develop 16257a4 (2026-12-17T14:06:15Z)
 - D304 #328 first start on hardware (2026-12-17T14:19:20Z)
 - D305 release hardware check 2026-12-17 (2026-12-17T16:24:02Z)
+- D306 OpenPete MIT code allowed; psxrecomp stays reference-only (2026-12-18T16:49:56Z)
