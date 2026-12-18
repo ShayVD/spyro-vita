@@ -130,7 +130,10 @@ static void tick(void) {
   const char *msg = savestate_message(&s);
   if (s != serial) {
     int h = menu_panel_height(0);
+    const char *rep = vita_bugrep_saved(msg, v); /* a bug report's state (#339) */
     serial = s;
+    if (rep)
+      msg = rep;
     vita_log("savestate: %s (vblank %d)", msg, v);
     refresh();
     if (!panel)
@@ -151,6 +154,7 @@ static void tick(void) {
       savestate_request(s_test[i].load, s_test[i].slot);
       break;
     }
+  vita_bugrep_tick(v); /* a bug report asked for (#339) */
 }
 
 void vita_savestate_init(void) {
@@ -161,4 +165,5 @@ void vita_savestate_init(void) {
   if (s_slot < 1 || s_slot > SAVESTATE_SLOTS)
     s_slot = 1;
   refresh();
+  vita_bugrep_init(); /* after the cards' folder: the cards at boot (#339) */
 }

@@ -223,7 +223,8 @@ is open. Up/down picks a row, left/right or ✕ changes it, ○ closes it. Setti
 | | Camera recentre (off: the camera keeps its heading instead of swinging back behind Spyro; flight levels always recentre) | on |
 | | Rear touch L2/R2 | off |
 | | Touch to open menu | on |
-| GAME | Skip intro logos | off |
+| GAME | Bug reports, save bug report ([below](#sending-a-bug-report)) | on |
+| | Skip intro logos | off |
 | | 99 lives, levels open, credits, warp to level | the game's own cheats, applied once |
 | SAVE | State slot, save state, load state | slot 1 |
 
@@ -269,6 +270,27 @@ changed, and other games' saves on the card are left out.
 - **The unsafe VPK** (`spyro-vita-unsafe.vpk`) can also read the PS1 Classic's cards where the
   Vita keeps them, in `ux0:pspemu/PSP/SAVEDATA/`, so there is nothing to copy. The safe VPK can't
   open that folder: copy the file as above.
+
+### Sending a bug report
+
+When something goes wrong, press **L1 + R1 + SELECT** together right after it happens (or choose
+*Save bug report* at the top of the menu's GAME section). The game pauses for a moment and shows
+`BUG REPORT SAVED`. The report is a folder in `ux0:data/spyro/reports/`, named by date, time and
+frame. It holds:
+
+- your controller input since the game started, with the last 60 seconds also on their own;
+- a save state of that moment;
+- your memory cards as they were when the game started;
+- the log and your `config.txt`.
+
+It holds nothing from the disc. To send it, copy the whole folder off the Vita (VitaShell's FTP or
+USB), zip it and attach it to a [GitHub issue](https://github.com/ShayVD/spyro-vita/issues) with a
+line saying what went wrong. A developer can replay it on a PC with the same build and see what
+you saw (`tools/bugrep_replay.py`). Loading a save state during the session cuts the replay short,
+so make the report without loading one first if you can.
+
+The recorder only keeps your button presses, a few kilobytes a minute, and costs nothing you can
+measure. *Bug reports* in the GAME section turns it off.
 
 ### The European (PAL) disc
 

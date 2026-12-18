@@ -15,8 +15,8 @@ HW_POLL_S=3
 HW_PAD_NAME=pad.txt
 # what the app writes in ux0:data/spyro (src/platform/vita), set aside for the run (config.txt, spyro.log and
 # pad.txt always are)
-HW_NAMES=(save shots audio.wav hold.req hold.ack)
-HW_COLLECT=(shots audio.wav save)
+HW_NAMES=(save shots audio.wav hold.req hold.ack reports)
+HW_COLLECT=(shots audio.wav save reports) # reports: bug reports (bugrep_vita.c, #339)
 HW_SAVE_DIR=save
 
 # The run's first config.txt lines: the owner's disc= kept; virtual vblanks unless REALTIME=1; as vita3k_run.sh,

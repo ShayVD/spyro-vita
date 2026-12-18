@@ -792,6 +792,8 @@ static void read_config(void) {
       g_lod.grow_free = atoi(v) != 0;
     else if (!strcmp(line, "state_test"))
       vita_savestate_config(v);
+    else if (vita_bugrep_config(line, v))
+      ; /* bug_report_secs=, bug_report_kb=, bug_report_test= (bugrep_vita.c, #339) */
     else if (vita_watchdog_config(line, v))
       ; /* hang_dump=, hang_test= (watchdog.c, D73) */
     else if (!strcmp(line, "vdm_ring"))
