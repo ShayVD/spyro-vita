@@ -9,7 +9,54 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 331,
+      "branch": "fix/331-vertex-cache-a-layout-dependent-read",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-331",
+      "pids": [],
+      "started_at": "2026-12-18T00:00Z",
+      "last_commit_at": "2026-12-18T00:00Z",
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "tests/vcache/CMakeLists.txt"
+      ],
+      "agent": "adfc52694a57ea6cd",
+      "reported": false
+    },
+    {
+      "issue": 337,
+      "branch": "feat/337-import-ps1-classics-vmp-dexdrive-gme-and",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-337",
+      "pids": [],
+      "started_at": "2026-12-18T00:00Z",
+      "last_commit_at": "2026-12-18T00:00Z",
+      "files": [
+        "src/platform/common/libmcrd.c",
+        "src/platform/common/",
+        "tests/",
+        "docs/translation-log.md",
+        "README.md"
+      ],
+      "agent": "abd11388a7d78afc7",
+      "reported": false
+    },
+    {
+      "issue": 338,
+      "branch": "test/338-check-spyro-s-spu-envelopes-against",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-338",
+      "pids": [],
+      "started_at": "2026-12-18T00:00Z",
+      "last_commit_at": "2026-12-18T00:00Z",
+      "files": [
+        "docs/",
+        "src/platform/common/"
+      ],
+      "agent": "a6ea829651002916f",
+      "reported": false
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -500,7 +547,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "branch": "release/phase8-encore-platform-d305",
       "commit": "35de08ccebd5c5aa66e2b0fc3b531e1e9a720336",
       "pr": 332,
-      "merged_at": null
+      "merged_at": "2026-12-17T16:39:14Z"
     }
   ]
 }
@@ -799,3 +846,4 @@ continue.
 - 2026-12-17T15:10Z worker on #331 (branch fix/331-vertex-cache-a-layout-dependent-read, brief-common-r15 + brief-331); #327 still held (one worker while a foreign container is busy)
 - 2026-12-17T16:40Z #331 attempt 1 incomplete (reports/331-1.md, stopped on the owner's wrap-up): not an uninit local in platform_common; trace binaries built (worktree spyro-vita-issue-331, gitignored build/) for attempt 2. Owner: finish up, stop the loop, then a hardware test and a PR to main. Loop stopped.
 - 2026-12-17T17:00Z D305 release hw check pass; host tests 45/45 at 0009297; opened PR #332 (release/phase8-encore-platform-d305 -> main) on the owner's ask; not merged. Loop stopped.
+- 2026-12-18 loop restarted on the owner's yes (D306: OpenPete MIT with credit; issues #334-#339). Workers: #331 attempt 2 (trace), #337 (card import), #338 (SPU envelopes); brief-common-r16 carries D306's rules. #334-#336 and #339 wait (they touch src/platform/common/ broadly, colliding with #331). PR #332 merged into main 2026-12-17T16:39Z.
