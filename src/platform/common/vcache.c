@@ -3858,6 +3858,9 @@ unsigned psx_vcache_gen_stale(int kind, int cx) {
  * (the Vita's) neither is, so only the offset finds a primitive the walk
  * reads from the copy (the PS1 primitives: the portals' sky and faces). */
 #define CX_FAR ((uintptr_t)1 << 31)
+/* #331 (in progress): route Si's polygons 14,963,464 and 14,975,777 change
+ * with the build's layout; attempt 2 traces their addresses and this
+ * function's offsets (runs/vita/issue-331-2) */
 static uintptr_t cx_ofs(uintptr_t a, uintptr_t copy) {
   if (a - g_psx_arena_base < PSX_MEM_SIZE)
     return a - g_psx_arena_base;
