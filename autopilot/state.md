@@ -38,22 +38,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a6ea829651002916f",
       "reported": true
-    },
-    {
-      "issue": 339,
-      "branch": "feat/339-bug-report-recorder-last-30-60-s-of-pad",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-339",
-      "pids": [],
-      "started_at": "2026-12-18T18:35Z",
-      "last_commit_at": "2026-12-18T18:35Z",
-      "files": [
-        "src/platform/vita/",
-        "src/platform/common/",
-        "tools/",
-        "README.md"
-      ],
-      "agent": "a624aabf2103ad5d1",
-      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -850,3 +834,4 @@ continue.
 - 2026-12-18T18:30Z cleanup (owner: "Yes delete every closed issues stuff. Do a good clean up"): removed the run folders of 37 closed issues, 5 old vita baselines and 4 pre-targets folders (26 GB); kept base-e603aaa, issue-311-1 and issue-318-1 (dark-hollow/counters), open issues' runs, and the hw route files (moved to runs/vita/hw-kept/, release-check.sh updated); pruned worktree metadata, deleted merged branches of closed issues, kept the 2 newest VPKs. Disk 38 GB free.
 - 2026-12-18T18:35Z owner: "Start again": worker on #339 (bug-report recorder; told to keep off #331/#337/#338's files). #334-#336 wait for #331 (vcache/wobble/draw-distance code). Machine load ~21 on 8 cores.
 - 2026-12-18T20:00Z merged #337 (D307, card import; routes 795/795 identical); filed the real-.vmp hardware check. #339 will collide on README.md.
+- 2026-12-18T21:30Z merged #339 (D308, bug reports; 796/796 pictures identical); filed its replay and hardware follow-ups. #331 and #338 gating.
