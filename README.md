@@ -244,6 +244,32 @@ Every option, and the extra ones `config.txt` takes, is described in
   show `OTHER BUILD`. Nothing is saved automatically when you close the app.
 - The log of the last run is `ux0:data/spyro/spyro.log`. Please include it with any bug report.
 
+### Bringing over a save from another player
+
+Spyro Vita can take the game's save from a memory card file made elsewhere:
+
+| Where the save comes from | The file |
+|---|---|
+| The PS1 Classic on this Vita (or a PSP or PS3) | `SCEVMC0.VMP` or `SCEVMC1.VMP`, in that game's folder under `ux0:pspemu/PSP/SAVEDATA/` |
+| A DexDrive | a `.gme` file |
+| Connectix VGS | a `.mem` file |
+| An emulator or a card dumped with a PC tool | a raw 128 KB `.mcr` or `.mcd` file |
+
+With VitaShell, **copy the file into `ux0:data/spyro/`** (beside the `save` folder) and start
+Spyro Vita. The first time the game opens its memory card, the port finds the Spyro save on that
+card and copies it into `ux0:data/spyro/save/card0` (the European disc's into `save/pal/card0`).
+The log then has a line starting with `memory card: imported`. Your file is only read, never
+changed, and other games' saves on the card are left out.
+
+- **It only fills an empty slot.** If Spyro Vita already has a save, nothing is imported and the
+  log says `a save is already there`. To replace it, move `ux0:data/spyro/save/card0/BASCUS-94228SPYRO`
+  (the European save is `save/pal/card0/BESCES-01438SPYRO`) somewhere safe first.
+- **A damaged card is refused.** A `.vmp` is signed: one that was edited after signing, or a card
+  whose header, directory or save checksums don't add up, is not imported, and the log says why.
+- **The unsafe VPK** (`spyro-vita-unsafe.vpk`) can also read the PS1 Classic's cards where the
+  Vita keeps them, in `ux0:pspemu/PSP/SAVEDATA/`, so there is nothing to copy. The safe VPK can't
+  open that folder: copy the file as above.
+
 ### The European (PAL) disc
 
 - **Language:** chosen on the title screen, as on a PS1: left/right picks English, French,
