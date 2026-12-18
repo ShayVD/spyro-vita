@@ -35,6 +35,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "src/platform/common/libmcrd.c",
         "src/platform/common/",
+        "src/platform/vita/main.c",
         "tests/",
         "docs/translation-log.md",
         "README.md"
