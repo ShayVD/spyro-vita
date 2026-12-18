@@ -419,7 +419,8 @@ typedef struct {
  * VCD_NAMED is the who past psx_vcache.h's list (VCD_WHO_N): no hand-over
  * counter (hooked) has a place for it, and none is made. */
 #define VCD_NAMED VCD_WHO_N
-#define VC_NM 4096 /* names and kept vertices a frame */
+#define VC_NM_BITS 12
+#define VC_NM (1u << VC_NM_BITS) /* names and kept vertices a frame */
 #define NM_NEAR 0.5f /* two named points this close under one key and anchor: the first kept (nm_put) */
 #define NM_LIM 1048576.0f /* a named point's place from its key: a clamped one lies far off the screen */
 /* the counters, per kind of frame (the `vcache named:` line) */
@@ -3341,11 +3342,20 @@ static inline int own_taken(VCacheStats *st, int *taint) {
 }
 
 /* #310: (key, anchor)'s name or kept vertex in tb's frame gen (VCD_NAMED),
- * or (add) a free place for it: own_slot's, in nm */
+ * or (add) a free place for it: own_slot's, in nm.
+ * #331: the probe runs to a free place (nm full only with all VC_NM taken),
+ * from a home in the whole table (the hash's top VC_NM_BITS; >> 21 gave 11
+ * bits, the lower half's homes only). A moby's names' anchors hold its
+ * record's address (moby_hand.c MOBY_NAME): the presenter's records are in
+ * its work area (render_ctx.c g_pres_work, .bss), so their homes move with
+ * the build's layout, and with a run of 8 probes which names found no place
+ * moved with them (route Si: 10 to 14 not kept, polygons 14,963,464 and
+ * 14,975,777). Linear probing to a free place finds a name wherever it
+ * went, so which are kept no longer depends on where their homes lie */
 static Ow *nm_slot(Table *tb, uint32_t gen, uint32_t key, uint32_t anchor, int add,
                    unsigned *probes, Touch *t) {
-  uint32_t h = (key * 0x9E3779B1u ^ anchor * 0x85EBCA77u) >> 21 & (VC_NM - 1), pr;
-  for (pr = 0; pr < 8; pr++, h = (h + 1) & (VC_NM - 1)) {
+  uint32_t h = (key * 0x9E3779B1u ^ anchor * 0x85EBCA77u) >> (32 - VC_NM_BITS), pr;
+  for (pr = 0; pr < VC_NM; pr++, h = (h + 1) & (VC_NM - 1)) {
     Ow *const o = &tb->nm[h];
     ++*probes;
     touch(t, offsetof(Table, nm) + (size_t)h * sizeof(Ow), sizeof(Ow));
@@ -3858,9 +3868,6 @@ unsigned psx_vcache_gen_stale(int kind, int cx) {
  * (the Vita's) neither is, so only the offset finds a primitive the walk
  * reads from the copy (the PS1 primitives: the portals' sky and faces). */
 #define CX_FAR ((uintptr_t)1 << 31)
-/* #331 (in progress): route Si's polygons 14,963,464 and 14,975,777 change
- * with the build's layout; attempt 2 traces their addresses and this
- * function's offsets (runs/vita/issue-331-2) */
 static uintptr_t cx_ofs(uintptr_t a, uintptr_t copy) {
   if (a - g_psx_arena_base < PSX_MEM_SIZE)
     return a - g_psx_arena_base;
