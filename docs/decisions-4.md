@@ -252,3 +252,19 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - New menu rows go at the top of GAME, so the rows that the toasty60 and dark-hollow routes count from the bottom don't move.
 - **Checked:** host ctest 47/47 with `bugrep_log` and `bugrep_compare` (gate: 532 s, `noassets` ok). Vita3K: the 8 routes and `dark-hollow` on the merged branch, 796/796 pictures identical. Two Vita3K reports, at `realtime=0` and at `realtime=1` with 14 late VSyncs, replayed on the host to the report's state (`runtime/autopilot/runs/vita/issue-339-1/replay-final-rt{0,1}.txt`).
 - **Not done:** more than 16 late VSyncs, a state loaded or a setting changed during the session, and replaying the last 60 s alone (#342); a report made on hardware (#343).
+
+### D309. The vertex cache's names table probes to a free place, so route Si has one answer in every layout (#331, 2026-12-18)
+
+- **Why:** route Si's same-answers stream had two polygons (14,963,464; 14,975,777) whose answer changed with the build's layout (develop's three answers A/B/C; #272 blocked on it).
+- **Found:** the presenter's moby names (`nm`, #310). A name's anchors hold its record's address (`moby_hand.c` `MOBY_NAME`, seq = rec >> 3), and the presenter's records are in `g_pres_work` (.bss), so the names' hash homes moved with text and data size. `nm_slot` probed 8 slots from 2048 homes (>> 21 on a 4096-slot table), so which names found no place moved too: 10-14 lost on Si by build. Per-polygon traces: the frame's log, lc, entries and own points identical in every layout, only `nm` different; `-falign-functions` alone moved the answer (addresses, not code generation).
+- **Chosen:** `nm_slot` takes its home from the hash's top 12 bits and probes to a free place (`src/platform/common/vcache.c`); the table is full only with all 4096 taken.
+- **Checked:** Si's stream byte-identical (SHA-1 6964123b817f, 0 names lost) across develop plain, `-falign-functions=32/64`, pattern and zero init, and #272's three layouts. Develop's same-answers base moves by one polygon: 14,975,777 is newly handled; nothing handled before changed. Gate: host tests ok (490 s), `noassets` ok; Vita3K 8 routes and `dark-hollow`, 796/796 pictures identical (names never fill there). Run folder `runtime/autopilot/runs/vita/issue-331-2`.
+- **Not done:** the presenter's seq could come from the record's offset in its work area rather than its address (`moby_hand.c`); no longer needed for the answers.
+
+### D310. Spyro's SPU envelopes stay a gate (#338, D306, 2026-12-18)
+
+- **Why:** OpenPete measured the SPU's ADSR envelopes; our SPU treats every envelope as a gate.
+- **Found:** Spyro sets one ADSR, at init (`spu.c:39-58`; PsyQ packs it as ADSR1 000F, ADSR2 0000). The host counted that one setting for every key-on over the whole-game tour, the attract demos and route A (416, 442 and 242 key-ons). Against OpenPete's measured envelopes (8bc1e67 `tests/unit/data/spu-envelope/reference.env`; its reference is DuckStation with the SCPH1001 BIOS, not a console), that ADSR is a gate except for 6 samples after a key-on (0, 0.44, 0.87, 1.0, a one-sample dip to 0.50, 0.94) and 2 after a key-off.
+- **Chosen:** no switch and no envelope model. A host A/B with the measured envelope gives identical traces, and WAVs that differ in 48 and 14 frames (69.5 and 84.1 dB below the mix). Details: `docs/spu-envelope.md`.
+- **Recheck** if a measurement from a console disagrees with DuckStation's.
+- **Found on the way:** Encore's `ps1_spu_env.c` misses the decay's dip (29 of 68 of OpenPete's cases match; 62 with the decay stepping before its compare), for the port retro. A voice keyed on and off in one `SpuUpdate`: #344.
