@@ -55,6 +55,22 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a6ea829651002916f",
       "reported": false
+    },
+    {
+      "issue": 339,
+      "branch": "feat/339-bug-report-recorder-last-30-60-s-of-pad",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-339",
+      "pids": [],
+      "started_at": "2026-12-18T18:35Z",
+      "last_commit_at": "2026-12-18T18:35Z",
+      "files": [
+        "src/platform/vita/",
+        "src/platform/common/",
+        "tools/",
+        "README.md"
+      ],
+      "agent": "a624aabf2103ad5d1",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -849,3 +865,4 @@ continue.
 - 2026-12-18 loop restarted on the owner's yes (D306: OpenPete MIT with credit; issues #334-#339). Workers: #331 attempt 2 (trace), #337 (card import), #338 (SPU envelopes); brief-common-r16 carries D306's rules. #334-#336 and #339 wait (they touch src/platform/common/ broadly, colliding with #331). PR #332 merged into main 2026-12-17T16:39Z.
 - 2026-12-18T18:15Z tick: disk 9.8 GB free (under 10 GB: nothing new started); workers #331, #337 (committed b3c2c66), #338 running; two other sessions' containers busy. Asked the owner whether to prune closed issues' gate run folders (~20 GB).
 - 2026-12-18T18:30Z cleanup (owner: "Yes delete every closed issues stuff. Do a good clean up"): removed the run folders of 37 closed issues, 5 old vita baselines and 4 pre-targets folders (26 GB); kept base-e603aaa, issue-311-1 and issue-318-1 (dark-hollow/counters), open issues' runs, and the hw route files (moved to runs/vita/hw-kept/, release-check.sh updated); pruned worktree metadata, deleted merged branches of closed issues, kept the 2 newest VPKs. Disk 38 GB free.
+- 2026-12-18T18:35Z owner: "Start again": worker on #339 (bug-report recorder; told to keep off #331/#337/#338's files). #334-#336 wait for #331 (vcache/wobble/draw-distance code). Machine load ~21 on 8 cores.
