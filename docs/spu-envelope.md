@@ -86,9 +86,29 @@ SPU is unchanged.**
     sample (23 µs) has passed since its key-on. That would take two game frames in under 23 µs.
   - **After a key-off**, the status is `SPU_OFF` (0) here and `SPU_OFF_ENV_ON` (2) on the reference during the
     2-sample release. The game tests only for 1 and 3.
-- **Audio:** a scratch A/B (`$RUNS/vita/issue-338-1/ab-s338-env.patch`, not committed) puts the measured onset and
-  release into the reference mixer behind `SPYRO_S338_ENV=1`. It ran the attract demos and route A both ways
-  (`logs/s338/ab{0,1}-*`); its results are below.
+- **Audio:** inaudible.
+  - **The A/B:** a scratch patch (`$RUNS/vita/issue-338-1/ab-s338-env.patch`, not committed) puts the measured
+    envelope into the host's reference mixer, behind `SPYRO_S338_ENV=1`. Each key-on plays the onset above. Each
+    key-off of a playing voice plays the 2-sample release, from a copy of the voice taken at the key-off, so the next
+    frame's PlaySound can't move its loop address.
+  - **The runs:** the attract demos and route A, both ways, each with its own memory card (`logs/s338/ab{0,1}-*`,
+    gitignored).
+  - **The gate's run is unchanged:** with the switch off, the WAVs are byte-identical to the build without the patch.
+    Game logic is also unchanged: the traces are identical both ways.
+
+| Run (WAV, 44.1 kHz stereo) | Length | Frames that differ | Runs of them | Peak difference | RMS of the mix | RMS of the difference | Ratio |
+|---|---|---|---|---|---|---|---|
+| Attract demos | 200.0 s | 48 (0.001%) | 24, 3 frames at most | 3,511 | 4,304 | 1.44 | 69.5 dB |
+| Route A | 216.7 s | 14 | 7, 2 frames at most | 390 | 2,979 | 0.19 | 84.1 dB |
+
+  - **Why so few:** of 442 and 242 key-ons, only 24 and 7 changed a sample. Most of Spyro's sounds start from
+    silent ADPCM, so scaling their first 6 samples changes nothing. Few key-offs stop a voice that is still playing
+    (28 and 9). Every difference is a click of 2 or 3 samples, under 70 µs.
+
+**Decision:** no voice is wrong. Spyro keys every voice with ADSR `000F` / `0000`, and against the measured
+reference that is a gate except for 6 samples at the start and 2 at the end. The gate stays, with no switch and no
+envelope model. The one-sample dip and the release tail are documented here instead. Recheck if a measurement from a
+real console disagrees with DuckStation's.
 
 ## Not ADSR, found on the way: a key-on and key-off in one `SpuUpdate`
 
