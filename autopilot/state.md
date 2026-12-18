@@ -40,7 +40,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "README.md"
       ],
       "agent": "abd11388a7d78afc7",
-      "reported": false
+      "reported": true
     },
     {
       "issue": 338,
