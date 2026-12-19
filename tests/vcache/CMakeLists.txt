@@ -32,6 +32,30 @@ foreach(m 1 2 3)
   spyro_mutant_test(vcache_helper_mutant${m} "vcache helper race: [0-9]+ worked out twice, [0-9]+ never, [0-9]+ answers different, [0-9]+ reads different.*test_vcache_helper: FAILED")
 endforeach()
 
+# #272: the same protocol in the real code. vcache.c itself, compiled here
+# with VH_TEST (a delay before each of the helper's projections and its
+# mutants; compiled out of every other build), driven through gte_native.h's
+# RTPS, psx_vcache_frame_take/ot_done/frame_use and psx_vcache_poly by a game
+# thread, a walk thread and psx_vcache_helper_loop on a third: every
+# polygon's answers with vc_helper=2 and with vc_helper=1 under varied timing
+# equal vc_helper=0's, and every projection is worked out exactly once.
+add_executable(test_vcache_helper_real test_vcache_helper_real.c
+  "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
+  "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
+target_link_libraries(test_vcache_helper_real PRIVATE spyro_platform_common m pthread)
+target_include_directories(test_vcache_helper_real PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_vcache_helper_real PRIVATE VH_TEST=1)
+target_compile_options(test_vcache_helper_real PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_vcache_helper_real PRIVATE -m32 -no-pie)
+add_test(NAME vcache_helper_real COMMAND test_vcache_helper_real --passes 8 --frames 8)
+add_test(NAME vcache_helper_real_stress COMMAND test_vcache_helper_real --passes 6 --frames 8 --stress --seed 3)
+foreach(m 1 2 3)
+  add_test(NAME vcache_helper_real_mutant${m} COMMAND test_vcache_helper_real --passes 2 --frames 6 --seed ${m})
+  set_tests_properties(vcache_helper_real_mutant${m} PROPERTIES ENVIRONMENT VC_RACE_MUTANT=${m})
+  spyro_mutant_test(vcache_helper_real_mutant${m} "vcache helper real: [0-9]+ answers different, [0-9]+ passes with projections worked out twice, [0-9]+ with some never.*test_vcache_helper_real: FAILED")
+endforeach()
+
 # ... and under ThreadSanitizer where the toolchain has it (not i686's: TSan
 # needs a 64-bit target; docs/vcache-core2.md gives the native macOS run)
 include(CheckCSourceCompiles)

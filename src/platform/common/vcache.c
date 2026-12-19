@@ -200,6 +200,15 @@
 #ifdef __vita__
 #include <psp2/kernel/processmgr.h>
 #endif
+/* #272: the host's helper thread (psx_vcache_set_helper; the Vita's is
+ * pres_thread.c's) */
+#if !defined(__vita__) && (defined(__linux__) || defined(__APPLE__))
+#define VH_HOST_THREAD 1
+#include <pthread.h>
+#include <sched.h>
+#else
+#define VH_HOST_THREAD 0
+#endif
 
 #include "psx_arena.h" /* #222: g_psx_arena_base, PSX_MEM_SIZE (cx_ofs) */
 #include "psx_gpu.h"
@@ -673,8 +682,12 @@ typedef struct {
   VCacheStats st;
   unsigned lc_line; /* #296: Sink lc_line */
 } __attribute__((aligned(64))) Acc;
-static Acc s_acc[2]; /* [0] the game thread's (the logic draw's records), [1] its walk's */
-unsigned g_vcache_rec[2][VCR_N];
+/* [0] the game thread's (the logic draw's records), [1] its walk's, [2] the
+ * core-2 helper's (#272, vc_helper=1; published by its own thread as it
+ * leaves a frame's table) */
+static Acc s_acc[3];
+unsigned g_vcache_rec[3][VCR_N];
+static int s_vh_mode; /* #272: psx_vcache_set_helper (0, 1 or 2; below, with the store) */
 #define SINK_ACC(side)                                                                             \
   {s_acc[side].work, s_acc[side].cost, &s_acc[side].st, s_acc[side].rec, &s_acc[side].lc_line}
 static unsigned s_pres_lc_line; /* #296: the presenter's Sink lc_line (one frame at a time) */
@@ -794,9 +807,9 @@ static void cost_line(void) {
 #undef PER
   }
   { /* #179: the logic draw's records, the game thread's work and its walk's */
-    static unsigned rl[2][VCR_N];
-    unsigned r[2][VCR_N];
-    for (t = 0; t < 2; t++)
+    static unsigned rl[3][VCR_N];
+    unsigned r[3][VCR_N];
+    for (t = 0; t < 3; t++) /* (#272: [2] the helper's) */
       for (i = 0; i < VCR_N; i++) {
         const unsigned v = __atomic_load_n(&g_vcache_rec[t][i], __ATOMIC_RELAXED);
         r[t][i] = v - rl[t][i];
@@ -807,7 +820,16 @@ static void cost_line(void) {
              "walk worked out %u (%u divisions, %u table lines); %u never needed",
              r[0][VCR_KEPT], r[0][VCR_ONCE], r[0][VCR_WORKED], r[0][VCR_DIV], r[0][VCR_PROBES],
              r[0][VCR_LINES], r[0][VCR_STORE], r[1][VCR_WORKED], r[1][VCR_DIV], r[1][VCR_LINES],
-             r[0][VCR_KEPT] + r[0][VCR_ONCE] - r[0][VCR_WORKED] - r[1][VCR_WORKED]);
+             r[0][VCR_KEPT] + r[0][VCR_ONCE] - r[0][VCR_WORKED] - r[1][VCR_WORKED] -
+                 r[2][VCR_WORKED]);
+    if (s_vh_mode) /* #272: the helper's line, only with it */
+      PsyX_Log("vcache helper: vc_helper=%d; the helper worked out %u projections (%u entries, "
+               "%u divisions); the game thread worked out %u at once with the helper behind; "
+               "owners took %u entries before the helper (the game thread %u, the walk %u), "
+               "%u while it worked on them (its copies dropped) and adopted %u of its copies",
+               s_vh_mode, r[2][VCR_WORKED], r[2][VCR_ENTS], r[2][VCR_DIV], r[0][VCR_BEHIND],
+               r[0][VCR_STEAL] + r[1][VCR_STEAL], r[0][VCR_STEAL], r[1][VCR_STEAL],
+               r[0][VCR_DROP] + r[1][VCR_DROP], r[0][VCR_ADOPT] + r[1][VCR_ADOPT]);
   }
   { /* #228: the exact repeats skipped, since the last line */
     static unsigned hl[2], tl[2];
@@ -1259,21 +1281,15 @@ static void xlog_answer(Table *tb, int q, unsigned state, int clamped, int16_t f
                         float px, float py, float w, float w_alt, unsigned *cost);
 /* (#259: cnt, a constant: the cost model's lines counted; 0 in the lean
  * record, FR_LEAN, which takes it inlined; log_answer, below, elsewhere) */
-static inline __attribute__((always_inline)) void log_answer_in(Table *tb, int q, unsigned state,
-                                                              int clamped, int16_t fx, int16_t fy,
-                                                              float px, float py, float w,
-                                                              float w_alt, const Sink *k, int cnt) {
+/* (#272 attempt 2: its answer into l and its log word's flags into lw,
+ * which it returns; the place's word is written by the caller:
+ * log_answer_in, or the helper's stage, stg_answer) */
+static inline __attribute__((always_inline)) unsigned ans_in(Table *tb, Cand *l, unsigned lw,
+                                                         unsigned state, int clamped, int16_t fx,
+                                                         int16_t fy, float px, float py, float w,
+                                                         float w_alt, const Sink *k, int cnt) {
   unsigned *const cost = k->cost;
-  unsigned lw;
-  Cand *l;
-  int keep;
-  if (__builtin_expect(q >= (int)VC_LOG, 0)) { /* #237: a place past the log */
-    xlog_answer(tb, q, state, clamped, fx, fy, px, py, w, w_alt, cost);
-    return;
-  }
-  l = &tb->lc[q];
-  lw = VC_LOG_LD(tb, q) | LOG_LC;
-  keep = state == E_VALID;
+  int keep = state == E_VALID;
   if (keep && fy == FAR_MARK) {
     const unsigned f = __atomic_fetch_add(&tb->nlfar, 1u, __ATOMIC_RELAXED);
     if (f < VC_LFAR) {
@@ -1297,7 +1313,20 @@ static inline __attribute__((always_inline)) void log_answer_in(Table *tb, int q
     l->dx = l->dy = 0;
     l->w = 0;
   }
-  VC_LOG_ST(tb, q, lw);
+  return lw;
+}
+static inline __attribute__((always_inline)) void log_answer_in(Table *tb, int q, unsigned state,
+                                                              int clamped, int16_t fx, int16_t fy,
+                                                              float px, float py, float w,
+                                                              float w_alt, const Sink *k, int cnt) {
+  unsigned *const cost = k->cost;
+  if (__builtin_expect(q >= (int)VC_LOG, 0)) { /* #237: a place past the log */
+    xlog_answer(tb, q, state, clamped, fx, fy, px, py, w, w_alt, cost);
+    return;
+  }
+  VC_LOG_ST(tb, q,
+            ans_in(tb, &tb->lc[q], VC_LOG_LD(tb, q) | LOG_LC, state, clamped, fx, fy, px, py, w,
+                   w_alt, k, cnt));
   if (cnt && (unsigned)q / 4 + 1 != *k->lc_line) { /* a model: written in order, 4 a line */
     *k->lc_line = (unsigned)q / 4 + 1;
     cost[VCC_REC_LINES]++;
@@ -1415,24 +1444,38 @@ static inline void pt_ngte(Pt *a, const NgteProj *p, const NgteRtp *o, int vx, i
   a->ofx = p->ofx, a->ofy = p->ofy, a->h = p->h;
 }
 
+/* #272 attempt 2: the helper's copy of the entry it is working on, and
+ * where its log answers go (rtp_apply_in's stg: NULL elsewhere; the stage,
+ * LzHelp, below) */
+typedef struct VhStg {
+  Entry *e;
+  struct LzHelp *h;
+  unsigned r; /* the record's index */
+} VhStg;
+static void stg_answer(Table *tb, const VhStg *g, unsigned state, int clamped, int16_t fx,
+                       int16_t fy, float px, float py, float w, float w_alt);
+
 /* The projection's work once its entry (slot i of table tb) and its place
  * in the frame's order (q, -1: none) are known: the exact point, and the
  * entry's candidates and state (rtp_point, or lz_flush, #193, #179). k: where
  * its counts go. tp: the lines it touches, which the caller adds to the
  * cost. Returns whether the projection was clamped (its answer's, for the
  * repeat's record, #228). cnt (a constant): the cost model's counts (0:
- * the lean record, #259; every answer the same). */
+ * the lean record, #259; every answer the same). stg (#272 attempt 2): NULL,
+ * or the helper's copy of the entry, which it works on in place of slot i,
+ * and its stage, which takes the log answers (a constant NULL elsewhere:
+ * their code as before). */
 static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const Sink *k,
                                                               const Pt *a, uint32_t key, int sz,
                                                               int sf, int i, int q, Touch *tp,
-                                                              int cnt) {
+                                                              int cnt, const VhStg *stg) {
   unsigned *const cost = k->cost, *const work = k->work;
   VCacheStats *const st = k->st;
   const int sx = (short)(key & 0xFFFF), sy = (short)(key >> 16), h = a->h;
   const int vx = a->vx, vy = a->vy, vz = a->vz;
   const int64_t mx = a->mx, my = a->my, mz = a->mz; /* the 44-bit sums (Pt) */
   float x, y, z, r, iz, isz, ox, oy, ex, ey, gx, gy, qd, px = 0, py = 0, w = 0, w_alt = 0;
-  Entry *const s = &tb->s[i];
+  Entry *const s = stg ? stg->e : &tb->s[i];
   const unsigned prev = T_STATE(VC_TAG_LD(s));
   unsigned state = E_INVALID;
   int16_t fx = 0, fy = 0;
@@ -1442,6 +1485,13 @@ static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const S
    * still worked out, for the lookup's log of answers (its counters are
    * left as they were: only the answer is kept). */
   amb = prev == E_AMBIGUOUS;
+#define RTP_ANSWER()                                                                               \
+  do {                                                                                             \
+    if (stg)                                                                                       \
+      stg_answer(tb, stg, state, clamped, fx, fy, px, py, w, w_alt);                               \
+    else                                                                                           \
+      LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);                         \
+  } while (0)
   if (cnt && k->rec)
     k->rec[VCR_WORKED]++;
   /* Spyro's renderers always set sf. A depth of 0 or less (the GTE's SZ3
@@ -1510,7 +1560,7 @@ static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const S
 done:
   if (amb) { /* #181: only its answer */
     if (q >= 0)
-      LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);
+      RTP_ANSWER();
     return clamped;
   }
   if (state == E_INVALID)
@@ -1533,7 +1583,7 @@ done:
       set_state(s, E_AMBIGUOUS);
     }
     if (q >= 0) /* #181 */
-      LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);
+      RTP_ANSWER();
     return clamped;
   }
   /* Another projection under this key: the same point again (shared by
@@ -1551,14 +1601,15 @@ done:
    * projection's own answer after its first; under any other, every
    * projection is the first's point at one of the candidates' depths */
   if (prev != 0 && q >= 0 && (T_STATE(VC_TAG_LD(s)) != E_VALID || (VC_TAG_LD(s) & T_MULTI)))
-    LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);
+    RTP_ANSWER();
   return clamped;
+#undef RTP_ANSWER
 }
 /* (#259: rtp_apply_in inlined in the logic draw's native record, rtp_apply
  * elsewhere: the same code) */
 static int rtp_apply(Table *tb, const Sink *k, const Pt *a, uint32_t key, int sz, int sf, int i,
                      int q, Touch *tp) {
-  return rtp_apply_in(tb, k, a, key, sz, sf, i, q, tp, 1);
+  return rtp_apply_in(tb, k, a, key, sz, sf, i, q, tp, 1, NULL);
 }
 
 /* Projections worked out when they're needed (#193, #179).
@@ -1635,7 +1686,121 @@ typedef struct Lazy {
    * helper (step 2) allocates it with its claim words; until then, and with
    * vc_helper=0, it is NULL: every record is above it, as before. */
   uint16_t *cov;
+  /* #272: the helper's words for this table (LzHelp, below), NULL with
+   * vc_helper=0 or 2 (lz_add, lz_collect: today's paths); cl its claim
+   * words, the same allocation */
+  struct LzHelp *h;
+  uint16_t *cl;
 } Lazy;
+
+/* The core-2 helper (#272, D270; docs/vcache-core2.md, the design and its
+ * proofs; tests/vcache/test_vcache_helper.c its model's race test,
+ * test_vcache_helper_real.c this code's).
+ *
+ * In Artisans at 60 Hz the game thread works out most of its projections
+ * at once, because the walk on core 1 has no time for more (D261, D264),
+ * while core 2 (the render thread's) has some. With vc_helper=1 a thread
+ * there works out the logic draw's kept projections while the game thread
+ * records, in record order, an entry at a time, on a copy (#272 attempt 2:
+ * docs/vcache-core2.md's plan B, so an owner never waits for it):
+ *  - the claim word cl[e] (CL_*) says who has entry e: FRESH or Q|idx
+ *    (kept records offered up to idx), OWN (the owner side: the game thread
+ *    while the frame records, the walk after the handover), W (the helper
+ *    is working on its copy), S (its copy, worked out up to scov[e], is
+ *    staged for the owner);
+ *  - the game thread offers its keeps with relaxed stores and CASes and
+ *    publishes the store (pub) with a release store every VH_PUB keeps and
+ *    at the frame's end (final);
+ *  - the helper takes an entry with a relaxed CAS below the pub it
+ *    acquired (-> W), copies it (a seqlock's read: the copy, an acquire
+ *    fence, the claim word again, so a copy an owner wrote into is never
+ *    used), works out its records from top down to cov[e] oldest first on
+ *    the copy with rtp_apply_in (their log answers into the stage, sans and
+ *    sflag), and stages it with a release CAS W -> S; it never writes the
+ *    entry, its log places or cov;
+ *  - an owner takes an entry in lz_collect, never waiting: FRESH/Q -> OWN
+ *    (relaxed, the helper then passes it by), W -> OWN (the helper's copy
+ *    is dropped: its CAS to S fails), S -> OWN (acquire; the staged copy,
+ *    its log answers and its cov adopted, vh_adopt); lz_flush then works
+ *    out what is above cov[e];
+ *  - before a table records again (done_hook) a seq_cst stop/inside pair
+ *    makes the helper leave it.
+ * Every projection of an entry is worked out once, in record order, on the
+ * entry or on the one copy that is adopted, with the same code: the same
+ * answers. The game thread keeps while the helper is less than VH_BACKLOG
+ * records behind, or by today's rule, or under an entry the helper is
+ * working on; else it works the projection out at once, as today. */
+#define CL_FRESH 0u
+#define CL_OWN 1u
+#define CL_W 2u
+#define CL_S 3u
+#define CL_Q 0x8000u
+#define CL_IDX(c) ((unsigned)(c)&0x1FFFu) /* (VC_LOG: 13 bits) */
+#define VH_BACKLOG 512 /* records the helper may be behind before the game thread works out at once */
+#define VH_PUB 32      /* keeps a publish */
+#define VH_WAKE 32     /* records behind before a publish wakes the helper */
+_Static_assert(VC_LOG <= 0x2000u, "a claim word's index is 13 bits");
+_Static_assert((VH_PUB & (VH_PUB - 1)) == 0, "VH_PUB a power of two");
+#define VH_LINE(name) char name[60]
+/* tests/vcache/test_vcache_helper_real.c compiles this file with VH_TEST: a
+ * delay before each of the helper's projections (to widen the windows), a
+ * pause now and then while it has an entry in W (a preemption: before its
+ * copy's check, 0, and before it stages it, 1; #272 attempt 2) and its
+ * mutants, one deliberate error each, which it must catch. Every other
+ * build compiles them out. */
+#ifdef VH_TEST
+extern int g_vh_test_mutant;
+void vh_test_delay(void);
+void vh_test_pause(int where);
+#define VH_MUTANT(m) (g_vh_test_mutant == (m))
+#define VH_DELAY() vh_test_delay()
+#define VH_PAUSE(w) vh_test_pause(w)
+#else
+#define VH_MUTANT(m) 0
+#define VH_DELAY() ((void)0)
+#define VH_PAUSE(w) ((void)0)
+#endif
+typedef struct LzHelp {
+  unsigned pub, final; /* the game thread's: records published (release), the frame ended */
+  VH_LINE(p0);
+  unsigned hdone; /* the helper's: its next record (relaxed: the game thread's backlog) */
+  VH_LINE(p1);
+  unsigned stop; /* the reuse handshake (seq_cst): the game thread's ... */
+  VH_LINE(p2);
+  unsigned inside; /* ... and the helper's */
+  VH_LINE(p3);
+  unsigned fseq; /* the frame recording into it + 1 (release; the helper checks it's its frame) */
+  Table *tb;     /* its table (constant) */
+  VH_LINE(p4);
+  uint16_t cl[VC_SIZE + VC_OV];
+  uint16_t cov[VC_SIZE + VC_OV];
+  /* the stage (#272 attempt 2), written by the helper and read by an owner
+   * after its acquire CAS S -> OWN: each staged entry's copy, its records'
+   * end (cov once adopted) and its repeat (RP_ARRAY's), and per record (by
+   * its index) its log answer (sflag: the log word's LOG_LC | LOG_CL, 0 for
+   * none) */
+  uint16_t scov[VC_SIZE + VC_OV];
+  uint16_t sflag[VC_LOG];
+  Cand sans[VC_LOG];
+  Entry se[VC_SIZE + VC_OV];
+  Rp srp[VC_SIZE + VC_OV];
+} LzHelp;
+
+/* the helper's state: the game thread's frames, the tables they record
+ * into, and its sleep */
+static struct {
+  LzHelp *lz[2];  /* frame f's at [f & 1] (release: written before begun) */
+  unsigned begun; /* frames begun (release) */
+  unsigned frame; /* the game thread's: frames begun */
+  unsigned hd;    /* the game thread's: hdone, read every VH_PUB records */
+  unsigned nrec;  /* the game thread's: records, for that */
+  char pad0[44];
+  unsigned sleeping; /* the helper's sleep (seq_cst exchange, as gpu_thread.c s_rt_sleeping) */
+  const PsxVcacheHelperOps *ops;
+  char pad1[56];
+  unsigned busy_us, hs_wait, hs_max; /* (busy_us the helper's; hs_wait, hs_max the game thread's) */
+} s_vh;
+static uint16_t s_vh_run[VC_LOG]; /* the helper's: an entry's records, newest first */
 static int s_lazy = 1;       /* psx_vcache_set_lazy */
 static int s_lazy_logic = 1; /* psx_vcache_set_lazy_logic */
 /* the logic draw's frames since the presenter's last (#179), up to 255 */
@@ -1820,8 +1985,11 @@ static void lz_next(Table *tb, int lazy) {
   if (lazy && !tb->lz && !tb->lz_tried) { /* its store, once */
     tb->lz_tried = 1;
     tb->lz = malloc(sizeof *tb->lz);
-    if (tb->lz)
-      tb->lz->cov = NULL; /* #296: no helper (D270 step 2 allocates it) */
+    if (tb->lz) {
+      tb->lz->cov = NULL; /* #296: no helper (#272's vh_begin allocates them) */
+      tb->lz->h = NULL;
+      tb->lz->cl = NULL;
+    }
   }
   tb->lazy = lazy && tb->lz;
   if (tb->lz)
@@ -1848,13 +2016,94 @@ static inline int same_proj(const int *a, const int *b) {
 static inline int same_ngte(int *w, const NgteProj *np) {
   if (np->gen && (unsigned)w[PROJ_GEN] == np->gen)
     return 1;
+  /* (#272: the row's generation is the one word of a published row that
+   * changes, and the walk or the helper may read it meanwhile: a relaxed
+   * store, read relaxed there. Either generation names these registers.) */
   if (w[PROJ_TR] != np->trx || w[PROJ_TR + 1] != np->try_ || w[PROJ_TR + 2] != np->trz ||
       w[0] != np->r11 || w[1] != np->r12 || w[2] != np->r13 || w[3] != np->r21 ||
       w[4] != np->r22 || w[5] != np->r23 || w[6] != np->r31 || w[7] != np->r32 ||
       w[8] != np->r33 || w[PROJ_OFX] != np->ofx || w[PROJ_OFY] != np->ofy || w[PROJ_H] != np->h)
     return 0;
-  w[PROJ_GEN] = (int)np->gen;
+  __atomic_store_n(&w[PROJ_GEN], (int)np->gen, __ATOMIC_RELAXED);
   return 1;
+}
+
+/* #272: the helper's primitives (docs/vcache-core2.md, "Memory order on
+ * ARMv7 and x86") */
+#define VH_LD(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+#define VH_ST(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#define VH_LDA(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define VH_STR(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#define VH_LDS(p) __atomic_load_n((p), __ATOMIC_SEQ_CST)
+#define VH_STS(p, v) __atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
+#define VH_CAS(p, e, v, mo) __atomic_compare_exchange_n((p), (e), (v), 0, (mo), __ATOMIC_RELAXED)
+
+static inline void vh_relax(void) {
+#if defined(__i386__) || defined(__x86_64__)
+  __asm__ volatile("rep; nop" ::: "memory"); /* pause */
+#elif defined(__arm__) || defined(__aarch64__)
+  __asm__ volatile("yield" ::: "memory");
+#endif
+}
+/* a spin's step: the host also yields its slice now and then (qemu-i386
+ * runs the threads on fewer cores than it has) */
+static inline void vh_spin(unsigned n) {
+#if VH_HOST_THREAD
+  if ((n & 63) == 63) {
+    sched_yield();
+    return;
+  }
+#endif
+  (void)n;
+  vh_relax();
+}
+
+/* the game thread: the helper has work (gpu_thread.c's s_rt_sleeping
+ * exchange: whoever clears the flag signals once) */
+static void vh_wake(void) {
+  if (VH_LDS(&s_vh.sleeping) && __atomic_exchange_n(&s_vh.sleeping, 0u, __ATOMIC_SEQ_CST)) {
+    const PsxVcacheHelperOps *const ops = VH_LDA(&s_vh.ops);
+    if (ops)
+      ops->wake();
+  }
+}
+
+/* lz_add's end with the helper (#272: docs/vcache-core2.md, "The game
+ * thread", Keeping): the record (written) joins entry i's list, then its
+ * claim word offers it; every VH_PUB keeps the store is published. The game
+ * thread never waits here. */
+static __attribute__((noinline)) void vh_offer(Lazy *lz, Entry *s, int i) {
+  LzHelp *const h = lz->h;
+  uint16_t *const cl = &lz->cl[i];
+  const uint32_t tag = VC_TAG_LD(s);
+  const unsigned n = lz->n; /* this record */
+  lz->head[i] = (uint16_t)(n + 1);
+  lz->n = n + 1;
+  if (!(tag & T_PEND)) {
+    /* the entry's first kept one since it was last worked out: FRESH (none
+     * kept yet: its one record is this one) or OWN, and nobody else writes
+     * the claim word in either */
+    VC_TAG_ST(s, tag | T_PEND);
+    if (VH_LD(cl) == CL_OWN)
+      VH_ST(cl, (uint16_t)(CL_Q | n));
+  } else {
+    for (;;) {
+      uint16_t c = VH_LD(cl);
+      if (c == CL_W || c == CL_S)
+        break; /* the helper took the ones before; this one waits above its end */
+      if (c == CL_OWN) {
+        VH_ST(cl, (uint16_t)(CL_Q | n));
+        break;
+      }
+      if (VH_CAS(cl, &c, (uint16_t)(CL_Q | n), __ATOMIC_RELAXED))
+        break; /* FRESH or Q: offered up to this one */
+    }
+  }
+  if (((n + 1) & (VH_PUB - 1)) == 0) {
+    VH_STR(&h->pub, n + 1);
+    if (n + 1 - s_vh.hd >= VH_WAKE)
+      vh_wake();
+  }
 }
 
 /* the projection kept on tb's slot i's list: 0 when there's no room. Its
@@ -1898,8 +2147,12 @@ static int lz_add(Table *tb, int i, int q, const int *proj, const NgteProj *np, 
   r->ent = (uint16_t)i; /* #296 */
   *lines += (lz->n & 1) == 0;
   r->next = VC_TAG_LD(s) & T_PEND ? lz->head[i] : 0;
-  VC_TAG_ST(s, VC_TAG_LD(s) | T_PEND);
-  lz->head[i] = (uint16_t)++lz->n;
+  if (__builtin_expect(lz->cl != NULL, 0)) { /* #272: with the claim word, and the publish */
+    vh_offer(lz, s, i);
+  } else {
+    VC_TAG_ST(s, VC_TAG_LD(s) | T_PEND);
+    lz->head[i] = (uint16_t)++lz->n;
+  }
   *lines += 1;
   return 1;
 }
@@ -1911,9 +2164,12 @@ static int lz_add(Table *tb, int i, int q, const int *proj, const NgteProj *np, 
  * mask (#296, D270): the tag's flags that rule a skip out, T_MULTI | T_PEND
  * here (projections still pending); #272's helper passes T_MULTI, as it
  * never clears T_PEND. */
-static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, int vy, int vz,
-                          uint32_t mask) {
-  const Entry *const e = &tb->s[i];
+/* (#272 attempt 2: rp_skip_in on entry e and its RP_ARRAY record rpa, the
+ * table's or the helper's copies) */
+static inline __attribute__((always_inline)) int rp_skip_in(const Table *tb, const Sink *k,
+                                                            const Entry *e, const Rp *rpa,
+                                                            uint32_t g, int vx, int vy, int vz,
+                                                            uint32_t mask) {
   const uint32_t tag = VC_TAG_LD(e);
   int clamped;
   /* (#259: the entry's tag first, which the record has just read) */
@@ -1927,7 +2183,7 @@ static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, i
       return 0;
     clamped = (r->gc & RPE_CL) != 0;
   } else {
-    const Rp *const r = &tb->rp[i];
+    const Rp *const r = rpa;
     if (r->g != g || r->vx != vx || r->vy != vy || r->vz != vz)
       return 0;
     clamped = r->clamped;
@@ -1940,10 +2196,15 @@ static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, i
   }
   return 1;
 }
+static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, int vy, int vz,
+                          uint32_t mask) {
+  return rp_skip_in(tb, k, &tb->s[i], &tb->rp[i], g, vx, vy, vz, mask);
+}
 /* ... and the one worked out, for the next */
-static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz, int clamped) {
+static inline __attribute__((always_inline)) void rp_keep_in(const Table *tb, Entry *e, Rp *rpa,
+                                                             uint32_t g, int vx, int vy, int vz,
+                                                             int clamped) {
   if (s_repeat == RP_ENTRY) {
-    Entry *const e = &tb->s[i];
     const uint32_t d = g - tb->rp_g0;
     if (T_N(VC_TAG_LD(e)) > 3) /* candidate 3 is a candidate: none kept (#259) */
       return;
@@ -1951,11 +2212,14 @@ static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz,
     e->e.rp.gc = d < RPE_G ? (uint16_t)((d + 1) | (clamped ? RPE_CL : 0)) : 0;
     e->e.rp.vx = (int16_t)vx, e->e.rp.vy = (int16_t)vy, e->e.rp.vz = (int16_t)vz;
   } else {
-    Rp *const r = &tb->rp[i];
+    Rp *const r = rpa;
     r->g = g;
     r->vx = (int16_t)vx, r->vy = (int16_t)vy, r->vz = (int16_t)vz;
     r->clamped = (uint16_t)clamped;
   }
+}
+static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz, int clamped) {
+  rp_keep_in(tb, &tb->s[i], &tb->rp[i], g, vx, vy, vz, clamped);
 }
 
 /* tb's slot i's projections worked out, in their order (k: where their
@@ -1972,16 +2236,21 @@ static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz,
 static void lz_flush(Table *tb, const Sink *k, int i) {
   Lazy *const lz = tb->lz;
   Entry *const s = &tb->s[i];
-  const unsigned cov = lz->cov ? lz->cov[i] : 0;
+  /* (#272: cov relaxed, as the helper reads it while passing records) */
+  const unsigned cov =
+      lz->cov && !VH_MUTANT(3) ? __atomic_load_n(&lz->cov[i], __ATOMIC_RELAXED) : 0;
   unsigned r = lz->head[i], o = 0;
   Touch t = {(uint32_t)((size_t)i * sizeof(Entry) / 32), 0};
   VC_TAG_ST(s, VC_TAG_LD(s) & ~T_PEND);
-  if (lz->cov)
-    lz->cov[i] = (uint16_t)r; /* (written here, read by nobody else while it is the owner's) */
+  if (lz->cov) /* (written here, by the entry's owner) */
+    __atomic_store_n(&lz->cov[i], (uint16_t)r, __ATOMIC_RELAXED);
   while (r > cov) { /* oldest first */
     LzRec *const z = &lz->rec[r - 1];
     const unsigned nx = z->next;
-    z->next = (uint16_t)o;
+    /* (#272 attempt 2: a relaxed store, as the helper may be reading the
+     * links of an entry this owner took from it: vh_segment, which drops
+     * its copy then. The same strh.) */
+    __atomic_store_n(&z->next, (uint16_t)o, __ATOMIC_RELAXED);
     o = r;
     r = nx;
   }
@@ -1991,7 +2260,8 @@ static void lz_flush(Table *tb, const Sink *k, int i) {
     const int *const w = lz->proj[z->proj & ~LZ_SF];
     /* #228: a native projection's registers kept by generation (lz_add,
      * same_ngte: the words are that generation's); 0 for the words' */
-    const uint32_t g = s_repeat && (z->proj & LZ_SF) ? (uint32_t)w[PROJ_GEN] : 0;
+    const uint32_t g =
+        s_repeat && (z->proj & LZ_SF) ? (uint32_t)__atomic_load_n(&w[PROJ_GEN], __ATOMIC_RELAXED) : 0;
     if (g && rp_skip(tb, k, i, g, z->vx, z->vy, z->vz, T_MULTI | T_PEND))
       __atomic_fetch_add(&s_rp_lz_hits, 1, __ATOMIC_RELAXED);
     else {
@@ -2007,17 +2277,113 @@ static void lz_flush(Table *tb, const Sink *k, int i) {
   k->cost[VCC_REC_LINES] += t.n;
 }
 
+/* lz_collect's S: the helper's staged copy of entry e taken in (the owner
+ * has it, by its acquire CAS S -> OWN): its records' log answers into their
+ * places, the copy into the entry (its key the same; the tag by a relaxed
+ * store, as the probes read it), its repeat (RP_ARRAY's) and its end into
+ * cov. The records are the entry's list from scov - 1 down to cov, which
+ * nobody turned round (the helper reads the links only; an owner's flush
+ * turns round only those above cov). */
+static void vh_adopt(Table *tb, const Sink *k, int e) {
+  Lazy *const lz = tb->lz;
+  struct LzHelp *const h = lz->h;
+  const unsigned top1 = h->scov[e];
+  const unsigned cov = VH_LD(&lz->cov[e]);
+  const Entry *const c = &h->se[e];
+  Entry *const s = &tb->s[e];
+  unsigned r = top1;
+  while (r > cov) {
+    const LzRec *const z = &lz->rec[r - 1];
+    const unsigned f = h->sflag[r - 1];
+    if (f) {
+      tb->lc[z->q] = h->sans[r - 1];
+      VC_LOG_ST(tb, z->q, VC_LOG_LD(tb, z->q) | f);
+    }
+    r = z->next;
+  }
+  memcpy(s->c, c->c, sizeof s->c);
+  VC_TAG_ST(s, VC_TAG_LD(c));
+  if (s_repeat == RP_ARRAY)
+    tb->rp[e] = h->srp[e];
+  if (!VH_MUTANT(2)) /* (mutant 2: the staged end ignored, so the flush works them out again) */
+    VH_ST(&lz->cov[e], (uint16_t)top1);
+  if (k->rec)
+    k->rec[VCR_ADOPT]++;
+}
+
 /* lz_need's slow path (#296, D270): entry e has projections pending. With
- * #272's helper (step 2) its claim word decides who works them out
- * (docs/vcache-core2.md, "The owner side"); without the helper's arrays
- * (vc_helper=0, and until step 2) the owner does, as before. */
-static void lz_collect(Table *tb, const Sink *k, int e) { lz_flush(tb, k, e); }
+ * #272's helper its claim word decides who works them out
+ * (docs/vcache-core2.md, "The owner side"), and the owner never waits (#272
+ * attempt 2, plan B): an entry not taken yet it takes (FRESH/Q -> OWN, the
+ * helper then passes it by), one the helper is working on it takes too (W ->
+ * OWN: the helper's copy is dropped, its CAS to S failing), and one the
+ * helper staged it adopts (S -> OWN, acquire: vh_adopt); then lz_flush works
+ * out what is above cov. Without the helper's arrays (vc_helper=0 or 2) the
+ * owner works it out, as before. */
+static void lz_collect(Table *tb, const Sink *k, int e) {
+  uint16_t *const cl = tb->lz->cl ? &tb->lz->cl[e] : NULL;
+  if (!cl) {
+    lz_flush(tb, k, e);
+    return;
+  }
+  for (;;) {
+    uint16_t c = VH_LD(cl);
+    if (c == CL_S) {
+      if (!VH_CAS(cl, &c, (uint16_t)CL_OWN, __ATOMIC_ACQUIRE))
+        continue;
+      vh_adopt(tb, k, e);
+    } else if (c != CL_OWN) { /* FRESH, Q or W */
+      if (!VH_CAS(cl, &c, (uint16_t)CL_OWN, __ATOMIC_RELAXED))
+        continue;
+      if (c == CL_W) {
+        /* the helper's copy dropped. A seqlock's write: its claim word
+         * before this owner's writes to the entry, so a copy that read any
+         * of them sees OWN when it checks (vh_segment) */
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        if (k->rec)
+          k->rec[VCR_DROP]++;
+      } else if (k->rec)
+        k->rec[VCR_STEAL]++;
+    }
+    lz_flush(tb, k, e); /* the records above cov, if any */
+    return;
+  }
+}
 
 /* entry e of table tab, read next: its pending projections first (the fast
  * path: T_PEND clear, nothing pending) */
 static inline void lz_need(const Table *tab, const Sink *k, int e) {
   if (__builtin_expect((VC_TAG_LD(&tab->s[e]) & T_PEND) != 0, 0))
     lz_collect((Table *)tab, k, e);
+}
+
+/* #272: rtp_point's keep rule with vc_helper set, in the logic draw's lazy
+ * frames (docs/vcache-core2.md, "Deciding"). 2: every one, while the store
+ * has room (lz_add), the walk working them all out. 1: while the helper is
+ * less than VH_BACKLOG records behind (hdone read every VH_PUB records), or
+ * by today's rule (the walk idle, the vc_lazy_logic=3 quota), or under an
+ * entry the helper is working on (so an at-once record doesn't drop its
+ * copy); else at once, as today. */
+static inline int vh_keep(Table *tb, int i, const Sink *k) {
+  Lazy *const lz = tb->lz;
+  int today;
+  if (s_vh_mode == 2)
+    return 1;
+  if (s_lazy_logic == LZ_QUOTA) {
+    today = lz->n < s_qt.q || !__atomic_load_n(&s_walk.busy, __ATOMIC_RELAXED);
+    if ((++s_qt.n & (QT_EVERY - 1)) == 0)
+      s_qt.last = qt_now();
+  } else
+    today = !__atomic_load_n(&s_walk.busy, __ATOMIC_RELAXED);
+  if (!lz->cl) /* (its arrays not allocated: no helper on this table) */
+    return today;
+  if ((++s_vh.nrec & (VH_PUB - 1)) == 0)
+    s_vh.hd = VH_LD(&lz->h->hdone);
+  if (lz->n - s_vh.hd < VH_BACKLOG || today ||
+      ((VC_TAG_LD(&tb->s[i]) & T_PEND) && VH_LD(&lz->cl[i]) == CL_W))
+    return 1;
+  k->rec[VCR_BEHIND]++;
+  return 0;
 }
 
 /* One projection recorded: its registers as words (proj), or a native
@@ -2076,6 +2442,8 @@ static inline __attribute__((always_inline)) void rtp_point(int kind, const Sink
     int keep;
     if (kind == VC_PRES)
       keep = 1;
+    else if (__builtin_expect(s_vh_mode != 0, 0)) /* #272 */
+      keep = vh_keep(tb, i, k);
     else if (s_lazy_logic == LZ_QUOTA) {
       keep = tb->lz->n < s_qt.q || !__atomic_load_n(&s_walk.busy, __ATOMIC_RELAXED);
       if ((++s_qt.n & (QT_EVERY - 1)) == 0)
@@ -2128,7 +2496,7 @@ static inline __attribute__((always_inline)) void rtp_point(int kind, const Sink
       pt_np(&a, np, vx, vy, vz);
     else
       pt_words(&a, proj, vx, vy, vz);
-    clamped = fast ? rtp_apply_in(tb, k, &a, key, sz, sf, i, q, &t, cnt)
+    clamped = fast ? rtp_apply_in(tb, k, &a, key, sz, sf, i, q, &t, cnt, NULL)
                    : rtp_apply(tb, k, &a, key, sz, sf, i, q, &t);
     if (np && s_repeat) /* #228: the entry's last, for a repeat */
       rp_keep(tb, i, np->gen, vx, vy, vz, clamped);
@@ -6311,6 +6679,344 @@ static void pres_next(void) {
   }
 }
 
+/* ---- #272: the core-2 helper (docs/vcache-core2.md; LzHelp, above) ---- */
+
+static const Sink k_help = SINK_ACC(2); /* the helper's counts */
+
+/* rtp_apply_in's log answer for the helper's record g->r: into the stage
+ * (sans, sflag), as log_answer_in would write its place (an owner writes it
+ * there as it adopts the copy, vh_adopt). An lfar slot is taken here, as
+ * there: a copy dropped leaves its slots unused until the table's reset. */
+static void stg_answer(Table *tb, const VhStg *g, unsigned state, int clamped, int16_t fx,
+                       int16_t fy, float px, float py, float w, float w_alt) {
+  g->h->sflag[g->r] = (uint16_t)ans_in(tb, &g->h->sans[g->r], LOG_LC, state, clamped, fx, fy, px,
+                                       py, w, w_alt, &k_help, 1);
+}
+
+/* entry e's records from top down to cov[e], worked out oldest first on a
+ * copy of the entry (lz_flush's work, with the repeat skip's mask T_MULTI:
+ * T_PEND stays set in the copy), and the copy staged (W -> S) unless an
+ * owner took the entry meanwhile (W -> OWN: the copy dropped). The helper
+ * has it in W. Never writes the entry, its log places or cov (#272 attempt
+ * 2, plan B: docs/vcache-core2.md). */
+static void vh_segment(Table *tb, int e, unsigned top) {
+  Lazy *const lz = tb->lz;
+  struct LzHelp *const h = lz->h;
+  const unsigned w0 = s_acc[2].rec[VCR_WORKED];
+  unsigned m = 0, r = top + 1, cov, hits = 0;
+  Touch t = {(uint32_t)((size_t)e * sizeof(Entry) / 32), 0};
+  Entry cp;
+  Rp crp;
+  VhStg g;
+  uint16_t c;
+  /* the copy and the run: a seqlock's read. An owner that takes the entry
+   * (W -> OWN) writes to it, and turns its list round (lz_flush), only
+   * after a release fence (lz_collect), so if anything read here is one of
+   * its writes, the claim word read after this acquire fence is no longer
+   * W, and the copy is dropped. Until then a link may be one turned round:
+   * the run stops at one that doesn't point down. (The entry's words are
+   * read plainly, as its owners write them: a race ThreadSanitizer
+   * reports, by design; the links and cov are relaxed atomics.) */
+  memcpy(&cp, &tb->s[e], sizeof cp);
+  if (s_repeat == RP_ARRAY)
+    crp = tb->rp[e];
+  cov = VH_LD(&lz->cov[e]);
+  while (r > cov) { /* (the list's links, read only: no reversal) */
+    const unsigned nx = VH_LD(&lz->rec[r - 1].next);
+    s_vh_run[m++] = (uint16_t)r;
+    if (nx >= r)
+      break; /* (turned round under it: the check below fails) */
+    r = nx;
+  }
+  VH_PAUSE(0);
+  __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  if (VH_LD(&h->cl[e]) != CL_W) {
+    k_help.rec[VCR_DROP]++; /* (the helper's own count of copies dropped) */
+    return;
+  }
+  g.e = &cp;
+  g.h = h;
+  while (m) {
+    const unsigned ri = s_vh_run[--m] - 1u;
+    const LzRec *const z = &lz->rec[ri];
+    const int *const w = lz->proj[z->proj & ~LZ_SF];
+    const uint32_t gn =
+        s_repeat && (z->proj & LZ_SF) ? (uint32_t)__atomic_load_n(&w[PROJ_GEN], __ATOMIC_RELAXED) : 0;
+    VH_DELAY();
+    h->sflag[ri] = 0; /* (no answer unless rtp_apply_in logs one) */
+    if (gn && rp_skip_in(tb, &k_help, &cp, &crp, gn, z->vx, z->vy, z->vz, T_MULTI))
+      hits++;
+    else {
+      Pt a;
+      int clamped;
+      pt_words(&a, w, z->vx, z->vy, z->vz);
+      g.r = ri;
+      clamped = rtp_apply_in(tb, &k_help, &a, cp.key, z->sz, (z->proj & LZ_SF) != 0, e, z->q, &t,
+                             1, &g);
+      if (gn)
+        rp_keep_in(tb, &cp, &crp, gn, z->vx, z->vy, z->vz, clamped);
+    }
+  }
+  memcpy(&h->se[e], &cp, sizeof cp);
+  if (s_repeat == RP_ARRAY)
+    h->srp[e] = crp;
+  h->scov[e] = (uint16_t)(top + 1);
+  VH_PAUSE(1);
+  c = CL_W;
+  if (VH_MUTANT(1)) /* (staged whatever the claim: an owner's take lost) */
+    VH_STR(&h->cl[e], (uint16_t)CL_S);
+  else if (!VH_CAS(&h->cl[e], &c, (uint16_t)CL_S, __ATOMIC_RELEASE)) {
+    /* an owner took it while it was worked out: the copy dropped, and its
+     * projections not counted as worked out (the owner counts them) */
+    s_acc[2].rec[VCR_WORKED] = w0;
+    k_help.rec[VCR_DROP]++;
+    return;
+  }
+  if (hits)
+    __atomic_fetch_add(&s_rp_lz_hits, hits, __ATOMIC_RELAXED);
+  k_help.cost[VCC_REC_LINES] += t.n;
+  k_help.rec[VCR_ENTS]++;
+}
+
+/* the published records of h's table not yet passed (docs: "The helper");
+ * 1 when its frame is finished. *moved: it passed one. An entry the helper
+ * staged (S) or an owner has (OWN) it passes by: their later records are
+ * the owner's (#272 attempt 2: the helper takes no entry twice) */
+static int vh_table(LzHelp *h, int *moved) {
+  Table *const tb = h->tb;
+  Lazy *const lz = tb->lz;
+  const unsigned fin = VH_LDA(&h->final);
+  const unsigned p = VH_LDA(&h->pub);
+  unsigned i = VH_LD(&h->hdone);
+  *moved = 0;
+  while (i < p) {
+    const int e = lz->rec[i].ent;
+    unsigned top = ~0u;
+    uint16_t c;
+    if (VH_LD(&h->stop))
+      return 0;
+    c = VH_LD(&h->cl[e]);
+    if (c == CL_FRESH)
+      top = i; /* its one kept record */
+    else if ((c & CL_Q) && CL_IDX(c) < p)
+      top = CL_IDX(c); /* everything offered, all published */
+    if (top != ~0u && VH_CAS(&h->cl[e], &c, (uint16_t)CL_W, __ATOMIC_RELAXED))
+      vh_segment(tb, e, top);
+    VH_ST(&h->hdone, ++i);
+    *moved = 1;
+  }
+  return fin && i == p;
+}
+
+/* is there a published record it hasn't passed, or a frame it hasn't
+ * served (before it sleeps: a wake lost meanwhile costs one timeout) */
+static int vh_work(unsigned hf) {
+  const unsigned begun = VH_LDA(&s_vh.begun);
+  const LzHelp *h;
+  if (hf + 1 < begun)
+    return 1;
+  if (hf >= begun)
+    return 0;
+  h = VH_LDA(&s_vh.lz[hf & 1]);
+  return h && VH_LD(&h->fseq) == hf + 1 &&
+         (VH_LD(&h->pub) > VH_LD(&h->hdone) || VH_LD(&h->final));
+}
+
+static void vh_idle(const PsxVcacheHelperOps *ops, unsigned hf, unsigned us) {
+  VH_STS(&s_vh.sleeping, 1u);
+  if (!vh_work(hf))
+    ops->sleep(us);
+  VH_ST(&s_vh.sleeping, 0u);
+}
+
+/* The helper's thread: the oldest frame with published records it hasn't
+ * passed, its table's tail before the frame being recorded */
+void psx_vcache_helper_loop(const PsxVcacheHelperOps *ops) {
+  unsigned hf = 0; /* the frame it serves */
+  int dirty = 0;   /* counts not published yet */
+  VH_STR(&s_vh.ops, ops);
+  for (;;) {
+    const unsigned begun = VH_LDA(&s_vh.begun);
+    LzHelp *h;
+    int fin, moved;
+    uint32_t t0;
+    const int mode = VH_LD(&s_vh_mode);
+    if (mode != 1 || begun == 0 || hf >= begun) { /* nothing to serve */
+      if (dirty) { /* its counts (#179's way: by its own thread), before it sleeps */
+        acc_publish(2);
+        dirty = 0;
+      }
+      vh_idle(ops, hf, mode != 1 || begun == 0 ? 16000 : 1000);
+      continue;
+    }
+    if (hf + 2 < begun)
+      hf = begun - 2; /* the tables of the frames before went to newer ones */
+    h = VH_LDA(&s_vh.lz[hf & 1]);
+    if (!h) {
+      hf++;
+      continue;
+    }
+    VH_STS(&h->inside, 1u);
+    if (VH_LDS(&h->stop) || VH_LDA(&h->fseq) != hf + 1) { /* reused: the next */
+      VH_STR(&h->inside, 0u);
+      hf++;
+      continue;
+    }
+    t0 = qt_now();
+    fin = vh_table(h, &moved);
+    VH_STR(&h->inside, 0u);
+    if (moved) {
+      VH_ST(&s_vh.busy_us, s_vh.busy_us + (unsigned)(qt_now() - t0));
+      dirty = 1;
+    }
+    if (fin)
+      hf++;
+    else if (!moved) {
+      if (dirty) {
+        acc_publish(2);
+        dirty = 0;
+      }
+      vh_idle(ops, hf, 1000);
+    }
+  }
+}
+
+/* the game thread, done_hook: the frame recorded into tb ended; its store
+ * published whole */
+static void vh_end(Table *tb) {
+  LzHelp *const h = tb->lz ? tb->lz->h : NULL;
+  if (!h || VH_LD(&h->fseq) != s_vh.frame)
+    return;
+  VH_STR(&h->pub, tb->lz->n);
+  VH_STR(&h->final, 1u);
+  vh_wake();
+}
+
+/* ... and before tb records again: the helper leaves it (Dekker's pair:
+ * docs, "The table's reuse"; each wait at most one entry's work) */
+static void vh_stop(Table *tb) {
+  LzHelp *const h = tb->lz ? tb->lz->h : NULL;
+  unsigned spins = 0;
+  uint32_t t0 = 0;
+  if (!h)
+    return;
+  VH_STS(&h->stop, 1u);
+  while (VH_LDS(&h->inside)) {
+    if (!spins)
+      t0 = qt_now();
+    vh_spin(++spins);
+  }
+  if (spins) { /* (#272 attempt 2: and the longest, which a preempted helper makes) */
+    const unsigned us = (unsigned)(qt_now() - t0);
+    VH_ST(&s_vh.hs_wait, s_vh.hs_wait + 1);
+    if (us > s_vh.hs_max)
+      VH_ST(&s_vh.hs_max, us);
+  }
+}
+
+/* ... then, its counts reset and its store's next frame decided (lz_next):
+ * its claim words cleared and its frame begun. A table recording at once
+ * this frame is published empty and final, so the helper passes it. */
+static void vh_begin(Table *tb) {
+  Lazy *const lz = tb->lz;
+  LzHelp *h;
+  if (!lz)
+    return;
+  h = lz->h;
+  if (!h) { /* its words, once (line-aligned; never freed) */
+    char *const p = calloc(1, sizeof(LzHelp) + 63);
+    if (!p)
+      return; /* (no helper on this table: today's paths) */
+    h = (LzHelp *)(((uintptr_t)p + 63) & ~(uintptr_t)63);
+    h->tb = tb;
+    lz->h = h;
+    lz->cl = h->cl;
+    lz->cov = h->cov;
+  } else {
+    memset(h->cl, 0, sizeof h->cl); /* FRESH */
+    memset(h->cov, 0, sizeof h->cov);
+  }
+  VH_ST(&h->pub, 0u);
+  VH_ST(&h->hdone, 0u);
+  VH_ST(&h->final, tb->lazy ? 0u : 1u);
+  VH_STS(&h->stop, 0u);
+  s_vh.hd = 0;
+  VH_STR(&h->fseq, ++s_vh.frame);
+  VH_STR(&s_vh.lz[(s_vh.frame - 1) & 1], h);
+  VH_STR(&s_vh.begun, s_vh.frame);
+  vh_wake();
+}
+
+void psx_vcache_set_helper(int mode) {
+  pend_flush();
+  /* (relaxed: the helper's loop reads it on its own thread) */
+  __atomic_store_n(&s_vh_mode, mode < 0 ? 0 : mode > 2 ? 2 : mode, __ATOMIC_RELAXED);
+}
+int psx_vcache_helper_mode(void) { return s_vh_mode; }
+
+void psx_vcache_helper_stats(PsxVcacheHelperStats *out) {
+  const unsigned *const g = g_vcache_rec[0], *const w = g_vcache_rec[1], *const x = g_vcache_rec[2];
+#define R(a, i) __atomic_load_n(&(a)[i], __ATOMIC_RELAXED)
+  out->worked = R(x, VCR_WORKED);
+  out->ents = R(x, VCR_ENTS);
+  out->busy_us = VH_LD(&s_vh.busy_us);
+  out->kept = R(g, VCR_KEPT);
+  out->behind = R(g, VCR_BEHIND);
+  out->steal = R(g, VCR_STEAL) + R(w, VCR_STEAL);
+  out->drop = R(g, VCR_DROP) + R(w, VCR_DROP);
+  out->adopt = R(g, VCR_ADOPT) + R(w, VCR_ADOPT);
+#undef R
+  out->hs_wait = VH_LD(&s_vh.hs_wait);
+  out->hs_max_us = VH_LD(&s_vh.hs_max);
+  out->far_full = __atomic_load_n(&g_vcache_stats[0].far_full, __ATOMIC_RELAXED) +
+                  __atomic_load_n(&g_vcache_stats[1].far_full, __ATOMIC_RELAXED);
+}
+
+#if VH_HOST_THREAD
+/* the host's helper thread (VC_HELPER=1; qemu-i386 runs it as the host's
+ * --walk-lazy runs its walk) */
+static pthread_mutex_t s_vh_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_vh_cv = PTHREAD_COND_INITIALIZER;
+static int s_vh_sig;
+static void vh_host_sleep(unsigned us) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  ts.tv_nsec += (long)us * 1000;
+  ts.tv_sec += ts.tv_nsec / 1000000000;
+  ts.tv_nsec %= 1000000000;
+  pthread_mutex_lock(&s_vh_mx);
+  if (!s_vh_sig)
+    pthread_cond_timedwait(&s_vh_cv, &s_vh_mx, &ts);
+  s_vh_sig = 0;
+  pthread_mutex_unlock(&s_vh_mx);
+}
+static void vh_host_wake(void) {
+  pthread_mutex_lock(&s_vh_mx);
+  s_vh_sig = 1;
+  pthread_cond_signal(&s_vh_cv);
+  pthread_mutex_unlock(&s_vh_mx);
+}
+static void *vh_host_main(void *arg) {
+  static const PsxVcacheHelperOps ops = {vh_host_sleep, vh_host_wake};
+  (void)arg;
+  psx_vcache_helper_loop(&ops);
+  return NULL;
+}
+static void vh_host_start(void) {
+  static int started;
+  pthread_t t;
+  if (started)
+    return;
+  if (pthread_create(&t, NULL, vh_host_main, NULL) != 0) {
+    PsyX_Log("vcache helper: no thread: vc_helper=0 (#272)");
+    psx_vcache_set_helper(0);
+    return;
+  }
+  pthread_detach(t);
+  started = 1;
+}
+#endif
+
 static void done_hook(void) {
   Rec *const r = &s_rec[s_pres];
   VCacheStats *const st = &g_vcache_stats[s_pres];
@@ -6334,6 +7040,8 @@ static void done_hook(void) {
     }
     s_qt.n = 0;
   }
+  if (s_vh_mode == 1) /* #272: the frame's store published whole, for the helper's tail */
+    vh_end(r->tab);
   r->count = 0;
   if (s_tab1) /* the other table records the next frame (D71) */
     r->tab = r->tab == &s_tab0 ? s_tab1 : &s_tab0;
@@ -6343,6 +7051,8 @@ static void done_hook(void) {
       s_tab1->stale = 1;
     r->gen = 1;
   }
+  if (s_vh_mode == 1) /* #272: the helper leaves the table before anything in it is reset */
+    vh_stop(r->tab);
   /* each table is cleared as it starts recording, not while the other
    * frame's walk may still read it */
   if (r->tab->stale)
@@ -6360,6 +7070,8 @@ static void done_hook(void) {
     s_since_pres++;
   lz_next(r->tab, (s_lazy_logic == 2 || /* not tied to s_lazy (#198) */
                    ((s_lazy_logic == 1 || s_lazy_logic == LZ_QUOTA) && s_since_pres > LZ_QUIET)));
+  if (s_vh_mode == 1) /* #272: its claim words cleared, its frame begun */
+    vh_begin(r->tab);
 }
 
 int psx_vcache_double(void) {
@@ -6424,6 +7136,21 @@ void psx_vcache_enable(int mode) {
       psx_vcache_set_repeat(r[0] - '0');
     if (f && f[0] >= '0' && f[0] <= '7')
       psx_vcache_set_fast_record(f[0] - '0');
+  }
+  { /* #272: VC_HELPER=0/1/2 (psx_vcache_set_helper), 1 with its thread here */
+    const char *const h = getenv("VC_HELPER");
+    if (h && h[0] >= '0' && h[0] <= '2') {
+      psx_vcache_set_helper(h[0] - '0');
+#if VH_HOST_THREAD
+      if (s_vh_mode == 1)
+        vh_host_start();
+#else
+      if (s_vh_mode == 1) {
+        PsyX_Log("vcache helper: no helper thread in this build: vc_helper=0 (#272)");
+        psx_vcache_set_helper(0);
+      }
+#endif
+    }
   }
 #endif
   g_psyxRtpHook = mode >= 2 ? rtp_hook : NULL;
