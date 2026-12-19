@@ -387,3 +387,23 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - No Vita or host code changed.
   - Run folder: `runtime/autopilot/runs/vita/issue-350-1`.
 - **Note:** pause-ws's vc0 and vc2 states were identical too, so a route where mode 2's game-memory difference shows (Toasty, #349) is the better control.
+
+### D317. The wobble fix tells faces with identical keys apart by the halfword after each x/y (#325, after D296, 2026-12-19)
+
+- **Why:** after D296, route H still had 222 SpecDraw and 31 MobyDraw vertices at "a clamped point among several". A far moby's faces whose keys are all the same share one keys-only anchor, so their names were dropped.
+- **Found:** a temporary dump (never committed) showed the SpecDraw faces are untextured Gouraud triangles (G3), so u/v alone, tried first (d4bf61f), placed none. The halfword the walk reads after each x/y is the next colour's red and green on an untextured face, and it differs between faces.
+- **Chosen:**
+  - `moby_hand.c` `SatKeep` keeps every named moby face a second time, under its keys mixed with the halfword the walk reads after each vertex's x/y:
+    - u/v on a textured face;
+    - the next colour's red and green on an untextured one;
+    - 0 for the primitive's last vertex, whose halfword lies past an untextured primitive and changes from frame to frame.
+  - `EmitTriangle`, `EmitQuad` and `MetalTriangle` pass these halfwords as the record holds them.
+  - `vcache.c` `poly_full` looks at the second key only for a MobyDraw or SpecDraw polygon whose keys-only lookup (tried first, unchanged) failed at a dead name, so nothing handled before can change.
+  - The `vcache named:` line gains "by u/v or colour".
+- **Effect:** route H's SpecDraw count goes from 222 to 0 (74 polygons), and its total "a clamped point among several" from 282 to 60. The names store holds about twice as many kept vertices (111,651 → 217,658 on H), none dropped as full.
+- **Checked:**
+  - Same answers 8/8, strict: 0 changed. Newly handled: S 2, Si 2, H 74.
+  - Gate: host tests ok, `noassets` ok, transition sweep 5/5.
+  - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. The routes don't reach the case.
+  - Run folder: `runtime/autopilot/runs/vita/issue-325-1`.
+- **Left:** MobyDraw 31 on H (13 polygons, vblanks 7,904-8,636): textured faces never kept, probably because their own moby named no vertex (not confirmed). Also SpyroDraw 12 and other 17, not looked at here.
