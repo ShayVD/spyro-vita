@@ -114,7 +114,9 @@ static void events(void) {
       vita_log("resume: after %u ms asleep, left out of the vblank count and this stats window; "
                "the sound queue dropped (Encore's RESUME, #288)",
                (unsigned)(ev.suspended_us / 1000));
-      if (s_stat_t0)
+      /* unless the window began after the power callback's suspend time
+       * (the frame the sleep froze crossed a window's end) */
+      if (s_stat_t0 && s_stat_t0 + ev.suspended_us < sceKernelGetProcessTimeWide())
         s_stat_t0 += ev.suspended_us;
     }
   }
