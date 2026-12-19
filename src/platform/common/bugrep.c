@@ -10,14 +10,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { EV_PAD, EV_STEPS };
+enum { EV_PAD, EV_STEPS, EV_SET, EV_STATE, EV_CHEAT };
 
+/* 12 bytes. EV_PAD: id the pad's id byte (0x41 digital, 0x73 analog), mask
+ * the buttons pressed (active-high), sticks right X, right Y, left X, left
+ * Y. EV_STEPS: mask the vblanks VSync ran (at most 0xFFFF), value too.
+ * EV_SET: id the setting, value its new value. EV_STATE: id the slot, mask
+ * PSX_BUGREP_SAVE/LOAD/LOAD_OTHER. EV_CHEAT: id the cheat, mask the level. */
 typedef struct {
   int32_t vblank;
   uint8_t kind; /* EV_* */
-  uint8_t id;   /* the pad's id byte (0x41 digital, 0x73 analog) */
-  uint16_t mask; /* EV_PAD: buttons pressed, active-high; EV_STEPS: the vblanks VSync ran */
-  uint8_t sticks[4]; /* right X, right Y, left X, left Y */
+  uint8_t id;
+  uint16_t mask;
+  union {
+    uint8_t sticks[4];
+    int32_t value;
+  } u;
 } Event;
 
 #define BLOCK_EVENTS 4096
@@ -97,7 +105,7 @@ void psx_bugrep_pad(int vblank, const unsigned char *p) {
   e->kind = EV_PAD;
   e->id = p[0] == 0xFF ? 0 : p[1];
   e->mask = (uint16_t)~(p[2] | p[3] << 8);
-  memcpy(e->sticks, p + 4, 4);
+  memcpy(e->u.sticks, p + 4, 4);
   if (e->id == 0x41)
     s_st.pad_types |= 1;
   else if (e->id == 0x73)
@@ -110,7 +118,43 @@ void psx_bugrep_steps(int vblank, int n) {
     return;
   e->kind = EV_STEPS;
   e->mask = (uint16_t)(n > 0xFFFF ? 0xFFFF : n);
+  e->u.value = n;
   s_st.steps++;
+}
+
+void psx_bugrep_set(int vblank, int setting, int32_t value) {
+  Event *e;
+  if (!s_on || setting < 0 || setting > 255 || !(e = append(vblank)))
+    return;
+  e->kind = EV_SET;
+  e->id = (uint8_t)setting;
+  e->u.value = value;
+  s_st.changes++;
+}
+
+void psx_bugrep_state(int vblank, int what, int slot) {
+  Event *e;
+  if (!s_on || !(e = append(vblank)))
+    return;
+  e->kind = EV_STATE;
+  e->id = (uint8_t)slot;
+  e->mask = (uint16_t)what;
+  if (what == PSX_BUGREP_SAVE)
+    s_st.saves++;
+  else
+    s_st.loads++;
+  if (what == PSX_BUGREP_LOAD_OTHER)
+    s_st.loads_other++;
+}
+
+void psx_bugrep_cheat(int vblank, int cheat, int level) {
+  Event *e;
+  if (!s_on || !(e = append(vblank)))
+    return;
+  e->kind = EV_CHEAT;
+  e->id = (uint8_t)cheat;
+  e->mask = (uint16_t)level;
+  s_st.cheats++;
 }
 
 void psx_bugrep_note(int vblank, const char *fmt, ...) {
@@ -149,8 +193,8 @@ static void write_line(FILE *f, int vblank, const Event *e) {
     }
   if (e->id == 0x73)
     for (i = 0; i < 4; i++)
-      if (e->sticks[i] != 0x80) {
-        fprintf(f, "%s%s=%d", any ? "+" : "", sticks[i], e->sticks[i]);
+      if (e->u.sticks[i] != 0x80) {
+        fprintf(f, "%s%s=%d", any ? "+" : "", sticks[i], e->u.sticks[i]);
         any = 1;
       }
   fprintf(f, "%s\n", any ? "" : "none");
@@ -193,11 +237,51 @@ int psx_bugrep_write_steps(FILE *f, int from, int to) {
     for (i = 0; i < b->n; i++) {
       const Event *e = &b->ev[i];
       if (e->kind == EV_STEPS && e->vblank >= from && e->vblank <= to) {
-        fprintf(f, "%d:%d\n", e->vblank, e->mask - 1);
+        fprintf(f, "%d:%d\n", e->vblank, (int)e->u.value - 1);
         n++;
       }
     }
   return n;
+}
+
+int psx_bugrep_write_session(FILE *f, const char *const *settings, int nsettings) {
+  static const char *const cheats[] = {"none", "lives", "levels", "credits", "warp"};
+  const Block *b;
+  int i, lines = 0;
+  for (b = s_head; b; b = b->next)
+    for (i = 0; i < b->n; i++, lines++) {
+      const Event *e = &b->ev[i];
+      switch (e->kind) {
+      case EV_PAD:
+        write_line(f, e->vblank, e);
+        break;
+      case EV_STEPS:
+        fprintf(f, "%d late %d\n", e->vblank, (int)e->u.value - 1);
+        break;
+      case EV_SET:
+        if (e->id < nsettings)
+          fprintf(f, "%d set %s=%d\n", e->vblank, settings[e->id], (int)e->u.value);
+        else
+          fprintf(f, "%d set setting%d=%d\n", e->vblank, e->id, (int)e->u.value);
+        break;
+      case EV_STATE:
+        fprintf(f, "%d %s %d\n", e->vblank,
+                e->mask == PSX_BUGREP_SAVE   ? "save"
+                : e->mask == PSX_BUGREP_LOAD ? "load"
+                                             : "load-other",
+                e->id);
+        break;
+      case EV_CHEAT:
+        if (e->id == 4)
+          fprintf(f, "%d cheat warp:%d\n", e->vblank, e->mask);
+        else
+          fprintf(f, "%d cheat %s\n", e->vblank, e->id < 4 ? cheats[e->id] : "none");
+        break;
+      default:
+        lines--;
+      }
+    }
+  return lines;
 }
 
 void psx_bugrep_write_notes(FILE *f) {

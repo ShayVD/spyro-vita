@@ -1125,7 +1125,6 @@ static GLuint compile(GLenum type, const char *const *src, int n, const char *wh
  * (main.c's paths_init, #287), not the backend's cache/ (gap G20); set at
  * sc_init */
 static char s_sc_dir[96]; /* "ux0:data/spyro/shader_cache" */
-const char *vita_data_dir(void); /* main.c */
 #define SC_MAGIC 0x43535053u /* "SPSC" */
 #define SC_VERSION 1u
 #define SC_MAX_BYTES (1u << 20)

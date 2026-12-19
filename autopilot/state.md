@@ -11,40 +11,33 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 342,
-      "branch": "feat/342-bug-report-replay-long-hardware-sessions",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-342",
+      "issue": 325,
+      "branch": "fix/325-wobble-fix-specdraw-mobydraw-faces-whose",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-325",
       "pids": [],
-      "started_at": "2026-12-19T02:20Z",
-      "last_commit_at": "2026-12-19T02:20Z",
+      "started_at": "2026-12-19T07:09Z",
+      "last_commit_at": "2026-12-19T07:09Z",
       "files": [
-        "src/platform/linux32/",
-        "tools/bugrep_replay.py",
-        "src/platform/common/bugrep.c",
-        "src/platform/vita/bugrep_vita.c"
+        "src/game/moby_hand.c",
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
       ],
-      "agent": "a0e2c6faa0ecd8ee8",
+      "agent": "a0397a59cec538d0e",
       "reported": false
     },
     {
-      "issue": 327,
-      "branch": "chore/327-vita-vblank-c-and-menu-c-through-vita",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-327",
+      "issue": 344,
+      "branch": "test/344-spu-a-voice-keyed-on-and-off-in-one",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-344",
       "pids": [],
-      "started_at": "2026-12-19T04:25Z",
-      "last_commit_at": "2026-12-19T04:25Z",
+      "started_at": "2026-12-19T10:04Z",
+      "last_commit_at": "2026-12-19T10:04Z",
       "files": [
-        "src/platform/vita/vita.h",
-        "src/platform/vita/vblank.c",
-        "src/platform/vita/menu.c",
-        "src/platform/vita/main.c",
-        "src/platform/vita/log.c",
-        "src/platform/vita/audio.c",
-        "src/platform/vita/gpu_gl.c",
-        "src/platform/vita/savestate_vita.c"
+        "src/platform/common/libspu.c",
+        "tests/"
       ],
-      "agent": "a9d50eb4ff95bc044",
-      "reported": true
+      "agent": "a7502d3531475ebea",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -869,3 +862,12 @@ continue.
 - 2026-12-19T04:30Z merged #288 (D312, SUSPEND/RESUME via enc_event_poll; 796/796 pictures identical); hardware sleep check queued.
 - 2026-12-19T04:35Z started #327 (vita_data_dir in vita.h). Running: #312, #342, #327.
 - 2026-12-19T07:15Z merged #312 (D313, spread polygons kept where the data allows; sweep 5/5, 796/796 pictures identical); filed #346, #347, #348.
+- 2026-12-19T07:20Z started #325 (SpecDraw/MobyDraw identical keys); labelled #341, #343, #344 needs-owner. Running: #342, #325; #327 at its gate.
+- 2026-12-19T07:45Z merged #327 (D314, vita_data_dir in vita.h; 796/796 pictures identical).
+- 2026-12-19T08:30Z merged #342 (D315, session replay with --schedule; 796/796 pictures identical); filed #349, #350. Scope fix: psx_bugrep.h added to #342's Files.
+- 2026-12-19T08:40Z started #346 (bugrep_vita.c decls) and #350 (README, vcache=1 option); labelled #346-#350 phase-8/p3. Running: #325, #346, #350.
+- 2026-12-19T09:20Z merged #346 (bugrep_vita.c decls; recorded under D314, object byte-identical).
+- 2026-12-19T09:50Z merged #350 (D316, vcache=1 replays without a host option; README on format 2 reports).
+- 2026-12-19T10:10Z owner: "yes, fetch PCSX-Redux and yes to hardware run". PCSX-Redux a5d621af fetched (SHA-1 checked, .tools/); #344 started against it; needs-owner off #344. Hardware: the Vita lock is held by PID 86822 (CRSH00001); waiting (poll every 3 min, never overriding). Plan when it frees: #272's A/B (unattended, ~1.5 h, runs/vita/issue-272-2/hw/hw-session-272-2.sh); #288, #343, #341 need the owner at the Vita.
+- 2026-12-19T10:20Z owner: "Unattended A/B first". When the Vita lock frees: runs/vita/issue-272-2/hw/hw-session-272-2.sh (VPK spyro-vita-272-2.vpk); then #288, #343, #341 when the owner says ready.
+- 2026-12-19T10:40Z #272 A/B at 10:33: every run NOT ANSWERING (no reply on 192.168.1.11:1338; ping and FTP 1337 dead). Nothing ran or was installed. hw.env corrected 1.4 -> 1.11. Script fixed (rc capture, stop on exit 4), hw-script-check SHA-1 9946c4de; a rerun needs the owner's new yes once the Vita answers. Logs renamed *-noanswer-1033.

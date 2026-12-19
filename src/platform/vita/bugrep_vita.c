@@ -4,8 +4,12 @@
  * (tools/bugrep_replay.py; README "Sending a bug report"):
  *   report.txt  what the report is: the vblanks, the game's settings as the
  *               host's options, each save-state chunk's hash, the notes
+ *   session.txt the whole session in order as the host's --schedule
+ *               (#342): the pad, the late VSyncs, settings changed in the
+ *               menu, save states saved and loaded, cheats
  *   pad.txt     every vblank's pad since boot, as a --pad script (and the
  *               Vita's pad=); steps.txt the late VSyncs (real time) as --hitch
+ *               (both as in format 1; with a state loaded, session.txt only)
  *   last.txt    the last bug_report_secs seconds of it (default 60)
  *   state1.bin  a save state of that moment (src/game/savestate.c)
  *   card0, card1  the memory cards as they were at boot
@@ -19,6 +23,7 @@
 #include "psx_bugrep.h"
 #include "psx_region.h"
 #include "psx_state.h"
+#include "psx_vcache.h"
 #include "../../game/savestate.h"
 #include "../../game/present.h"
 #include "../../game/lod.h"
@@ -36,8 +41,6 @@
 extern int g_psx_spu_native;     /* psx_spu.h: the native mix (mixer=3) */
 const char *psx_mcrd_root(void); /* libmcrd.c: the memory cards' folder */
 extern int g_native_draw, g_nd_fast, g_nd_direct; /* src/game/native_draw.c (D82, D92, D99) */
-const char *vita_data_dir(void);  /* main.c */
-const char *vita_save_dir(void);  /* main.c */
 
 #define B_SELECT 0x0001
 #define B_L1 0x0400
@@ -57,91 +60,171 @@ static uint16_t s_prev;   /* the buttons the vblank before (the combo's edge) */
 static char s_dir[400];   /* the report's folder */
 static unsigned char *s_cards[2]; /* the cards at boot (NULL: none) */
 static unsigned s_card_len[2];
-static int s_loaded;      /* a state was loaded: no replay from boot */
+static int s_loaded;      /* a state of another session was loaded: no replay past it */
+static int s_pend;        /* a save state request waited at the last vblank */
+static int s_pend_vblank = -1; /* the vblank whose pad first saw it */
+static unsigned s_saved_here; /* the slots saved since the log began (a bit each) */
+static int s_gap = -1;    /* the recorder was turned off at this vblank */
 static unsigned long long s_us, s_us0; /* the recorder's time, and at the last line */
 static unsigned long long s_work0;
 
 /* ---- what the game logic depends on, as the host's options ---- */
 
+/* The settings, in the order of session.txt's names (k_names; the host's
+ * schedule.c takes the first L_HOST of them during a run). */
+enum {
+  L_ANALOG, L_FREE_CAMERA, L_INVERT_X, L_INVERT_Y, L_SPEED, L_NO_RECENTRE,
+  L_WIDESCREEN, L_WS_LOGIC, L_WS_EXACT, L_INTERP, L_INTERP_MOBYS, L_INTERP_ANIM,
+  L_LOD_SCALE, L_LOD_BUDGET, L_LOD_FREE, L_SKIP_LOGOS,
+  L_HOST, /* the host can't change the ones below during a run */
+  L_TICK60 = L_HOST, L_CD_NATIVE, L_SPU_NATIVE, L_PAL50,
+  L_NATIVE_DRAW, L_ND_FAST, L_ND_DIRECT, /* what the renderers write to the primitive buffers */
+  L_VCACHE, /* the vertex cache's mode (persp/subpixel: 2, tex_filter alone: 1; it marks primitives) */
+  L_N
+};
+static const char *const k_names[L_N] = {
+    "analog", "free_camera", "invert_x", "invert_y", "speed", "no_recentre",
+    "widescreen", "ws_logic", "ws_exact", "interp", "interp_mobys", "interp_anim",
+    "lod_scale", "lod_budget", "lod_free", "skip_logos",
+    "tick60", "cd_native", "spu_native", "pal50", "native_draw", "nd_fast", "nd_direct", "vcache",
+};
+
 typedef struct {
-  int analog, free_camera, invert_x, invert_y, speed, no_recentre;
-  int widescreen, ws_logic, ws_exact, interp, interp_mobys, interp_anim;
-  int tick60, lod_scale, lod_budget, lod_free, skip_logos, cd_native, spu_native, pal50;
-  int native_draw, nd_fast, nd_direct; /* what the renderers write to the primitive buffers */
+  int v[L_N];
 } Logic;
 
-static Logic s_logic;
+static Logic s_boot;  /* at the first vblank: the replay's host options */
+static Logic s_logic; /* at the last vblank: a change is an event */
+static int s_have_boot;
 
 static void logic_now(Logic *l) {
-  memset(l, 0, sizeof *l);
-  l->analog = g_vita_opts.analog;
-  l->free_camera = g_port_controls.free_camera;
-  l->invert_x = g_port_controls.invert_x;
-  l->invert_y = g_port_controls.invert_y;
-  l->speed = g_port_controls.speed;
-  l->no_recentre = g_port_controls.no_recentre;
-  l->widescreen = g_present.widescreen;
-  l->ws_logic = g_present.ws_logic;
-  l->ws_exact = g_present.ws_exact;
-  l->interp = g_present.interp;
-  l->interp_mobys = g_present.interp_mobys;
-  l->interp_anim = g_present.interp_anim;
-  l->tick60 = g_tick60_mode;
-  l->lod_scale = g_lod.scale;
-  l->lod_budget = g_lod.budget;
-  l->lod_free = g_lod.grow_free;
-  l->skip_logos = g_port_skip_logos;
-  l->cd_native = g_vita_opts.cd_native;
-  l->spu_native = g_psx_spu_native;
-  l->pal50 = g_RegionPal50;
-  l->native_draw = g_native_draw;
-  l->nd_fast = g_nd_fast;
-  l->nd_direct = g_nd_direct;
+  int *v = l->v;
+  v[L_ANALOG] = g_vita_opts.analog;
+  v[L_FREE_CAMERA] = g_port_controls.free_camera;
+  v[L_INVERT_X] = g_port_controls.invert_x;
+  v[L_INVERT_Y] = g_port_controls.invert_y;
+  v[L_SPEED] = g_port_controls.speed;
+  v[L_NO_RECENTRE] = g_port_controls.no_recentre;
+  v[L_WIDESCREEN] = g_present.widescreen;
+  v[L_WS_LOGIC] = g_present.ws_logic;
+  v[L_WS_EXACT] = g_present.ws_exact;
+  v[L_INTERP] = g_present.interp;
+  v[L_INTERP_MOBYS] = g_present.interp_mobys;
+  v[L_INTERP_ANIM] = g_present.interp_anim;
+  v[L_TICK60] = g_tick60_mode;
+  v[L_LOD_SCALE] = g_lod.scale;
+  v[L_LOD_BUDGET] = g_lod.budget;
+  v[L_LOD_FREE] = g_lod.grow_free;
+  v[L_SKIP_LOGOS] = g_port_skip_logos;
+  v[L_CD_NATIVE] = g_vita_opts.cd_native;
+  v[L_SPU_NATIVE] = g_psx_spu_native;
+  v[L_PAL50] = g_RegionPal50;
+  v[L_NATIVE_DRAW] = g_native_draw;
+  v[L_ND_FAST] = g_nd_fast;
+  v[L_ND_DIRECT] = g_nd_direct;
+  v[L_VCACHE] = g_psyxRtpDeriveHook ? 2 : psx_vcache_polys ? 1 : 0; /* psx_vcache_enable's */
 }
 
-static void host_args(FILE *f, const Logic *l) {
+static void host_args(FILE *f, const Logic *logic) {
+  const int *l = logic->v;
   fprintf(f, "host_args=");
-  if (l->analog)
+  if (l[L_ANALOG])
     fprintf(f, " --analog");
-  if (l->free_camera)
+  if (l[L_FREE_CAMERA])
     fprintf(f, " --free-camera");
-  if (l->invert_x)
+  if (l[L_INVERT_X])
     fprintf(f, " --cam-invert-x");
-  if (l->invert_y)
+  if (l[L_INVERT_Y])
     fprintf(f, " --cam-invert-y");
-  if (l->speed != 100)
-    fprintf(f, " --cam-speed %d", l->speed);
-  if (l->no_recentre)
+  if (l[L_SPEED] != 100)
+    fprintf(f, " --cam-speed %d", l[L_SPEED]);
+  if (l[L_NO_RECENTRE])
     fprintf(f, " --no-cam-recentre");
-  if (l->widescreen)
-    fprintf(f, l->ws_logic ? " --widescreen-logic" : l->ws_exact ? " --widescreen-exact" : " --widescreen");
-  if (l->interp)
-    fprintf(f, !l->interp_mobys ? " --interp-camera" : !l->interp_anim ? " --interp-no-anim" : " --interp");
-  if (l->tick60)
+  if (l[L_WIDESCREEN])
+    fprintf(f, l[L_WS_LOGIC] ? " --widescreen-logic" : l[L_WS_EXACT] ? " --widescreen-exact" : " --widescreen");
+  if (l[L_INTERP])
+    fprintf(f, !l[L_INTERP_MOBYS] ? " --interp-camera" : !l[L_INTERP_ANIM] ? " --interp-no-anim" : " --interp");
+  if (l[L_TICK60])
     fprintf(f, " --tick60");
-  if (l->lod_scale != LOD_ONE)
-    fprintf(f, " --draw-distance %d.%02d", l->lod_scale / LOD_ONE, l->lod_scale % LOD_ONE * 100 / LOD_ONE);
-  if (l->lod_scale != LOD_ONE && l->lod_budget != LOD_BUDGET_60) /* the budget only limits a longer distance */
-    fprintf(f, " --lod-budget %d", l->lod_budget / 1024);
-  if (l->lod_scale != LOD_ONE && !l->lod_free)
+  if (l[L_LOD_SCALE] != LOD_ONE)
+    fprintf(f, " --draw-distance %d.%02d", l[L_LOD_SCALE] / LOD_ONE, l[L_LOD_SCALE] % LOD_ONE * 100 / LOD_ONE);
+  if (l[L_LOD_SCALE] != LOD_ONE && l[L_LOD_BUDGET] != LOD_BUDGET_60) /* the budget only limits a longer distance */
+    fprintf(f, " --lod-budget %d", l[L_LOD_BUDGET] / 1024);
+  if (l[L_LOD_SCALE] != LOD_ONE && !l[L_LOD_FREE])
     fprintf(f, " --dd-free 0");
-  if (l->skip_logos)
+  if (l[L_SKIP_LOGOS])
     fprintf(f, " --skip-logos");
-  if (l->cd_native)
+  if (l[L_CD_NATIVE])
     fprintf(f, " --cd-native");
-  if (l->spu_native)
+  if (l[L_SPU_NATIVE])
     fprintf(f, " --mixer 3");
-  if (l->pal50)
+  if (l[L_PAL50])
     fprintf(f, " --pal50");
-  if (l->native_draw) /* the primitive buffers hold what the native draw lists leave (D82) */
-    fprintf(f, "%s --nd-fast %d%s", l->native_draw == 2 ? " --native-draw-parse" : " --native-draw",
-            l->nd_fast, l->nd_direct ? " --nd-direct" : "");
+  if (l[L_NATIVE_DRAW]) /* the primitive buffers hold what the native draw lists leave (D82) */
+    fprintf(f, "%s --nd-fast %d%s", l[L_NATIVE_DRAW] == 2 ? " --native-draw-parse" : " --native-draw",
+            l[L_ND_FAST], l[L_ND_DIRECT] ? " --nd-direct" : "");
+  if (l[L_VCACHE] == 2) /* the vertex cache records projections and tags primitives (D43) */
+    fprintf(f, " --vcache");
   fputc('\n', f);
+}
+
+/* The settings now against the last vblank's: each change an event (#342).
+ * lod_budget is dd_budget=auto's (lod_time.c), changed at a draw's start
+ * from measured time: noted once, not recorded. */
+static void logic_check(int vblank) {
+  static int budget_noted;
+  Logic l;
+  int i;
+  logic_now(&l);
+  if (!s_have_boot) {
+    s_boot = s_logic = l;
+    s_have_boot = 1;
+    return;
+  }
+  if (!memcmp(&l, &s_logic, sizeof l))
+    return;
+  for (i = 0; i < L_N; i++) {
+    if (l.v[i] == s_logic.v[i])
+      continue;
+    if (i == L_LOD_BUDGET) {
+      if (!budget_noted++)
+        psx_bugrep_note(vblank, "the draw distance's budget changed (dd_budget=auto): not replayed");
+      continue;
+    }
+    psx_bugrep_set(vblank, i, l.v[i]);
+    if (i >= L_HOST)
+      psx_bugrep_note(vblank, "%s changed to %d: the host can't follow it", k_names[i], l.v[i]);
+  }
+  s_logic = l;
+}
+
+/* A cheat queued since the last vblank (the menu's, cheats_port.c): its
+ * queue as a save state holds it (the warp's level has no other getter). */
+static int s_cheat[3]; /* the queue at the last vblank: cheat, level, age */
+
+static void cheat_now(int q[3]) {
+  int buf[4] = {0};
+  PsxStateIO io = {PSX_STATE_SAVE, (unsigned char *)buf, 0};
+  q[0] = q[1] = q[2] = 0;
+  if (!port_cheat_pending())
+    return;
+  port_cheats_state(&io); /* pending, level, age, title_done */
+  q[0] = buf[0], q[1] = buf[1], q[2] = buf[2];
+}
+
+static void cheat_check(int vblank) {
+  int q[3];
+  cheat_now(q);
+  if (q[0] && (q[0] != s_cheat[0] || q[1] != s_cheat[1] || q[2] < s_cheat[2]))
+    psx_bugrep_cheat(vblank, q[0], q[1]);
+  memcpy(s_cheat, q, sizeof q);
 }
 
 /* ---- the menu's rows (savestate_vita.c's SAVE section) and config.txt ---- */
 
 void vita_bugrep_on_change(void) {
+  if (!g_vita_bugrep_on && s_gap < 0)
+    s_gap = vita_vblank_count(); /* the log has a hole from here */
   psx_bugrep_init(g_vita_bugrep_on, s_kb);
   vita_log("bugrep: recorder %s", g_vita_bugrep_on ? "on" : "off");
 }
@@ -175,6 +258,14 @@ void vita_bugrep_vblank(int vblank, uint16_t buttons, const unsigned char *fille
     return;
   t0 = sceKernelGetProcessTimeWide();
   psx_bugrep_pad(vblank, filled);
+  logic_check(vblank);
+  cheat_check(vblank);
+  {
+    int p = savestate_pending();
+    if (p && !s_pend && !s_saving)
+      s_pend_vblank = vblank; /* asked before this vblank: the menu or a state_test */
+    s_pend = p;
+  }
   if ((buttons & COMBO) == COMBO && (s_prev & COMBO) != COMBO) {
     vita_log("bugrep: L1+R1+SELECT at vblank %d", vblank);
     s_want = 1;
@@ -279,6 +370,12 @@ static int write_report(int vblank) {
     return -1;
   n = psx_bugrep_write_steps(f, 0, vblank);
   fclose(f);
+  if (!(f = open_in_dir("session.txt")))
+    return -1;
+  fprintf(f, "# spyro-vita bug report: the session in order, vblanks %d to %d (host --schedule)\n",
+          st.from_boot ? 0 : st.first_vblank, vblank);
+  psx_bugrep_write_session(f, k_names, L_N);
+  fclose(f);
   from = vblank - s_secs * psx_region_vblank_hz();
   if (from < 0)
     from = 0;
@@ -303,17 +400,24 @@ static int write_report(int vblank) {
     return -1;
   fprintf(f, "# spyro-vita bug report (issue #339): tools/bugrep_replay.py replays it on the "
              "linux32 host\n");
-  fprintf(f, "format=1\n");
+  fprintf(f, "format=2\n");
   fprintf(f, "region=%s\n", psx_region()->serial);
   fprintf(f, "vblank_request=%d\n", s_req_vblank);
   fprintf(f, "vblank_state=%d\n", vblank);
   fprintf(f, "realtime=%d\n", g_vita_opts.realtime);
-  fprintf(f, "from_boot=%d\n", st.from_boot && !s_loaded);
+  fprintf(f, "from_boot=%d\n", st.from_boot && s_gap < 0);
+  fprintf(f, "gap_vblank=%d\n", s_gap);
   fprintf(f, "state_loaded=%d\n", s_loaded);
   fprintf(f, "first_vblank=%d\n", st.first_vblank);
   fprintf(f, "events=%u\ndropped=%u\nlate_vsyncs=%d\n", st.events, st.dropped, n);
   fprintf(f, "pad_types=%d\n", st.pad_types);
+  fprintf(f, "changes=%u\nsaves=%u\nloads=%u\nloads_other=%u\ncheats=%u\n", st.changes, st.saves,
+          st.loads, st.loads_other, st.cheats);
   fprintf(f, "cards=%d%d\n", s_card_len[0] > 0, s_card_len[1] > 0);
+  fprintf(f, "session=session.txt\n");
+  fprintf(f, "vcache=%d\n", s_have_boot ? s_boot.v[L_VCACHE] : l.v[L_VCACHE]); /* 1: no host option */
+  host_args(f, s_have_boot ? &s_boot : &l); /* the settings at boot: session.txt has the changes */
+  fprintf(f, "now_");
   host_args(f, &l);
   n = savestate_hash(tags, hashes, 16);
   for (i = 0; i < n; i++)
@@ -329,9 +433,26 @@ static void restore_dir(void); /* savestate_vita.c's folder back */
  * message to show instead, or NULL (not the report's). */
 const char *vita_bugrep_saved(const char *msg, int vblank) {
   if (!s_saving) {
-    if (strstr(msg, "LOADED")) {
-      s_loaded = 1;
-      psx_bugrep_note(vblank, "a save state was loaded: no replay from boot past here");
+    int slot, at = s_pend_vblank >= 0 ? s_pend_vblank : vblank;
+    char what[16];
+    s_pend_vblank = -1;
+    if (!g_vita_bugrep_on || sscanf(msg, "STATE %d %15s", &slot, what) != 2 || slot < 1 || slot > 31)
+      return NULL;
+    if (!strcmp(what, "SAVED")) {
+      psx_bugrep_state(at, PSX_BUGREP_SAVE, slot);
+      s_saved_here |= 1u << slot;
+    } else if (!strcmp(what, "LOADED")) {
+      if (s_saved_here & (1u << slot)) {
+        psx_bugrep_state(at, PSX_BUGREP_LOAD, slot); /* saved in this session: the host saved it too */
+      } else {
+        psx_bugrep_state(at, PSX_BUGREP_LOAD_OTHER, slot);
+        if (!s_loaded)
+          psx_bugrep_note(at, "state %d loaded, saved before this session: no replay past here", slot);
+        s_loaded = 1;
+      }
+      /* what the state brought back is no change of the player's */
+      logic_now(&s_logic);
+      cheat_now(s_cheat);
     }
     return NULL;
   }
@@ -350,14 +471,8 @@ const char *vita_bugrep_saved(const char *msg, int vblank) {
 
 /* savestate_vita.c's tick, at every loop top. */
 void vita_bugrep_tick(int vblank) {
-  Logic l;
   if (!g_vita_bugrep_on)
     return;
-  logic_now(&l);
-  if (memcmp(&l, &s_logic, sizeof l)) {
-    psx_bugrep_note(vblank, "the settings changed (the replay keeps the report's)");
-    s_logic = l;
-  }
   if (!s_want || s_saving || savestate_pending())
     return;
   s_want = 0;
@@ -393,8 +508,8 @@ static void restore_dir(void) {
 /* savestate_vita.c's init, after the memory cards' folder is set. */
 void vita_bugrep_init(void) {
   psx_bugrep_init(g_vita_bugrep_on, s_kb);
-  logic_now(&s_logic);
   if (!g_vita_bugrep_on) {
+    s_gap = 0; /* turned on later from the menu: the log doesn't start at boot */
     vita_log("bugrep: off (bug_report=0)");
     return;
   }

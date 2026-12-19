@@ -110,6 +110,15 @@ int host_pad_parse(const char *text, uint16_t *mask) {
   return 0;
 }
 
+/* A pad line's buttons and sticks ("up+cross+lx=200", "none"); --schedule's. */
+int host_pad_parse_line(const char *text, uint16_t *mask, unsigned char sticks[4]) {
+  char buf[256];
+  snprintf(buf, sizeof buf, "%s", text);
+  if (parse_sticks(buf, sticks) != 0)
+    return -1;
+  return host_pad_parse(buf, mask);
+}
+
 static int load(PadScript *ps, const char *path) {
   FILE *f = fopen(path, "r");
   char line[512];
@@ -254,12 +263,26 @@ void host_pad_vblank(int vblank) {
   fill(s_pad[1], 0, 0);
 }
 
+/* --schedule's pad lines: these buttons and sticks from now on. */
+void host_pad_hold(uint16_t mask, const unsigned char sticks[4]) {
+  if (mask != s_mask)
+    host_log("pad: buttons %04x", mask);
+  if (memcmp(sticks, s_sticks, 4) != 0)
+    host_log("pad: sticks rx %d ry %d lx %d ly %d%s", sticks[0], sticks[1], sticks[2], sticks[3],
+             g_host_pad_analog ? "" : " (ignored without --analog)");
+  s_mask = mask;
+  memcpy(s_sticks, sticks, 4);
+}
+
 /* A save state was loaded and the vblank counter set back (D51): absolute
  * lines play again from there, with the buttons and sticks held at that
- * vblank. */
+ * vblank. Not with a --schedule that drives the pad: a recorded session
+ * goes on from the load with what was held. */
 void host_pad_rewind(int vblank) {
   PadScript *ps = &s_main;
   int i;
+  if (g_host_schedule.owns_pad)
+    return;
   s_mask = 0;
   memset(s_sticks, 0x80, 4);
   for (i = 0; i < ps->n; i++) {

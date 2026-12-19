@@ -43,6 +43,9 @@
  * --hitch: at vblank V, N more vblanks pass before the game's VSync returns:
  *   its next update is late by N, as when the Vita drops frames (tests of the
  *   late paths, such as the 60 Hz rules' g_DeltaTime 2+, D160).
+ * --schedule: a recorded session in order (schedule.c, #342): late VSyncs
+ *   (V:N, no limit), pad lines, settings, save states, cheats, the end; a
+ *   Vita bug report's session.txt (tools/bugrep_replay.py).
  * --peek: log N words of PS1 RAM from hex ADDR with every shot.
  * --tour: after the pad script, visit levels with the level-warp cheat, run
  *   the credits or an ending (src/platform/linux32/tour.c).
@@ -396,7 +399,7 @@ static void usage(void) {
           "             [--cd-latency TICKS] [--save DIR] [--wav FILE] "
           "[--serve PORT] [--trace FILE] [--cutscene-trace FILE]\n"
           "             [--anim-trace FILE]\n"
-          "             [--step DIR] [--poke V:ADDR=VALUE]... [--hitch V:N]... [--moby-dump]\n"
+          "             [--step DIR] [--poke V:ADDR=VALUE]... [--hitch V:N]... [--schedule FILE] [--moby-dump]\n"
           "             [--tour LIST] [--tour-stay N] [--pad-after FILE] [--sweep]\n"
           "             [--peek ADDR:N]... [--cheat V:NAME]... [--skip-logos]\n"
           "             [--widescreen | --widescreen-exact | --widescreen-logic] "
@@ -521,7 +524,7 @@ static int to_int(const char *s) {
 }
 
 int main(int argc, char **argv) {
-  const char *pad = NULL, *pad_after = NULL, *replay = NULL, *only = NULL, *ignore = NULL, *fnmap = NULL;
+  const char *pad = NULL, *pad_after = NULL, *schedule = NULL, *replay = NULL, *only = NULL, *ignore = NULL, *fnmap = NULL;
   int i, cd_latency = 0, serve_port = 0;
   for (i = 1; i < argc; i++) {
     const char *a = argv[i];
@@ -818,6 +821,9 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--pad") == 0) {
       TAKE();
       pad = val;
+    } else if (strcmp(a, "--schedule") == 0) {
+      TAKE();
+      schedule = val;
     } else if (strcmp(a, "--pad-after") == 0) {
       TAKE();
       pad_after = val;
@@ -899,6 +905,8 @@ int main(int argc, char **argv) {
   if (pad && host_pad_load(pad) != 0)
     return 1;
   if (pad_after && host_pad_load_after(pad_after) != 0)
+    return 1;
+  if (schedule && host_schedule_load(schedule) != 0)
     return 1;
 
   if (serve_port && host_serve_start(serve_port) != 0)

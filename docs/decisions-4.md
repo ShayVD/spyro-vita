@@ -316,3 +316,74 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Left:**
   - PortalSkyPlain while flying into a portal (P 2,588), MobyShadows and glows (H about 1,250), DragonRing and SpyroDraw. Their renderers hand over their own screen points, so one candidate isn't known to be the vertex's own projection.
   - Seeing the change in a picture needs a shorter shot interval or hardware.
+
+### D314. `vita_data_dir()` and `vita_save_dir()` are declared once in `vita.h`; `vblank.c` and `menu.c` use them (#327, after D297, 2026-12-19)
+
+- **Why:** D297 (#287) moved the Vita's files onto `enc_path`. But `vblank.c` (`shots/`, `hold.req`, `hold.ack`) and `menu.c` (`config.txt`) still used the literal `VITA_DATA_DIR`, and each file declared the two functions itself, because `vita.h` was outside #287's Files.
+- **Chosen:**
+  - `vita.h` declares both functions, and the five files' own declarations are gone.
+  - `vblank.c` builds the shot, `hold.req` and `hold.ack` paths from `vita_data_dir()`. `menu.c`'s `save()` builds the `config.txt` path the same way.
+  - `VITA_DATA_DIR` is left only as `main.c`'s `paths_init` fallback for when the platform interface is down.
+- **Checked:**
+  - Stripped Vita objects: 4 of 405 differ. `menu.c` (`save()` only) and `vblank.c` (`hold()` and `vblank()` only) differ just by the path calls. `main.c` and `savestate.c` differ only in build stamps.
+  - Gate: host tests ok, `noassets` ok.
+  - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Shots, the menu's `config.txt` and `hold.req` are written in `ux0:data/spyro`.
+  - Run folder: `runtime/autopilot/runs/vita/issue-327-1`.
+- **Done after:** #346 (2026-12-19) removed `bugrep_vita.c`'s own pair; its stripped object is byte-identical (sha1 11bdbfcf). Before that, `bugrep_vita.c` (#339, added after the issue was written) still declared the pair itself. It's harmless: the same declaration twice compiles the same. It goes after #342 rewrites that file: #346, patch `runtime/autopilot/runs/vita/issue-327-1/bugrep-decls.patch`. Hardware not checked.
+
+### D315. Bug reports record the whole session in order, and the host replays it with `--schedule` (#342, after D308, 2026-12-19)
+
+- **Why:** D308 (#339) replays a report from boot, but the host's `--hitch` takes at most 16 late VSyncs. A real-time session on hardware has far more. A state load, a menu setting changed or an analog/digital switch during the session also broke the replay.
+- **Chosen:**
+  - **Report format 2.** It adds `session.txt`, the whole session in the order it happened:
+    - the pad and late VSyncs;
+    - the 24 logic settings each time they change (compared every vblank);
+    - save states saved and loaded (seen at the vblank whose pad first finds the request: SAVED, LOADED, or LOADED_OTHER for a state not saved this session);
+    - the menu's cheats.
+
+    A load's restored settings aren't taken as changes, and a recorder turned off and on is a gap. `pad.txt` and `steps.txt` are unchanged.
+  - **The linux32 host's `--schedule FILE`** (`src/platform/linux32/schedule.c`) plays it:
+    - late VSyncs without limit;
+    - settings, state requests and cheats at the start of VSync, where the Vita's menu runs;
+    - pad lines that a load doesn't rewind;
+    - each line after the Nth load waits for the host's Nth load;
+    - `V end MAX` caps a run;
+    - a missed line is logged as "out of step", and the run exits 3.
+
+    The calls go through a `g_host_schedule` hooks struct (zero without the option), so `tests/platform` links without the game.
+  - **`tools/bugrep_replay.py`:**
+    - It builds the schedule from `session.txt`; format 1 reports use `--schedule steps.txt`.
+    - It names where a replay stops matching and why: a state from an earlier session, a setting the host can't change mid-run (tick60, cd_native, the mixer, pal50, the native draw lists, vcache), a gap, or vcache=1.
+    - `--force` leaves those lines out.
+    - `host_args` are the settings at the first vblank, now with `--vcache`, because persp/subpixel's vertex cache tags primitives in game memory.
+  - **No periodic snapshot:** a state save takes 12-81 ms on the game thread in Vita3K, and the host can't load a Vita state (D51).
+- **Checked:**
+  - **Replays:** a Vita3K report at realtime=1 with 107 late VSyncs, a save and a load (counter 5203→3001), widescreen/analog switches and an analog↔digital switch replayed to its state, as did #339's format-1 report. A synthetic load-other and `set vcache=2` are named with their vblanks.
+  - **Without `--schedule`, no change:** route stone_s, 10,000 vblanks, the address-free state hashes identical at all 5,173 loop tops, 20/20 shots.
+  - **Gate:** host tests ok, `noassets` ok.
+  - **Vita3K:** 8 routes and `dark-hollow`, 796/796 pictures identical.
+  - Run folder: `runtime/autopilot/runs/vita/issue-342-1`.
+- **Left:**
+  - #349: the toasty60 report, where 28 LABL words near PS1 0x800728d4 differ with `--vcache`.
+  - #350: the README, and a host option for vcache=1.
+  - #346: `bugrep_vita.c`'s own declarations.
+  - #343: a report made on hardware.
+
+### D316. A bug report made with the texture filter alone (vcache=1) replays on the host without a new option (#350, after D315, 2026-12-19)
+
+- **Why:** D315's `tools/bugrep_replay.py` stopped a vcache=1 report at vblank 0, because the host had no option for that mode.
+- **Found:** mode 1 of the vertex cache writes no game memory.
+  - `psx_vcache_enable(1)` sets none of the three GTE hooks (`g_psyxRtpHook`, `g_psyxRtpValueHook`, `g_psyxRtpDeriveHook`).
+  - Every renderer path that names or tags projections is gated on `g_psyxRtpDeriveHook`, which only mode 2 (persp/subpixel) sets.
+  - `psx_vcache_poly` fills the walk's own vertices (GrVertex), not the game's primitives. Mode 1 also keeps the presenter inline, and the presenter writes no game memory (`--pres-write-check`).
+- **Chosen:**
+  - No host option for mode 1. The tool no longer stops at vcache=1, and a `set vcache=N` line stops a replay only when mode 2 turns on or off (0↔1 is ignored). Mode 2 keeps its stop point and its `--vcache`.
+  - The README's "Sending a bug report" names `session.txt`, what replays, and what cuts a replay short (a state from an earlier session, a setting the PC can't change mid-game).
+  - Its Options table names the row "Wobble fix", as the menu has since D282.
+- **Checked:**
+  - Vita3K (develop 4abb841, pause-ws pad, realtime=0): the state at vblank 4003 is byte-identical with `tex_filter=1` and `tex_filter=0`.
+  - The host without `--vcache` replayed the tex_filter=1 report, and the tex_filter=0 one too. The old tool stopped the first at vblank 0.
+  - The tool's self-test: 12/12, with 4 new cases. Gate: host tests ok, `noassets` ok.
+  - No Vita or host code changed.
+  - Run folder: `runtime/autopilot/runs/vita/issue-350-1`.
+- **Note:** pause-ws's vc0 and vc2 states were identical too, so a route where mode 2's game-memory difference shows (Toasty, #349) is the better control.
