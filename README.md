@@ -213,7 +213,7 @@ is open. Up/down picks a row, left/right or ✕ changes it, ○ closes it. Setti
 |---|---|---|
 | PICTURE | Widescreen 16:9 | on |
 | | 60 FPS (off / interpolated / 60 Hz). 60 Hz runs the game's logic itself at 60 Hz in play, so the game is 60 pictures a second of its own; menus, cutscenes and the attract demos stay at the game's 30 Hz with a blended picture in between. Interpolated keeps the game at 30 Hz and adds that blended picture everywhere. Off is the original 30 fps. 60 Hz starts or stops only when the game starts, so choosing it or leaving it asks whether to restart now or undo; ○ leaves it for the next start, and a 60 HZ LOGIC row says ON/OFF AT RESTART meanwhile | 60 Hz |
-| | PSX wobble (on: the PS1's warping textures and jittering vertices; off: perspective-correct textures and sub-pixel vertices) | off |
+| | Wobble fix (on: perspective-correct textures and sub-pixel vertices; off: the PS1's warping textures and jittering vertices) | on |
 | | Resolution (native / PS1) | native (960×544) |
 | | Draw distance (normal / max (adaptive): further where the picture leaves room. With 60 FPS set to 60 Hz, in play it draws up to 4× the original distance, only as far as the frame keeps 60 fps; on the title, in cutscenes and with interpolated or off, up to 2×) | normal |
 | CONTROLS | Analog stick | on |
@@ -278,7 +278,10 @@ When something goes wrong, press **L1 + R1 + SELECT** together right after it ha
 `BUG REPORT SAVED`. The report is a folder in `ux0:data/spyro/reports/`, named by date, time and
 frame. It holds:
 
-- your controller input since the game started, with the last 60 seconds also on their own;
+- `session.txt`: the whole session since the game started, in order: your controller input,
+  settings you changed in the menu, save states you saved and loaded, cheats, and the moments the
+  game ran late;
+- your controller input on its own, with the last 60 seconds also on their own;
 - a save state of that moment;
 - your memory cards as they were when the game started;
 - the log and your `config.txt`.
@@ -286,10 +289,15 @@ frame. It holds:
 It holds nothing from the disc. To send it, copy the whole folder off the Vita (VitaShell's FTP or
 USB), zip it and attach it to a [GitHub issue](https://github.com/ShayVD/spyro-vita/issues) with a
 line saying what went wrong. A developer can replay it on a PC with the same build and see what
-you saw (`tools/bugrep_replay.py`). Loading a save state during the session cuts the replay short,
-so make the report without loading one first if you can.
+you saw (`tools/bugrep_replay.py`).
 
-The recorder only keeps your button presses, a few kilobytes a minute, and costs nothing you can
+The replay follows save states saved and loaded in the same session, menu changes, switching
+between the analog and digital pad, and the menu's cheats. Two things cut it short, and the tool
+says at which frame: loading a save state made before this session (if you can, start the game
+again and play up to the problem without loading one), and a setting the PC can't change
+mid-game, such as turning the wobble fix on or off or switching 60 FPS to or from 60 Hz.
+
+The recorder only keeps your button presses and the session's events, a few kilobytes a minute, and costs nothing you can
 measure. *Bug reports* in the GAME section turns it off.
 
 ### The European (PAL) disc
