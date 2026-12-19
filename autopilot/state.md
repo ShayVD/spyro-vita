@@ -11,23 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 342,
-      "branch": "feat/342-bug-report-replay-long-hardware-sessions",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-342",
-      "pids": [],
-      "started_at": "2026-12-19T02:20Z",
-      "last_commit_at": "2026-12-19T02:20Z",
-      "files": [
-        "src/platform/linux32/",
-        "tools/bugrep_replay.py",
-        "src/platform/common/bugrep.c",
-        "src/platform/common/psx_bugrep.h",
-        "src/platform/vita/bugrep_vita.c"
-      ],
-      "agent": "a0e2c6faa0ecd8ee8",
-      "reported": true
-    },
-    {
       "issue": 325,
       "branch": "fix/325-wobble-fix-specdraw-mobydraw-faces-whose",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-325",
@@ -867,3 +850,4 @@ continue.
 - 2026-12-19T07:15Z merged #312 (D313, spread polygons kept where the data allows; sweep 5/5, 796/796 pictures identical); filed #346, #347, #348.
 - 2026-12-19T07:20Z started #325 (SpecDraw/MobyDraw identical keys); labelled #341, #343, #344 needs-owner. Running: #342, #325; #327 at its gate.
 - 2026-12-19T07:45Z merged #327 (D314, vita_data_dir in vita.h; 796/796 pictures identical).
+- 2026-12-19T08:30Z merged #342 (D315, session replay with --schedule; 796/796 pictures identical); filed #349, #350. Scope fix: psx_bugrep.h added to #342's Files.
