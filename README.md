@@ -213,7 +213,7 @@ is open. Up/down picks a row, left/right or ✕ changes it, ○ closes it. Setti
 |---|---|---|
 | PICTURE | Widescreen 16:9 | on |
 | | 60 FPS (off / interpolated / 60 Hz). 60 Hz runs the game's logic itself at 60 Hz in play, so the game is 60 pictures a second of its own; menus, cutscenes and the attract demos stay at the game's 30 Hz with a blended picture in between. Interpolated keeps the game at 30 Hz and adds that blended picture everywhere. Off is the original 30 fps. 60 Hz starts or stops only when the game starts, so choosing it or leaving it asks whether to restart now or undo; ○ leaves it for the next start, and a 60 HZ LOGIC row says ON/OFF AT RESTART meanwhile | 60 Hz |
-| | PSX wobble (on: the PS1's warping textures and jittering vertices; off: perspective-correct textures and sub-pixel vertices) | off |
+| | Wobble fix (on: perspective-correct textures and sub-pixel vertices; off: the PS1's warping textures and jittering vertices) | on |
 | | Resolution (native / PS1) | native (960×544) |
 | | Draw distance (normal / max (adaptive): further where the picture leaves room. With 60 FPS set to 60 Hz, in play it draws up to 4× the original distance, only as far as the frame keeps 60 fps; on the title, in cutscenes and with interpolated or off, up to 2×) | normal |
 | CONTROLS | Analog stick | on |
@@ -295,7 +295,7 @@ The replay follows save states saved and loaded in the same session, menu change
 between the analog and digital pad, and the menu's cheats. Two things cut it short, and the tool
 says at which frame: loading a save state made before this session (if you can, start the game
 again and play up to the problem without loading one), and a setting the PC can't change
-mid-game, such as turning the PS1 wobble on or off or switching 60 FPS to or from 60 Hz.
+mid-game, such as turning the wobble fix on or off or switching 60 FPS to or from 60 Hz.
 
 The recorder only keeps your button presses and the session's events, a few kilobytes a minute, and costs nothing you can
 measure. *Bug reports* in the GAME section turns it off.
