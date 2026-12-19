@@ -448,6 +448,9 @@ enum {
   NM_SEV_SPYRO,
   NM_SEV_LIT,
   NM_SEV_OTHER,
+  NM_UV_TRIED, /* #325: MobyDraw and SpecDraw polygons looked at again by their u/v */
+  NM_UV_FOUND, /* ... vertices found from a kept one */
+  NM_UV_POLYS, /* ... their polygons */
   NM_N
 };
 static unsigned s_nm[2][NM_N];
@@ -1009,10 +1012,12 @@ static void nm_line(int window) {
            "(%u polygons of %u looked at); %u projections named, %u not their key's last; %u "
            "drawn vertices kept, %u with no name usable, %u not kept (full), %u a second within "
            "%g pixels of the first; left a clamped point among several: MobyDraw %u, SpecDraw %u, "
-           "SpyroDraw %u, LitDraw %u, other %u (#310)",
+           "SpyroDraw %u, LitDraw %u, other %u (#310); by u/v: %u vertices found (%u polygons "
+           "of %u looked at again) (#325)",
            v[NM_FOUND], v[NM_POLYS], v[NM_TRIED], v[NM_NAMED], v[NM_NOSRC], v[NM_KEPT],
            v[NM_NONAME], v[NM_FULL], v[NM_MERGED], (double)NM_NEAR, v[NM_SEV_MOBY],
-           v[NM_SEV_SPEC], v[NM_SEV_SPYRO], v[NM_SEV_LIT], v[NM_SEV_OTHER]);
+           v[NM_SEV_SPEC], v[NM_SEV_SPYRO], v[NM_SEV_LIT], v[NM_SEV_OTHER], v[NM_UV_FOUND],
+           v[NM_UV_POLYS], v[NM_UV_TRIED]);
 }
 
 /* #318: s_opv, the run's or (window) the window's, before sum_report's
@@ -6370,35 +6375,59 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
       static const int k_prim[2][4] = {{0, 1, 2, 3}, {0, 1, 3, 2}};
       const Cand *e2[4];
       unsigned en2[4], eo[4];
-      uint32_t anchor = 0;
-      int m = 0, all = 1;
-      for (i = 0; i < n; i++)
-        anchor ^= VCD_PIECE_V((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16,
-                              cx == VCX_SPYRO ? xy[i][2] : 0, k_prim[n == 4][i]);
-      for (i = 0; i < n && all; i++) {
-        const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
-        Touch t = TOUCH0;
-        const Ow *o;
-        e2[i] = e[i];
-        en2[i] = en[i];
-        if (e[i])
-          continue;
-        o = noent[i] || amb[i] ? nm_slot((Table *)ptab, gen, key,
-                                         VCD_CORNER(anchor, k_prim[n == 4][i]), 0,
-                                         &cost[VCC_LOOK_PROBES], &t)
-                               : NULL;
-        if (o && o->placed &&
-            own_point(ptab, &lk, o, key, &owp[i][0], &owp[i][1], oc[i], &eo[i], NM_LIM) == 1) {
-          ow[i] = 1;
-          e2[i] = oc[i];
-          en2[i] = eo[i];
-          m++;
-        } else
-          all = 0;
-        cost[VCC_LOOK_LINES] += t.n;
+      uint32_t anchor;
+      int m, all, uv, dead = 0, ok = 0;
+      /* #325: uv 0 the keys alone (a moby's, as before); uv 1, only for a
+       * MobyDraw or SpecDraw polygon the first left with a name dead (two
+       * under its keys: faces whose keys are all the same), its keys and
+       * each vertex's u/v (the halfword after its x/y), where moby_hand.c
+       * SatKeep kept a textured face again. An untextured face kept none
+       * there (its halfword is a colour or past the primitive): nothing
+       * found */
+      for (uv = 0; uv < 2 && !ok; uv++) {
+        if (uv && (cx == VCX_SPYRO || !dead))
+          break;
+        anchor = 0;
+        m = 0;
+        all = 1;
+        for (i = 0; i < n; i++)
+          anchor ^= VCD_PIECE_V((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16,
+                                cx == VCX_SPYRO || uv ? xy[i][2] : 0, k_prim[n == 4][i]);
+        for (i = 0; i < n && all; i++) {
+          const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+          Touch t = TOUCH0;
+          const Ow *o;
+          e2[i] = e[i];
+          en2[i] = en[i];
+          if (e[i])
+            continue;
+          o = noent[i] || amb[i] ? nm_slot((Table *)ptab, gen, key,
+                                           VCD_CORNER(anchor, k_prim[n == 4][i]), 0,
+                                           &cost[VCC_LOOK_PROBES], &t)
+                                 : NULL;
+          if (o && o->placed &&
+              own_point(ptab, &lk, o, key, &owp[i][0], &owp[i][1], oc[i], &eo[i], NM_LIM) == 1) {
+            ow[i] = 1;
+            e2[i] = oc[i];
+            en2[i] = eo[i];
+            m++;
+          } else {
+            dead |= o && o->placed && o->dead;
+            all = 0;
+          }
+          cost[VCC_LOOK_LINES] += t.n;
+        }
+        NM_ADD(pres, uv ? NM_UV_TRIED : NM_TRIED, 1);
+        ok = all && m && choose(e2, en2, k_all, n, cost, pick);
+        if (!ok) {
+          memset(ow, 0, sizeof ow);
+          memset(pick, 0, sizeof pick);
+        } else if (uv) {
+          NM_ADD(pres, NM_UV_FOUND, m);
+          NM_ADD(pres, NM_UV_POLYS, 1);
+        }
       }
-      NM_ADD(pres, NM_TRIED, 1);
-      if (all && m && choose(e2, en2, k_all, n, cost, pick)) {
+      if (ok) {
         for (i = 0; i < n; i++)
           if (ow[i]) {
             e[i] = oc[i];
