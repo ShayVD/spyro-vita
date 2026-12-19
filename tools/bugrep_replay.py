@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Replay a spyro-vita bug report on the linux32 host and check it reaches the
-report's state (issue #339; src/platform/vita/bugrep_vita.c writes reports).
+report's state (issues #339, #342; src/platform/vita/bugrep_vita.c writes
+reports).
 
   tools/bugrep_replay.py REPORT_DIR --bin SPYRO [--disc disc/files] [--out DIR]
                          [--runner "tools/tc"] [--force]
   tools/bugrep_replay.py --compare A.bin B.bin
 
-A report holds the pad since boot (pad.txt), the late VSyncs of a real-time
-run (steps.txt), the memory cards at boot, the game's settings as the host's
-options (report.txt host_args=), a save state of the moment (state1.bin) and
-each of its chunks' hashes. The host plays pad.txt from boot with those
-options and the cards, asks for a save state at the loop top the Vita asked
-at (vblank_request), so it is written at the next loop top as the Vita's was,
-and hashes every chunk there (--state-hash).
+A report holds the session since boot in order (format 2: session.txt, the
+host's --schedule: the pad, the late VSyncs of a real-time run, settings
+changed in the menu, save states saved and loaded, cheats; format 1: pad.txt
+and steps.txt), the memory cards at boot, the game's settings at boot as the
+host's options (report.txt host_args=), a save state of the moment
+(state1.bin) and each of its chunks' hashes. The host plays the session from
+boot with those options and the cards, asks for a save state where the Vita
+asked (vblank_request), so it is written at the next loop top as the Vita's
+was, and hashes every chunk there (--state-hash).
 
 SPYRO must be a native-memory host build (-DSPYRO_NATIVE_MEM=ON,
 docs/host-build.md: build/linux32-native), whose states are format 2 as the
@@ -26,12 +29,16 @@ no build loads the other's state. The check instead:
 Exit 0 when the replay reached the same state, 1 when it didn't, 2 when it
 couldn't run (a bad report, a report the host can't replay).
 
-What the host can't follow (report.txt and its notes say): a state loaded on
-the Vita during the session (from_boot=0), a log that outgrew its cap, a
-setting changed in the menu (the replay keeps the report's settings), more
-than 16 late VSyncs or one over 9 vblanks (the host's --hitch), and in real
-time anything else the clock decides (a CD read's completion with cd_async=1,
-dd_budget=auto's draw distance at 60 Hz)."""
+What the host can't follow, named with the vblank where the replay stops
+matching: a state loaded that was saved before the session (load-other), a
+setting the host can't change during a run (tick60 and the build's own:
+cd_native, the mixer, pal50, the native draw lists), a log that outgrew its
+cap or the recorder turned off for a while (from_boot=0), and in real time
+anything else the clock decides (a CD read's completion with cd_async=1,
+dd_budget=auto's draw distance at 60 Hz). A format 1 report (#339) can't
+follow a state load, a setting change or a switch between the digital and
+the analog pad either. --force replays such a report anyway, without the
+lines the host can't follow (its state will then differ)."""
 import argparse
 import collections
 import os
@@ -44,7 +51,10 @@ import sys
 HDR = struct.Struct("<8sII64s6I3iI")  # src/game/savestate.c's Header
 # chunks that hold no address of the build (savestate.c k_chunks)
 NO_ADDRESSES = {"SCRP", "KRAM", "VRAM", "SPU ", "XA  ", "MCRD", "PLAT", "T60 ", "REGN"}
-HITCH_MAX, HITCH_N_MAX = 16, 8  # the host's --hitch (host.h, main.c)
+# the settings the host's --schedule changes during a run (schedule.c k_set)
+HOST_SETTINGS = {"analog", "free_camera", "invert_x", "invert_y", "speed", "no_recentre",
+                 "widescreen", "ws_logic", "ws_exact", "interp", "interp_mobys", "interp_anim",
+                 "lod_scale", "lod_budget", "lod_free", "skip_logos"}
 
 
 def read_state(path):
@@ -199,7 +209,7 @@ def self_test():
         ("a pointer to another place", lambda b, l, f: [b + 0x24] + words(b, l, f)[1:], [1, 2, 3, 4], 1),
         ("a chunk without addresses differs", lambda b, l, f: words(b, l, f), [1, 2, 3, 5], 1),
     ]
-    fails = 0
+    fails = session_self_test()
     with tempfile.TemporaryDirectory() as d:
         a = os.path.join(d, "a.bin")
         open(a, "wb").write(state(*vita, words, [1, 2, 3, 4]))
@@ -213,6 +223,59 @@ def self_test():
                 print(out.getvalue())
                 fails += 1
     return 1 if fails else 0
+
+
+def scan_session(lines, kv):
+    """What in a format 2 report the host can't follow, in the session's
+    order: [(vblank, loads before it, why, line index or None)]."""
+    stops = []
+    if kv.get("from_boot") != "1":
+        gap = int(kv.get("gap_vblank", "-1"))
+        if gap >= 0:
+            stops.append((gap, 0, "the recorder was off from here: the log has a hole", None))
+        else:
+            stops.append((int(kv.get("first_vblank", "0")), 0,
+                          "the log outgrew its cap (bug_report_kb): it starts here, not at boot",
+                          None))
+    if kv.get("vcache") == "1":
+        stops.append((0, 0, "the vertex cache's marks alone (tex_filter without persp or subpixel): "
+                            "the host has no such option", None))
+    loads = 0
+    for i, line in enumerate(lines):
+        f = line.split("#", 1)[0].split()
+        if len(f) < 2:
+            continue
+        v, what = int(f[0].split(":")[0]), f[1]
+        if what == "load-other":
+            stops.append((v, loads, f"state {f[2]} loaded, saved before this session "
+                                    "(the host has no such state)", i))
+        elif what == "set":
+            name = f[2].split("=")[0]
+            if name not in HOST_SETTINGS:
+                stops.append((v, loads, f"{f[2]}: the host can't change {name} during a run", i))
+        if what in ("load", "load-other"):
+            loads += 1
+    return stops
+
+
+def session_self_test():
+    """scan_session on made-up sessions."""
+    base = ["1 none", "100 cross", "300 late 2", "400 set widescreen=1", "500 save 2",
+            "900 load 2", "510 up", "700 cheat warp:23"]
+    cases = [
+        ("a session the host follows", base, {"from_boot": "1"}, []),
+        ("a state of another session", base + ["800 load-other 3", "805 none"],
+         {"from_boot": "1"}, [(800, 1)]),
+        ("a setting the host can't change", base + ["600 set tick60=0"], {"from_boot": "1"},
+         [(600, 1)]),
+        ("a hole in the log", base, {"from_boot": "0", "gap_vblank": "250"}, [(250, 0)]),
+    ]
+    fails = 0
+    for what, lines, kv, want in cases:
+        got = [(v, n) for v, n, _, _ in scan_session(lines, kv)]
+        print(f"self-test: {what}: {'ok' if got == want else 'WRONG'} ({got}, want {want})")
+        fails += got != want
+    return fails
 
 
 def read_report(path):
@@ -239,6 +302,7 @@ def main():
     ap.add_argument("--out", help="the replay's folder (default REPORT/replay)")
     ap.add_argument("--runner", default="", help="a command the host runs under (tools/tc)")
     ap.add_argument("--force", action="store_true", help="replay what the host can't follow anyway")
+    ap.add_argument("--timeout", type=int, default=3600, help="seconds the host may run (0: no limit)")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"), help="only compare two states")
     ap.add_argument("--self-test", action="store_true", help="the compare on made-up states")
     args = ap.parse_args()
@@ -254,42 +318,74 @@ def main():
     for n in notes:
         print(f"note: {n}")
     problems = []
-    if kv.get("format") != "1":
-        print(f"bugrep_replay: report format {kv.get('format')}: this tool reads 1")
+    fmt = kv.get("format")
+    if fmt not in ("1", "2"):
+        print(f"bugrep_replay: report format {fmt}: this tool reads 1 and 2")
         return 2
-    if kv.get("from_boot") != "1":
-        problems.append("the pad log doesn't start at boot (a state was loaded, or it outgrew its cap)")
-    hitches = [l.strip() for l in open(os.path.join(rep, "steps.txt")) if l.strip()]
-    if len(hitches) > HITCH_MAX or any(not 1 <= int(h.split(":")[1]) <= HITCH_N_MAX for h in hitches):
-        problems.append(f"{len(hitches)} late VSyncs: the host's --hitch takes {HITCH_MAX}, "
-                        f"each 1 to {HITCH_N_MAX} more vblanks")
-    if kv.get("pad_types") == "3":
-        problems.append("the pad switched between digital and analog")
+    vreq, vstate = int(kv["vblank_request"]), int(kv["vblank_state"])
+    session, drop = [], set()
+    if fmt == "1":
+        if kv.get("from_boot") != "1":
+            problems.append("the pad log doesn't start at boot (a state was loaded, or it outgrew "
+                            "its cap)")
+        if kv.get("pad_types") == "3":
+            problems.append("the pad switched between digital and analog (a format 1 report has "
+                            "no record of when)")
+    else:
+        session = [l.rstrip("\n") for l in open(os.path.join(rep, kv.get("session", "session.txt")))]
+        for v, loads, why, i in scan_session(session, kv):
+            problems.append(f"the replay stops matching at vblank {v}"
+                            + (f" (after {loads} state loads)" if loads else "") + f": {why}")
+            if i is not None:
+                drop.add(i)
+        print(f"bugrep_replay: the session has {kv.get('changes', '?')} setting changes, "
+              f"{kv.get('saves', '?')} states saved, {kv.get('loads', '?')} loaded, "
+              f"{kv.get('cheats', '?')} cheats, {kv.get('late_vsyncs', '?')} late VSyncs")
     if kv.get("realtime") == "1":
         print("note: a real-time report: the replay follows its late VSyncs; what else the clock "
               "decided (cd_async, dd_budget=auto) it can't")
     for p in problems:
         print(f"bugrep_replay: {p}")
     if problems and not args.force:
-        print("bugrep_replay: the host can't replay this report (--force to try)")
+        print("bugrep_replay: the host can't replay this report to its end (--force to try)")
         return 2
-    vreq, vstate = int(kv["vblank_request"]), int(kv["vblank_state"])
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(os.path.join(out, "save"))
     for c in ("card0", "card1"):
         if os.path.exists(os.path.join(rep, c)):
             shutil.copy(os.path.join(rep, c), os.path.join(out, "save", c))
     cmd = shlex.split(args.runner) + [
-        args.bin, "--disc", args.disc, "--pad", os.path.join(rep, "pad.txt"),
-        "--save", os.path.join(out, "save"), "--state", f"{vreq}:save:1",
-        "--state-hash", os.path.join(out, "hash.tsv"), "--frames", str(vstate + 4),
-        "--shot-dir", out]
+        args.bin, "--disc", args.disc, "--save", os.path.join(out, "save"),
+        "--state-hash", os.path.join(out, "hash.tsv"), "--shot-dir", out]
+    if fmt == "1":  # the pad, then the late VSyncs as a schedule (no --hitch limit)
+        cmd += ["--pad", os.path.join(rep, "pad.txt"), "--state", f"{vreq}:save:1",
+                "--frames", str(vstate + 4), "--schedule", os.path.join(rep, "steps.txt")]
+    else:  # the session, the report's state where the Vita asked for it, the end
+        sched = os.path.join(out, "schedule.txt")
+        with open(sched, "w") as f:
+            for i, line in enumerate(session):
+                f.write(("# (left out) " if i in drop else "") + line + "\n")
+            # the end, and how many VSyncs the run may take in all (the
+            # stretches loads replay again count twice) before it gives up
+            limit = vstate + sum(int(l.split()[0]) for i, l in enumerate(session)
+                                 if i not in drop and l.split()[1:2] == ["load"]) + 2000
+            f.write(f"{vreq + 1} save 1  # the report's state\n{vstate + 4} end {limit}\n")
+        cmd += ["--schedule", sched]
     cmd += shlex.split(kv.get("host_args", ""))
-    for h in hitches:
-        cmd += ["--hitch", h]
     print("bugrep_replay: " + " ".join(shlex.quote(c) for c in cmd))
     with open(os.path.join(out, "host.txt"), "w") as log:
-        rc = subprocess.call(cmd, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            rc = subprocess.call(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                 timeout=args.timeout or None)
+        except subprocess.TimeoutExpired:
+            rc = "a timeout"
+    steps = [l.strip() for l in open(os.path.join(out, "host.txt")) if "out of step:" in l]
+    if steps:  # the run went another way: where it first did
+        print(f"bugrep_replay: {len(steps)} schedule lines out of step; the first: {steps[0]}")
+    if rc == 3:
+        print("NOT REPLAYED: the host's run left the session's schedule"
+              + (" (see above)" if steps else f" (see {out}/host.txt)"))
+        return 1
     if rc != 0:
         print(f"bugrep_replay: the host exited {rc} (see {out}/host.txt)")
         return 2
