@@ -24,6 +24,20 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a0397a59cec538d0e",
       "reported": false
+    },
+    {
+      "issue": 344,
+      "branch": "test/344-spu-a-voice-keyed-on-and-off-in-one",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-344",
+      "pids": [],
+      "started_at": "2026-12-19T10:04Z",
+      "last_commit_at": "2026-12-19T10:04Z",
+      "files": [
+        "src/platform/common/libspu.c",
+        "tests/"
+      ],
+      "agent": "a7502d3531475ebea",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -854,3 +868,4 @@ continue.
 - 2026-12-19T08:40Z started #346 (bugrep_vita.c decls) and #350 (README, vcache=1 option); labelled #346-#350 phase-8/p3. Running: #325, #346, #350.
 - 2026-12-19T09:20Z merged #346 (bugrep_vita.c decls; recorded under D314, object byte-identical).
 - 2026-12-19T09:50Z merged #350 (D316, vcache=1 replays without a host option; README on format 2 reports).
+- 2026-12-19T10:10Z owner: "yes, fetch PCSX-Redux and yes to hardware run". PCSX-Redux a5d621af fetched (SHA-1 checked, .tools/); #344 started against it; needs-owner off #344. Hardware: the Vita lock is held by PID 86822 (CRSH00001); waiting (poll every 3 min, never overriding). Plan when it frees: #272's A/B (unattended, ~1.5 h, runs/vita/issue-272-2/hw/hw-session-272-2.sh); #288, #343, #341 need the owner at the Vita.
