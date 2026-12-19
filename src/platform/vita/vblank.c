@@ -94,12 +94,41 @@ static void cd_report(void) {
   }
 }
 
+/* SUSPEND and RESUME, the Vita's sleep (#288, #251 step 7), through
+ * Encore's enc_event_poll: once a vblank, after the pad's enc_input_poll
+ * (pad.c) has gathered them, on the game thread. The Vita freezes the app
+ * mid-frame, so both come at the first poll after the wake (the options
+ * menu's polls and the boot panels' queue theirs until play goes on). What
+ * a wake needs the backend has done by then (platform.h's suspend rules):
+ * enc_vblank_count leaves the sleep out, so psx_clock_due runs no missed
+ * vblanks (G19, D301), and the queued sound is gone (D300). Here: a line
+ * for each, and the stats window leaves the sleep out too (s_stat_t0 is
+ * process time; suspended_us is the same clock's gap). Other events: the
+ * Vita's backend sends none (no QUIT, focus or display change). */
+static void events(void) {
+  EncEvent ev;
+  while (enc_event_poll(&ev) > 0) {
+    if (ev.type == ENC_EVENT_SUSPEND)
+      vita_log("suspend: the Vita slept (Encore's SUSPEND, #288)");
+    else if (ev.type == ENC_EVENT_RESUME) {
+      vita_log("resume: after %u ms asleep, left out of the vblank count and this stats window; "
+               "the sound queue dropped (Encore's RESUME, #288)",
+               (unsigned)(ev.suspended_us / 1000));
+      /* unless the window began after the power callback's suspend time
+       * (the frame the sleep froze crossed a window's end) */
+      if (s_stat_t0 && s_stat_t0 + ev.suspended_us < sceKernelGetProcessTimeWide())
+        s_stat_t0 += ev.suspended_us;
+    }
+  }
+}
+
 static void vblank(void) {
   int v = psx_clock_tick(), i;
   SceUInt64 now;
 
   vita_watchdog_vblank(v); /* "where" lines, hang_test= (D73) */
   vita_pad_poll();
+  events();
   vita_pad_vblank();
   prof_enter(PROF_SPU);
   psx_cd_vblank();
@@ -124,7 +153,7 @@ static void vblank(void) {
       if (g_vita_opts.shot_hd)
         vita_gpu_shot_hd(v);
     }
-    snprintf(path, sizeof path, VITA_DATA_DIR "/shots/shot-%d.png", v);
+    snprintf(path, sizeof path, "%s/shots/shot-%d.png", vita_data_dir(), v); /* G20 */
     if (host_shot_display(path) == 0)
       vita_log("shot %s", path);
   }
@@ -187,22 +216,23 @@ static void present(void) {
 
 static void hold(void) {
   if (s_hold && g_vita_opts.shot_hold > 0) {
-    char buf[16];
+    char buf[16], req[160], ack[160];
     SceIoStat st;
     SceUID fd;
     int ms, n = snprintf(buf, sizeof buf, "%d\n", s_hold);
+    snprintf(req, sizeof req, "%s/hold.req", vita_data_dir());
+    snprintf(ack, sizeof ack, "%s/hold.ack", vita_data_dir());
     for (ms = 0; ms < 3 && g_vita_gl; ms++) /* Vita3K can show an older swap buffer */
       vita_gpu_repeat();
     sceKernelDelayThread(100 * 1000); /* the flip */
-    fd = sceIoOpen(VITA_DATA_DIR "/hold.req", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    fd = sceIoOpen(req, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) {
       sceIoWrite(fd, buf, n);
       sceIoClose(fd);
     }
-    for (ms = 0; ms < g_vita_opts.shot_hold && sceIoGetstat(VITA_DATA_DIR "/hold.ack", &st) < 0;
-         ms += 20)
+    for (ms = 0; ms < g_vita_opts.shot_hold && sceIoGetstat(ack, &st) < 0; ms += 20)
       sceKernelDelayThread(20 * 1000);
-    sceIoRemove(VITA_DATA_DIR "/hold.ack");
+    sceIoRemove(ack);
   }
   s_hold = 0;
 }

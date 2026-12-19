@@ -283,3 +283,50 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Vita3K: 25 runs (9 routes at the default, 8 at `vc_helper=2`, 8 at `vc_helper=1`), every picture identical to `base-e603aaa` and `issue-311-1`. Deterministic counters the same in every mode; `vc.walk.rec` -92% (owner60) and -81% (toasty60) with the helper; `far_full` 0.
   - Run folder: `runtime/autopilot/runs/vita/issue-272-2`.
 - **Not done:** the hardware A/B that decides the default (`runs/vita/issue-272-2/hw/hw-session-272-2.sh`, VPK SHA-1 80d5b8e7, about 1 h 30 min; needs the owner's yes). The table-reuse handshake can still wait on a preempted helper, and the model test still models attempt 1 (#345).
+
+### D312. The Vita reads SUSPEND and RESUME through Encore's `enc_event_poll` (#288, #251 step 7, D247, 2026-12-19)
+
+- **Why:** #251 moves the Vita onto Encore's platform interface one area per PR (D247). Since D301 the backend handles a wake by itself (the vblank skip, G19; dropping queued sound, D300), but no Vita code read its events, so the queue filled (32 events, then a log line).
+- **Chosen:** `vblank.c`'s `events()` empties `enc_event_poll` every vblank, after the pad's `enc_input_poll`, on the game thread. The Vita freezes the app mid-frame, so SUSPEND and RESUME both arrive at the first poll after the wake.
+  - Each event gets a log line; RESUME gives how long the app was suspended (`suspended_us`).
+  - The stats window leaves the sleep out: `s_stat_t0` moves on by `suspended_us`, unless that would put it after now.
+  - Pacing and sound are unchanged: no `psx_clock_resync`; the backend's skip and drop do the work, as measured in D303.
+  - G13 (thread stacks in the image) doesn't arise on the Vita: the game thread is the main thread with the kernel's 4 MiB stack, every other thread's stack comes from `sceKernelCreateThread`, and P32 is empty there.
+- **Checked:** stripped Vita objects 2 of 405 differ (`vblank.c` +128 B .text; `main.c` only its stamp). Gate: host tests ok, `noassets` ok. Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Run folder `runtime/autopilot/runs/vita/issue-288-1`.
+- **Not checked:** a sleep and wake on hardware (Vita3K can't suspend): `runtime/autopilot/runs/vita/issue-288-1/hw-suspend-288.sh run`, then `check`, for the owner's yes. It also tells whether process time runs during sleep (D303's open note).
+
+### D313. The wobble fix keeps the depths of spread polygons the data can place (#312, 2026-12-19)
+
+- **Why:** a polygon found whole whose depths no choice brought under 4x apart was drawn affine. A temporary dump of every such polygon on host routes H, P and Pf (develop 4b71c1c, never committed) showed two kinds the data can place.
+  - **(a) MobyDraw:** one candidate per vertex. These are strips of large quads near the eye, with depth ratios from 4.04 to 460 (clamped near corners at depths down to 1.1). It's real geometry with nothing to choose between.
+  - **(b) EnvDraw:** a corner that GridCorrect moved onto another point's key, 5-8x deeper than the rest. #229 (NameMoved) already keeps its own projection under `VCD_MOVED`.
+- **Chosen:** `vcache.c`'s `spread_fix` (noinline, reads the table only) runs only for polygons that were affine before, so no switch is needed.
+  - **(a):** a MobyDraw polygon whose every vertex is at its own entry with one candidate keeps those depths.
+  - **(b):** an EnvDraw polygon takes the `VCD_MOVED` projection when the choice then fits. That corner is drawn there (VREF_CLAMP), as #229 draws a moved corner with no entry.
+  - A new `vcache spread kept:` counter line is added (OP_SPR_*).
+- **Effect:** "depths 4x apart" totals:
+  - Host: H 2,058 → 1,288, P 3,236 → 2,904, Pf 1,304 → 966.
+  - Vita3K: owner60 1,768 → 1,060, dark-hollow 1,559 → 810.
+  - The Artisans windows go to 0.
+- **Checked:**
+  - Same answers 8/8, strict: 0 polygons handled before changed. Newly handled: S 950, Si 1,782, P 332, Pf 338, T 1,421, D 325, D60 325, H 770.
+  - Gate: host tests ok, `noassets` ok, transition sweep 5/5.
+  - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. The fix runs there, but the shots every 100 vblanks don't show it.
+  - Run folder: `runtime/autopilot/runs/vita/issue-312-1`.
+- **Left:**
+  - PortalSkyPlain while flying into a portal (P 2,588), MobyShadows and glows (H about 1,250), DragonRing and SpyroDraw. Their renderers hand over their own screen points, so one candidate isn't known to be the vertex's own projection.
+  - Seeing the change in a picture needs a shorter shot interval or hardware.
+
+### D314. `vita_data_dir()` and `vita_save_dir()` are declared once in `vita.h`; `vblank.c` and `menu.c` use them (#327, after D297, 2026-12-19)
+
+- **Why:** D297 (#287) moved the Vita's files onto `enc_path`. But `vblank.c` (`shots/`, `hold.req`, `hold.ack`) and `menu.c` (`config.txt`) still used the literal `VITA_DATA_DIR`, and each file declared the two functions itself, because `vita.h` was outside #287's Files.
+- **Chosen:**
+  - `vita.h` declares both functions, and the five files' own declarations are gone.
+  - `vblank.c` builds the shot, `hold.req` and `hold.ack` paths from `vita_data_dir()`. `menu.c`'s `save()` builds the `config.txt` path the same way.
+  - `VITA_DATA_DIR` is left only as `main.c`'s `paths_init` fallback for when the platform interface is down.
+- **Checked:**
+  - Stripped Vita objects: 4 of 405 differ. `menu.c` (`save()` only) and `vblank.c` (`hold()` and `vblank()` only) differ just by the path calls. `main.c` and `savestate.c` differ only in build stamps.
+  - Gate: host tests ok, `noassets` ok.
+  - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Shots, the menu's `config.txt` and `hold.req` are written in `ux0:data/spyro`.
+  - Run folder: `runtime/autopilot/runs/vita/issue-327-1`.
+- **Left:** `bugrep_vita.c` (#339, added after the issue was written) still declares the pair itself. It's harmless: the same declaration twice compiles the same. It goes after #342 rewrites that file: #346, patch `runtime/autopilot/runs/vita/issue-327-1/bugrep-decls.patch`. Hardware not checked.

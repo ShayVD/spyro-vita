@@ -49,3 +49,6 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D309 #331 names table (2026-12-18T21:34:34Z)
 - D310 #338 SPU envelopes (2026-12-18T21:34:37Z)
 - D311 #272 core-2 helper (2026-12-19T02:18:02Z)
+- D312 #288 suspend/resume events (2026-12-19T04:23:51Z)
+- D313 #312 spread polygons kept (2026-12-19T07:07:29Z)
+- D314 #327 vita_data_dir in vita.h (2026-12-19T07:30:37Z)

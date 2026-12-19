@@ -9,7 +9,39 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 342,
+      "branch": "feat/342-bug-report-replay-long-hardware-sessions",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-342",
+      "pids": [],
+      "started_at": "2026-12-19T02:20Z",
+      "last_commit_at": "2026-12-19T02:20Z",
+      "files": [
+        "src/platform/linux32/",
+        "tools/bugrep_replay.py",
+        "src/platform/common/bugrep.c",
+        "src/platform/vita/bugrep_vita.c"
+      ],
+      "agent": "a0e2c6faa0ecd8ee8",
+      "reported": false
+    },
+    {
+      "issue": 325,
+      "branch": "fix/325-wobble-fix-specdraw-mobydraw-faces-whose",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-325",
+      "pids": [],
+      "started_at": "2026-12-19T07:09Z",
+      "last_commit_at": "2026-12-19T07:09Z",
+      "files": [
+        "src/game/moby_hand.c",
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": "a0397a59cec538d0e",
+      "reported": false
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -320,6 +352,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-272-2/hw/hw-session-272-2.sh: Artisans owner60 virtual vblanks MAX 400, vc_helper 0/2 x3 then 1/0 x3; Toasty real time 0,2,0,1; ~1h30; VPK runs/vita/issue-272-2/hw/spyro-vita-272-2.vpk (80d5b8e7)"
+    },
+    {
+      "title": "Hardware check for #288 (sleep and wake through enc_event_poll, D312)",
+      "expected": "one suspend and one resume line per sleep, no hang or event-queue-full line, the window holding the sleep ~5,000 ms and 59.9 vblanks/s, sound plays on after the wake",
+      "issue": 288,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-288-1/hw-suspend-288.sh run, owner sleeps the Vita ~30 s once play starts, then hw-suspend-288.sh check; VPK runs/vita/issue-288-1/branch.vpk"
     }
   ],
   "owner_decisions": [
@@ -819,3 +860,9 @@ continue.
 - 2026-12-18T21:55Z #272 attempt 2 started (develop with D309 merged into its branch at f7b18b1; perfcount.c added to Files). #334-#336 wait: they need PCSX-Redux, which isn't installed (tools/oracle/fetch_redux.sh downloads a 50 MB dmg: owner's yes), and they share src/platform/common/ with #272.
 - 2026-12-19T02:00Z #272 attempt 2 reported done (plan B: helper works on a copy; 21 same-answers routes strict, 25 Vita3K runs identical, ctest 54/54, TSan clean on arm64). Gating with the transition sweep. Hardware A/B script: runs/vita/issue-272-2/hw/hw-session-272-2.sh (owner's yes).
 - 2026-12-19T02:50Z merged #272 (D311, core-2 helper on a copy, default 0; sweep 5/5, 25 Vita3K runs identical); hardware A/B queued (owner's yes). Next: #334-#336 wait for the owner's yes to fetch PCSX-Redux; the rest of the list goes on meanwhile.
+- 2026-12-19T03:05Z #259 labelled blocked (closes with #272's hardware A/B). Started #312 (wobble 4x depths), #288 (suspend/resume events) and #342 (bug-report replay). Waiting on the owner: PCSX-Redux fetch (#334-#336, #344), hardware A/Bs (#272, #341, #343).
+- 2026-12-19T04:30Z merged #288 (D312, SUSPEND/RESUME via enc_event_poll; 796/796 pictures identical); hardware sleep check queued.
+- 2026-12-19T04:35Z started #327 (vita_data_dir in vita.h). Running: #312, #342, #327.
+- 2026-12-19T07:15Z merged #312 (D313, spread polygons kept where the data allows; sweep 5/5, 796/796 pictures identical); filed #346, #347, #348.
+- 2026-12-19T07:20Z started #325 (SpecDraw/MobyDraw identical keys); labelled #341, #343, #344 needs-owner. Running: #342, #325; #327 at its gate.
+- 2026-12-19T07:45Z merged #327 (D314, vita_data_dir in vita.h; 796/796 pictures identical).
