@@ -28,7 +28,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/presentation.md"
       ],
       "agent": "a2b326c646c1ea9c4",
-      "reported": false
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -829,3 +829,4 @@ continue.
 - 2026-12-18T21:30Z merged #339 (D308, bug reports; 796/796 pictures identical); filed its replay and hardware follow-ups. #331 and #338 gating.
 - 2026-12-18T21:45Z merged #331 (D309, names table probes to a free place; Si one answer in 8 layouts) and #338 (D310, envelopes stay a gate, docs only). Retro: Encore ps1_spu_env.c misses the decay dip (338-1 report). Next: #272 attempt 2.
 - 2026-12-18T21:55Z #272 attempt 2 started (develop with D309 merged into its branch at f7b18b1; perfcount.c added to Files). #334-#336 wait: they need PCSX-Redux, which isn't installed (tools/oracle/fetch_redux.sh downloads a 50 MB dmg: owner's yes), and they share src/platform/common/ with #272.
+- 2026-12-19T02:00Z #272 attempt 2 reported done (plan B: helper works on a copy; 21 same-answers routes strict, 25 Vita3K runs identical, ctest 54/54, TSan clean on arm64). Gating with the transition sweep. Hardware A/B script: runs/vita/issue-272-2/hw/hw-session-272-2.sh (owner's yes).
