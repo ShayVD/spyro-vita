@@ -278,7 +278,10 @@ When something goes wrong, press **L1 + R1 + SELECT** together right after it ha
 `BUG REPORT SAVED`. The report is a folder in `ux0:data/spyro/reports/`, named by date, time and
 frame. It holds:
 
-- your controller input since the game started, with the last 60 seconds also on their own;
+- `session.txt`: the whole session since the game started, in order: your controller input,
+  settings you changed in the menu, save states you saved and loaded, cheats, and the moments the
+  game ran late;
+- your controller input on its own, with the last 60 seconds also on their own;
 - a save state of that moment;
 - your memory cards as they were when the game started;
 - the log and your `config.txt`.
@@ -286,10 +289,15 @@ frame. It holds:
 It holds nothing from the disc. To send it, copy the whole folder off the Vita (VitaShell's FTP or
 USB), zip it and attach it to a [GitHub issue](https://github.com/ShayVD/spyro-vita/issues) with a
 line saying what went wrong. A developer can replay it on a PC with the same build and see what
-you saw (`tools/bugrep_replay.py`). Loading a save state during the session cuts the replay short,
-so make the report without loading one first if you can.
+you saw (`tools/bugrep_replay.py`).
 
-The recorder only keeps your button presses, a few kilobytes a minute, and costs nothing you can
+The replay follows save states saved and loaded in the same session, menu changes, switching
+between the analog and digital pad, and the menu's cheats. Two things cut it short, and the tool
+says at which frame: loading a save state made before this session (if you can, start the game
+again and play up to the problem without loading one), and a setting the PC can't change
+mid-game, such as turning the PS1 wobble on or off or switching 60 FPS to or from 60 Hz.
+
+The recorder only keeps your button presses and the session's events, a few kilobytes a minute, and costs nothing you can
 measure. *Bug reports* in the GAME section turns it off.
 
 ### The European (PAL) disc

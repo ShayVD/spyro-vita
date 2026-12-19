@@ -32,7 +32,8 @@ couldn't run (a bad report, a report the host can't replay).
 What the host can't follow, named with the vblank where the replay stops
 matching: a state loaded that was saved before the session (load-other), a
 setting the host can't change during a run (tick60 and the build's own:
-cd_native, the mixer, pal50, the native draw lists), a log that outgrew its
+cd_native, the mixer, pal50, the native draw lists; the vertex cache's mode
+2, the wobble fix, turned on or off), a log that outgrew its
 cap or the recorder turned off for a while (from_boot=0), and in real time
 anything else the clock decides (a CD read's completion with cd_async=1,
 dd_budget=auto's draw distance at 60 Hz). A format 1 report (#339) can't
@@ -237,9 +238,10 @@ def scan_session(lines, kv):
             stops.append((int(kv.get("first_vblank", "0")), 0,
                           "the log outgrew its cap (bug_report_kb): it starts here, not at boot",
                           None))
-    if kv.get("vcache") == "1":
-        stops.append((0, 0, "the vertex cache's marks alone (tex_filter without persp or subpixel): "
-                            "the host has no such option", None))
+    # the vertex cache: only its mode 2 (persp/subpixel) changes game memory,
+    # the host's --vcache (host_args); mode 1 (tex_filter alone) marks the
+    # walk's vertices, not the game's primitives, as mode 0 (#350)
+    vc2 = kv.get("vcache") == "2"
     loads = 0
     for i, line in enumerate(lines):
         f = line.split("#", 1)[0].split()
@@ -250,8 +252,12 @@ def scan_session(lines, kv):
             stops.append((v, loads, f"state {f[2]} loaded, saved before this session "
                                     "(the host has no such state)", i))
         elif what == "set":
-            name = f[2].split("=")[0]
-            if name not in HOST_SETTINGS:
+            name, _, value = f[2].partition("=")
+            if name == "vcache":
+                if (value == "2") != vc2:  # 0 and 1 are the same to the game (#350)
+                    stops.append((v, loads, f"{f[2]}: the host can't change --vcache during a run", i))
+                vc2 = value == "2"
+            elif name not in HOST_SETTINGS:
                 stops.append((v, loads, f"{f[2]}: the host can't change {name} during a run", i))
         if what in ("load", "load-other"):
             loads += 1
@@ -269,6 +275,13 @@ def session_self_test():
         ("a setting the host can't change", base + ["600 set tick60=0"], {"from_boot": "1"},
          [(600, 1)]),
         ("a hole in the log", base, {"from_boot": "0", "gap_vblank": "250"}, [(250, 0)]),
+        ("tex_filter alone (vcache=1) from boot", base, {"from_boot": "1", "vcache": "1"}, []),
+        ("vcache 0 to 1 and back", base + ["600 set vcache=1", "650 set vcache=0"],
+         {"from_boot": "1", "vcache": "0"}, []),
+        ("vcache 1 to 2 (the wobble fix turned on)", base + ["600 set vcache=2"],
+         {"from_boot": "1", "vcache": "1"}, [(600, 1)]),
+        ("vcache 2 to 1 (the wobble fix turned off)", base + ["600 set vcache=1"],
+         {"from_boot": "1", "vcache": "2"}, [(600, 1)]),
     ]
     fails = 0
     for what, lines, kv, want in cases:
