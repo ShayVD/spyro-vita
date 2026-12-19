@@ -368,3 +368,22 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - #350: the README, and a host option for vcache=1.
   - #346: `bugrep_vita.c`'s own declarations.
   - #343: a report made on hardware.
+
+### D316. A bug report made with the texture filter alone (vcache=1) replays on the host without a new option (#350, after D315, 2026-12-19)
+
+- **Why:** D315's `tools/bugrep_replay.py` stopped a vcache=1 report at vblank 0, because the host had no option for that mode.
+- **Found:** mode 1 of the vertex cache writes no game memory.
+  - `psx_vcache_enable(1)` sets none of the three GTE hooks (`g_psyxRtpHook`, `g_psyxRtpValueHook`, `g_psyxRtpDeriveHook`).
+  - Every renderer path that names or tags projections is gated on `g_psyxRtpDeriveHook`, which only mode 2 (persp/subpixel) sets.
+  - `psx_vcache_poly` fills the walk's own vertices (GrVertex), not the game's primitives. Mode 1 also keeps the presenter inline, and the presenter writes no game memory (`--pres-write-check`).
+- **Chosen:**
+  - No host option for mode 1. The tool no longer stops at vcache=1, and a `set vcache=N` line stops a replay only when mode 2 turns on or off (0↔1 is ignored). Mode 2 keeps its stop point and its `--vcache`.
+  - The README's "Sending a bug report" names `session.txt`, what replays, and what cuts a replay short (a state from an earlier session, a setting the PC can't change mid-game).
+  - Its Options table names the row "Wobble fix", as the menu has since D282.
+- **Checked:**
+  - Vita3K (develop 4abb841, pause-ws pad, realtime=0): the state at vblank 4003 is byte-identical with `tex_filter=1` and `tex_filter=0`.
+  - The host without `--vcache` replayed the tex_filter=1 report, and the tex_filter=0 one too. The old tool stopped the first at vblank 0.
+  - The tool's self-test: 12/12, with 4 new cases. Gate: host tests ok, `noassets` ok.
+  - No Vita or host code changed.
+  - Run folder: `runtime/autopilot/runs/vita/issue-350-1`.
+- **Note:** pause-ws's vc0 and vc2 states were identical too, so a route where mode 2's game-memory difference shows (Toasty, #349) is the better control.
