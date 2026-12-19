@@ -489,12 +489,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": {
-    "target": "vita",
-    "since": "2026-12-19T10:33Z",
-    "commit": "3aa0f24",
-    "step": "run #272 A/B (hw-session-272-2.sh, VPK 80d5b8e7)"
-  },
+  "hardware_pending": null,
   "job": null,
   "batch": null,
   "lanes": [
@@ -875,3 +870,4 @@ continue.
 - 2026-12-19T09:50Z merged #350 (D316, vcache=1 replays without a host option; README on format 2 reports).
 - 2026-12-19T10:10Z owner: "yes, fetch PCSX-Redux and yes to hardware run". PCSX-Redux a5d621af fetched (SHA-1 checked, .tools/); #344 started against it; needs-owner off #344. Hardware: the Vita lock is held by PID 86822 (CRSH00001); waiting (poll every 3 min, never overriding). Plan when it frees: #272's A/B (unattended, ~1.5 h, runs/vita/issue-272-2/hw/hw-session-272-2.sh); #288, #343, #341 need the owner at the Vita.
 - 2026-12-19T10:20Z owner: "Unattended A/B first". When the Vita lock frees: runs/vita/issue-272-2/hw/hw-session-272-2.sh (VPK spyro-vita-272-2.vpk); then #288, #343, #341 when the owner says ready.
+- 2026-12-19T10:40Z #272 A/B at 10:33: every run NOT ANSWERING (no reply on 192.168.1.11:1338; ping and FTP 1337 dead). Nothing ran or was installed. hw.env corrected 1.4 -> 1.11. Script fixed (rc capture, stop on exit 4), hw-script-check SHA-1 9946c4de; a rerun needs the owner's new yes once the Vita answers. Logs renamed *-noanswer-1033.
