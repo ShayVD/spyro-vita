@@ -411,6 +411,10 @@ Attempt 1 built the design above, in place. Vita3K then showed owners waiting up
 
 **Checked (#272 attempt 2, run folder `runtime/autopilot/runs/vita/issue-272-2`):**
 - **Race test** on the i686 host under ctest: 54/54, `vcache_helper_real` and its stress pass, and its three mutants fail as they must. Natively on Apple silicon (arm64, weakly ordered like the A9) under ThreadSanitizer: 0 reports with the pauses, 500+ copies dropped a run, 0 answers different, and the three mutants fail. In attempt 1 the i686 toolchain had no TSan, so this run is new.
+- **Host same answers, strict** (FNV per polygon from clean objects, D168): the plan B build (b0065f3's code) against develop 74e7cd6, which has #331's names table (D309). Route Si included:
+  - `VC_HELPER=1`: 8/8 routes identical (`sa-summary-h1.txt`).
+  - `VC_HELPER=2`: 8/8 (`sa-summary-h2.txt`).
+  - Before plan B, the branch at 6f1b75b passed Si with `VC_HELPER` 0, 1 and 2 (`sa-pre-planb/`): D309 removed attempt 1's Si difference.
 - **Vita3K, 25 runs** (the 9 routes with the default, 8 with `vc_helper=2`, 8 with `vc_helper=1`): every picture identical to `base-e603aaa`, and dark-hollow to `issue-311-1`, at `--max-diff 0 --tol 0 --edge 0`, each on its first try.
 - **Vita3K's `vchelp` lines with `vc_helper=1`:**
   - owner60: the helper works out about 2,300 projections a vblank (6,600–9,000) and adopts 1,700 entries. Owners take 90 a vblank before it, and drop 37 copies in the whole run, without waiting.
