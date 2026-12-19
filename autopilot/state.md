@@ -22,7 +22,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "agent": "a8c94ca6ca15ba710",
-      "reported": false
+      "reported": true
     },
     {
       "issue": 342,
@@ -58,7 +58,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/savestate_vita.c"
       ],
       "agent": "a9d50eb4ff95bc044",
-      "reported": false
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
