@@ -294,3 +294,25 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - G13 (thread stacks in the image) doesn't arise on the Vita: the game thread is the main thread with the kernel's 4 MiB stack, every other thread's stack comes from `sceKernelCreateThread`, and P32 is empty there.
 - **Checked:** stripped Vita objects 2 of 405 differ (`vblank.c` +128 B .text; `main.c` only its stamp). Gate: host tests ok, `noassets` ok. Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Run folder `runtime/autopilot/runs/vita/issue-288-1`.
 - **Not checked:** a sleep and wake on hardware (Vita3K can't suspend): `runtime/autopilot/runs/vita/issue-288-1/hw-suspend-288.sh run`, then `check`, for the owner's yes. It also tells whether process time runs during sleep (D303's open note).
+
+### D313. The wobble fix keeps the depths of spread polygons the data can place (#312, 2026-12-19)
+
+- **Why:** a polygon found whole whose depths no choice brought under 4x apart was drawn affine. A temporary dump of every such polygon on host routes H, P and Pf (develop 4b71c1c, never committed) showed two kinds the data can place.
+  - **(a) MobyDraw:** one candidate per vertex. These are strips of large quads near the eye, with depth ratios from 4.04 to 460 (clamped near corners at depths down to 1.1). It's real geometry with nothing to choose between.
+  - **(b) EnvDraw:** a corner that GridCorrect moved onto another point's key, 5-8x deeper than the rest. #229 (NameMoved) already keeps its own projection under `VCD_MOVED`.
+- **Chosen:** `vcache.c`'s `spread_fix` (noinline, reads the table only) runs only for polygons that were affine before, so no switch is needed.
+  - **(a):** a MobyDraw polygon whose every vertex is at its own entry with one candidate keeps those depths.
+  - **(b):** an EnvDraw polygon takes the `VCD_MOVED` projection when the choice then fits. That corner is drawn there (VREF_CLAMP), as #229 draws a moved corner with no entry.
+  - A new `vcache spread kept:` counter line is added (OP_SPR_*).
+- **Effect:** "depths 4x apart" totals:
+  - Host: H 2,058 → 1,288, P 3,236 → 2,904, Pf 1,304 → 966.
+  - Vita3K: owner60 1,768 → 1,060, dark-hollow 1,559 → 810.
+  - The Artisans windows go to 0.
+- **Checked:**
+  - Same answers 8/8, strict: 0 polygons handled before changed. Newly handled: S 950, Si 1,782, P 332, Pf 338, T 1,421, D 325, D60 325, H 770.
+  - Gate: host tests ok, `noassets` ok, transition sweep 5/5.
+  - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. The fix runs there, but the shots every 100 vblanks don't show it.
+  - Run folder: `runtime/autopilot/runs/vita/issue-312-1`.
+- **Left:**
+  - PortalSkyPlain while flying into a portal (P 2,588), MobyShadows and glows (H about 1,250), DragonRing and SpyroDraw. Their renderers hand over their own screen points, so one candidate isn't known to be the vertex's own projection.
+  - Seeing the change in a picture needs a shorter shot interval or hardware.
