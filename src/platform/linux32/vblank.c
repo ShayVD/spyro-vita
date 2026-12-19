@@ -59,6 +59,7 @@ void host_vblank(void) {
     if (g_host_opts.cheats[i].vblank == v &&
         !port_cheat_request(g_host_opts.cheats[i].cheat, g_host_opts.cheats[i].level))
       host_log("cheat %d refused at vblank %d (not available now)", g_host_opts.cheats[i].cheat, v);
+  host_schedule_vblank(v);
   host_pad_vblank(v);
   psx_cd_vblank();
   psx_spu_vblank();
@@ -121,9 +122,11 @@ void host_vblank(void) {
 }
 
 /* VSync(0): one vblank, or with --hitch V:N at vblank V, N more before the
- * game goes on: its next update is a late one. */
+ * game goes on: its next update is a late one. --schedule's lines first
+ * (the Vita's menu runs there) and its late VSyncs (schedule.c). */
 void psx_platform_vsync(void) {
-  int v;
+  int v, n;
+  host_schedule_vsync();
   host_vblank();
   v = host_vblank_count();
   for (int i = 0; i < g_host_opts.nhitches; i++)
@@ -133,6 +136,8 @@ void psx_platform_vsync(void) {
         host_vblank();
       break;
     }
+  for (n = host_schedule_late(v); n > 0; n--)
+    host_vblank();
 }
 
 void PsyX_UpdateInput(void) {}

@@ -53,6 +53,8 @@ int host_pad_load(const char *path); /* 0 = ok */
 int host_pad_load_after(const char *path); /* --pad-after: once the tour is done */
 void host_pad_vblank(int vblank);
 void host_pad_rewind(int vblank); /* a save state loaded: replay from vblank (D51) */
+int host_pad_parse_line(const char *text, uint16_t *mask, unsigned char sticks[4]); /* 0 = ok */
+void host_pad_hold(uint16_t mask, const unsigned char sticks[4]); /* --schedule's pad */
 
 /* pad.c: buttons from the browser (--serve), ORed with the script's */
 void host_pad_set_live(uint16_t mask);
@@ -81,6 +83,15 @@ long long host_audio_take(long long after, int16_t **pcm, size_t *frames);
 /* savestate_host.c: --state V:save|load:N, --state-hash FILE (D51) */
 int host_state_option(const char *val); /* 0 = ok */
 int host_state_hash_open(const char *path); /* 0 = ok */
+
+/* schedule.c: --schedule FILE, a recorded session in order (#342) */
+int host_schedule_load(const char *path); /* 0 = ok */
+int host_schedule_active(void);
+int host_schedule_owns_pad(void);        /* it has pad lines: no rewind on a load */
+void host_schedule_loaded(void);         /* a state was loaded */
+void host_schedule_vsync(void);          /* VSync, before its vblanks */
+int host_schedule_late(int vblank);      /* VSync, after its first vblank: how many more */
+void host_schedule_vblank(int vblank);   /* each vblank, before the pad */
 
 /* gpu_soft.c: 1024x512 PS1 VRAM, 1-5-5-5 (bit 15 = mask/STP, R in low bits). */
 uint16_t *host_vram(void);

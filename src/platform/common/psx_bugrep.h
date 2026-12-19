@@ -32,6 +32,20 @@ void psx_bugrep_pad(int vblank, const unsigned char *p);
 /* VSync(0) ran n > 1 vblanks, the first of them `vblank` (real time). */
 void psx_bugrep_steps(int vblank, int n);
 
+/* A setting the game logic reads changed (its index in the platform's
+ * table, psx_bugrep_write_session's names), seen at `vblank`'s pad. */
+void psx_bugrep_set(int vblank, int setting, int32_t value);
+
+/* A save state saved or loaded in `slot`, asked for before `vblank`'s pad:
+ * it ran at the next loop top. LOAD_OTHER: a state not saved since the log
+ * began (an earlier session's), which no replay from boot can follow. */
+enum { PSX_BUGREP_SAVE = 1, PSX_BUGREP_LOAD, PSX_BUGREP_LOAD_OTHER };
+void psx_bugrep_state(int vblank, int what, int slot);
+
+/* A cheat from the menu queued before `vblank`'s pad (cheats_port.h's
+ * PORT_CHEAT_*, the warp's level). */
+void psx_bugrep_cheat(int vblank, int cheat, int level);
+
 /* A line for the report's notes (at most PSX_BUGREP_NOTES are kept, the
  * later ones counted). */
 #define PSX_BUGREP_NOTES 32
@@ -50,6 +64,9 @@ typedef struct {
   unsigned steps;      /* VSync calls that ran more than one vblank */
   int pad_types;       /* the pad ids seen, a bit each: 1 digital (0x41), 2 analog (0x73) */
   unsigned notes;      /* notes made (more than PSX_BUGREP_NOTES are counted only) */
+  unsigned changes;    /* settings changed (psx_bugrep_set) */
+  unsigned saves, loads, loads_other; /* save states (loads_other: of another session) */
+  unsigned cheats;     /* cheats queued */
   unsigned long long work; /* psx_bugrep_pad calls, for the counter line */
 } PsxBugrepStats;
 void psx_bugrep_stats(PsxBugrepStats *st);
@@ -63,6 +80,14 @@ int psx_bugrep_write_pad(FILE *f, int from, int to);
 /* The late VSyncs from `from` to `to` as "V:N" (N more vblanks at V, the
  * host's --hitch), one a line. Returns how many. */
 int psx_bugrep_write_steps(FILE *f, int from, int to);
+
+/* The whole log in the order it happened, as the linux32 host's --schedule
+ * file (src/platform/linux32/schedule.c): pad lines as write_pad's, and
+ * "<vblank> late N", "<vblank> set NAME=VALUE" (settings[] names them),
+ * "<vblank> save|load|load-other SLOT", "<vblank> cheat NAME[:LEVEL]".
+ * After a state load the vblanks start again from the state's. Returns the
+ * number of lines. */
+int psx_bugrep_write_session(FILE *f, const char *const *settings, int nsettings);
 
 /* The notes, one a line ("<vblank> <text>"). */
 void psx_bugrep_write_notes(FILE *f);

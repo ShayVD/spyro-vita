@@ -28,6 +28,7 @@ void savestate_plat_set_vblank(int vblank) {
   int was = host_vblank_count();
   host_set_vblank(vblank);
   host_pad_rewind(vblank);
+  host_schedule_loaded(); /* --schedule: the lines after this load (#342) */
   host_log("savestate: vblank counter %d -> %d", was, vblank);
 }
 
