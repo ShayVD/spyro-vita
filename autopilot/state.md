@@ -21,10 +21,11 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/linux32/",
         "tools/bugrep_replay.py",
         "src/platform/common/bugrep.c",
+        "src/platform/common/psx_bugrep.h",
         "src/platform/vita/bugrep_vita.c"
       ],
       "agent": "a0e2c6faa0ecd8ee8",
-      "reported": false
+      "reported": true
     },
     {
       "issue": 325,
