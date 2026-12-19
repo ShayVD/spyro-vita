@@ -52,3 +52,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D312 #288 suspend/resume events (2026-12-19T04:23:51Z)
 - D313 #312 spread polygons kept (2026-12-19T07:07:29Z)
 - D314 #327 vita_data_dir in vita.h (2026-12-19T07:30:37Z)
+- D315 #342 bug-report replay of long sessions (2026-12-19T08:31:16Z)
