@@ -268,3 +268,18 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Chosen:** no switch and no envelope model. A host A/B with the measured envelope gives identical traces, and WAVs that differ in 48 and 14 frames (69.5 and 84.1 dB below the mix). Details: `docs/spu-envelope.md`.
 - **Recheck** if a measurement from a console disagrees with DuckStation's.
 - **Found on the way:** Encore's `ps1_spu_env.c` misses the decay's dip (29 of 68 of OpenPete's cases match; 62 with the decay stepping before its compare), for the port retro. A voice keyed on and off in one `SpuUpdate`: #344.
+
+### D311. A core-2 helper works out the vertex cache's kept projections on a copy, behind `vc_helper` (default 0) (#272, D270, D309, 2026-12-19)
+
+- **Why:** at 60 Hz in Artisans the game thread works out most vertex-cache projections at once because the walk (core 1) is busy, while core 2 (the render thread) has about 6.5 ms a vblank free (#259, D261).
+- **Chosen:** `vc_helper=1` runs a helper on core 2 that works out kept projections ahead of the owner (`docs/vcache-core2.md` plan B); `vc_helper=2` is the walk-side path; `vc_helper=0` (the default) is the code before #272.
+  - **Plan B:** the helper copies an entry (its RP_ARRAY Rp, `cov`, the run's links), checks the copy against the claim word (a seqlock read), works the records out on the copy with the same `rtp_apply_in` (log answers staged), and stages it with a release CAS W→S. An owner takes W (the copy dropped) or adopts S (acquire), so it never waits. The helper never writes the entry, its log places, `cov` or the list. The stage costs about 530 KB per table, allocated only with `vc_helper=1`.
+  - **Why not attempt 1's in-place claim:** no claim was ever left unreleased, but the helper (priority 0xA8 on core 2, below the render thread and the presenter) could be preempted while holding one, and an owner then spun for milliseconds (13 and 62 ms in Vita3K).
+  - Counters: `vc.help.rec`, `vc.help.behind`, `vc.help.steal`, `vc.help.drop`, `vc.far_full` (`perfcount.c`), and the `vchelp` line (drops, adopts, the handover's worst wait, `hs_max`).
+- **Checked:**
+  - Host same answers, strict per polygon, against develop 74e7cd6: 8 routes each with VC_HELPER 0, 1 and 2, and 5 lazy modes, 21 of 21 pass (route Si since D309).
+  - ctest 54/54, the real-code race test with a preemption pause and three mutants that fail; ThreadSanitizer on arm64 clean (it found two races in the first plan B code, fixed).
+  - Gate: host tests ok (491 s), `noassets` ok, transition sweep 5/5 (1,331 s).
+  - Vita3K: 25 runs (9 routes at the default, 8 at `vc_helper=2`, 8 at `vc_helper=1`), every picture identical to `base-e603aaa` and `issue-311-1`. Deterministic counters the same in every mode; `vc.walk.rec` -92% (owner60) and -81% (toasty60) with the helper; `far_full` 0.
+  - Run folder: `runtime/autopilot/runs/vita/issue-272-2`.
+- **Not done:** the hardware A/B that decides the default (`runs/vita/issue-272-2/hw/hw-session-272-2.sh`, VPK SHA-1 80d5b8e7, about 1 h 30 min; needs the owner's yes). The table-reuse handshake can still wait on a preempted helper, and the model test still models attempt 1 (#345).
