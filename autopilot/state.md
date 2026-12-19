@@ -26,19 +26,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "reported": false
     },
     {
-      "issue": 346,
-      "branch": "refactor/346-bugrep-vita-c-takes-vita-data-dir-vita",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-346",
-      "pids": [],
-      "started_at": "2026-12-19T08:33Z",
-      "last_commit_at": "2026-12-19T08:33Z",
-      "files": [
-        "src/platform/vita/bugrep_vita.c"
-      ],
-      "agent": "aeb138de9d0159832",
-      "reported": true
-    },
-    {
       "issue": 350,
       "branch": "docs/350-bug-report-readme-for-format-2-reports",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-350",
@@ -880,3 +867,4 @@ continue.
 - 2026-12-19T07:45Z merged #327 (D314, vita_data_dir in vita.h; 796/796 pictures identical).
 - 2026-12-19T08:30Z merged #342 (D315, session replay with --schedule; 796/796 pictures identical); filed #349, #350. Scope fix: psx_bugrep.h added to #342's Files.
 - 2026-12-19T08:40Z started #346 (bugrep_vita.c decls) and #350 (README, vcache=1 option); labelled #346-#350 phase-8/p3. Running: #325, #346, #350.
+- 2026-12-19T09:20Z merged #346 (bugrep_vita.c decls; recorded under D314, object byte-identical).
