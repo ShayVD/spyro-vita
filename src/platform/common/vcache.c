@@ -448,7 +448,7 @@ enum {
   NM_SEV_SPYRO,
   NM_SEV_LIT,
   NM_SEV_OTHER,
-  NM_UV_TRIED, /* #325: MobyDraw and SpecDraw polygons looked at again by their u/v */
+  NM_UV_TRIED, /* #325: MobyDraw and SpecDraw polygons looked at again by u/v or colour */
   NM_UV_FOUND, /* ... vertices found from a kept one */
   NM_UV_POLYS, /* ... their polygons */
   NM_N
@@ -1012,8 +1012,8 @@ static void nm_line(int window) {
            "(%u polygons of %u looked at); %u projections named, %u not their key's last; %u "
            "drawn vertices kept, %u with no name usable, %u not kept (full), %u a second within "
            "%g pixels of the first; left a clamped point among several: MobyDraw %u, SpecDraw %u, "
-           "SpyroDraw %u, LitDraw %u, other %u (#310); by u/v: %u vertices found (%u polygons "
-           "of %u looked at again) (#325)",
+           "SpyroDraw %u, LitDraw %u, other %u (#310); by u/v or colour: %u vertices found (%u "
+           "polygons of %u looked at again) (#325)",
            v[NM_FOUND], v[NM_POLYS], v[NM_TRIED], v[NM_NAMED], v[NM_NOSRC], v[NM_KEPT],
            v[NM_NONAME], v[NM_FULL], v[NM_MERGED], (double)NM_NEAR, v[NM_SEV_MOBY],
            v[NM_SEV_SPEC], v[NM_SEV_SPYRO], v[NM_SEV_LIT], v[NM_SEV_OTHER], v[NM_UV_FOUND],
@@ -6380,10 +6380,10 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
       /* #325: uv 0 the keys alone (a moby's, as before); uv 1, only for a
        * MobyDraw or SpecDraw polygon the first left with a name dead (two
        * under its keys: faces whose keys are all the same), its keys and
-       * each vertex's u/v (the halfword after its x/y), where moby_hand.c
-       * SatKeep kept a textured face again. An untextured face kept none
-       * there (its halfword is a colour or past the primitive): nothing
-       * found */
+       * each vertex's halfword after its x/y (a textured face's u/v, an
+       * untextured one's next colour), but the primitive's last vertex's
+       * (past an untextured primitive), where moby_hand.c SatKeep kept
+       * every face a second time */
       for (uv = 0; uv < 2 && !ok; uv++) {
         if (uv && (cx == VCX_SPYRO || !dead))
           break;
@@ -6392,7 +6392,9 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         all = 1;
         for (i = 0; i < n; i++)
           anchor ^= VCD_PIECE_V((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16,
-                                cx == VCX_SPYRO || uv ? xy[i][2] : 0, k_prim[n == 4][i]);
+                                cx == VCX_SPYRO || (uv && k_prim[n == 4][i] != n - 1) ? xy[i][2]
+                                                                                       : 0,
+                                k_prim[n == 4][i]);
         for (i = 0; i < n && all; i++) {
           const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
           Touch t = TOUCH0;
