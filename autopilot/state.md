@@ -24,6 +24,34 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a0397a59cec538d0e",
       "reported": false
+    },
+    {
+      "issue": 346,
+      "branch": "refactor/346-bugrep-vita-c-takes-vita-data-dir-vita",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-346",
+      "pids": [],
+      "started_at": "2026-12-19T08:33Z",
+      "last_commit_at": "2026-12-19T08:33Z",
+      "files": [
+        "src/platform/vita/bugrep_vita.c"
+      ],
+      "agent": "aeb138de9d0159832",
+      "reported": false
+    },
+    {
+      "issue": 350,
+      "branch": "docs/350-bug-report-readme-for-format-2-reports",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-350",
+      "pids": [],
+      "started_at": "2026-12-19T08:33Z",
+      "last_commit_at": "2026-12-19T08:33Z",
+      "files": [
+        "README.md",
+        "src/platform/linux32/main.c",
+        "tools/bugrep_replay.py"
+      ],
+      "agent": "a1b0465988c270574",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -851,3 +879,4 @@ continue.
 - 2026-12-19T07:20Z started #325 (SpecDraw/MobyDraw identical keys); labelled #341, #343, #344 needs-owner. Running: #342, #325; #327 at its gate.
 - 2026-12-19T07:45Z merged #327 (D314, vita_data_dir in vita.h; 796/796 pictures identical).
 - 2026-12-19T08:30Z merged #342 (D315, session replay with --schedule; 796/796 pictures identical); filed #349, #350. Scope fix: psx_bugrep.h added to #342's Files.
+- 2026-12-19T08:40Z started #346 (bugrep_vita.c decls) and #350 (README, vcache=1 option); labelled #346-#350 phase-8/p3. Running: #325, #346, #350.
