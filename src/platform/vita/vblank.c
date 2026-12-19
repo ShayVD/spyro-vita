@@ -153,7 +153,7 @@ static void vblank(void) {
       if (g_vita_opts.shot_hd)
         vita_gpu_shot_hd(v);
     }
-    snprintf(path, sizeof path, VITA_DATA_DIR "/shots/shot-%d.png", v);
+    snprintf(path, sizeof path, "%s/shots/shot-%d.png", vita_data_dir(), v); /* G20 */
     if (host_shot_display(path) == 0)
       vita_log("shot %s", path);
   }
@@ -216,22 +216,23 @@ static void present(void) {
 
 static void hold(void) {
   if (s_hold && g_vita_opts.shot_hold > 0) {
-    char buf[16];
+    char buf[16], req[160], ack[160];
     SceIoStat st;
     SceUID fd;
     int ms, n = snprintf(buf, sizeof buf, "%d\n", s_hold);
+    snprintf(req, sizeof req, "%s/hold.req", vita_data_dir());
+    snprintf(ack, sizeof ack, "%s/hold.ack", vita_data_dir());
     for (ms = 0; ms < 3 && g_vita_gl; ms++) /* Vita3K can show an older swap buffer */
       vita_gpu_repeat();
     sceKernelDelayThread(100 * 1000); /* the flip */
-    fd = sceIoOpen(VITA_DATA_DIR "/hold.req", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    fd = sceIoOpen(req, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) {
       sceIoWrite(fd, buf, n);
       sceIoClose(fd);
     }
-    for (ms = 0; ms < g_vita_opts.shot_hold && sceIoGetstat(VITA_DATA_DIR "/hold.ack", &st) < 0;
-         ms += 20)
+    for (ms = 0; ms < g_vita_opts.shot_hold && sceIoGetstat(ack, &st) < 0; ms += 20)
       sceKernelDelayThread(20 * 1000);
-    sceIoRemove(VITA_DATA_DIR "/hold.ack");
+    sceIoRemove(ack);
   }
   s_hold = 0;
 }

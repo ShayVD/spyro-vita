@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 
+/* main.c's paths_init falls back on this only if Encore's platform interface
+ * didn't start; everything else asks vita_data_dir() (#327) */
 #define VITA_DATA_DIR "ux0:data/spyro"
 #define VITA_MAX_SHOTS 32
 #define VITA_MAX_POKES 16
@@ -102,6 +104,13 @@ typedef struct {
 } VitaOpts;
 
 extern VitaOpts g_vita_opts;
+
+/* main.c: the data folder and its save/ (ux0:data/spyro, ux0:data/spyro/save)
+ * through Encore's enc_path, asked once at start-up (paths_init, D297); any
+ * thread. What players and the tools look for (config.txt, spyro.log, shots/,
+ * shader_cache/, audio.wav) stays at the data folder's top (gap G20) */
+const char *vita_data_dir(void);
+const char *vita_save_dir(void);
 
 /* log.c: ux0:data/spyro/spyro.log through sceIoWrite (D7) */
 void vita_log_open(void);
