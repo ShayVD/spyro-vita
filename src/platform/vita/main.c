@@ -436,11 +436,6 @@ void vita_lod_time_init(void);
 int _newlib_heap_size_user = 128 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
-/* the data folder and its save/ through Encore's enc_path (paths_init, #287);
- * log.c, audio.c, gpu_gl.c and savestate_vita.c declare them too */
-const char *vita_data_dir(void);
-const char *vita_save_dir(void);
-
 /* disc_dir: the data folder, set in main from enc_path (#287) */
 VitaOpts g_vita_opts = {.stats = 1, .filter = 1, .realtime = 1,
                         .gpu = 1, .gpu_readback = 1, .gpu_time = 0, .widescreen = 1, .interp = 4 /* D150 */,

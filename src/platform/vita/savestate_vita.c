@@ -17,7 +17,6 @@
 #include <string.h>
 
 uint16_t *soft_host_vram(void); /* linux32/gpu_soft.c, the gpu=0 renderer */
-const char *vita_save_dir(void); /* main.c: ux0:data/spyro/save through enc_path (#287) */
 
 #define NOTICE_TICKS 60 /* about 2 s */
 #define MAX_TESTS 8
