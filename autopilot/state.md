@@ -27,26 +27,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "reported": false
     },
     {
-      "issue": 327,
-      "branch": "chore/327-vita-vblank-c-and-menu-c-through-vita",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-327",
-      "pids": [],
-      "started_at": "2026-12-19T04:25Z",
-      "last_commit_at": "2026-12-19T04:25Z",
-      "files": [
-        "src/platform/vita/vita.h",
-        "src/platform/vita/vblank.c",
-        "src/platform/vita/menu.c",
-        "src/platform/vita/main.c",
-        "src/platform/vita/log.c",
-        "src/platform/vita/audio.c",
-        "src/platform/vita/gpu_gl.c",
-        "src/platform/vita/savestate_vita.c"
-      ],
-      "agent": "a9d50eb4ff95bc044",
-      "reported": true
-    },
-    {
       "issue": 325,
       "branch": "fix/325-wobble-fix-specdraw-mobydraw-faces-whose",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-325",
@@ -885,3 +865,4 @@ continue.
 - 2026-12-19T04:35Z started #327 (vita_data_dir in vita.h). Running: #312, #342, #327.
 - 2026-12-19T07:15Z merged #312 (D313, spread polygons kept where the data allows; sweep 5/5, 796/796 pictures identical); filed #346, #347, #348.
 - 2026-12-19T07:20Z started #325 (SpecDraw/MobyDraw identical keys); labelled #341, #343, #344 needs-owner. Running: #342, #325; #327 at its gate.
+- 2026-12-19T07:45Z merged #327 (D314, vita_data_dir in vita.h; 796/796 pictures identical).
