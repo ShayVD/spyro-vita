@@ -24,21 +24,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a0397a59cec538d0e",
       "reported": false
-    },
-    {
-      "issue": 350,
-      "branch": "docs/350-bug-report-readme-for-format-2-reports",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-350",
-      "pids": [],
-      "started_at": "2026-12-19T08:33Z",
-      "last_commit_at": "2026-12-19T08:33Z",
-      "files": [
-        "README.md",
-        "src/platform/linux32/main.c",
-        "tools/bugrep_replay.py"
-      ],
-      "agent": "a1b0465988c270574",
-      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -868,3 +853,4 @@ continue.
 - 2026-12-19T08:30Z merged #342 (D315, session replay with --schedule; 796/796 pictures identical); filed #349, #350. Scope fix: psx_bugrep.h added to #342's Files.
 - 2026-12-19T08:40Z started #346 (bugrep_vita.c decls) and #350 (README, vcache=1 option); labelled #346-#350 phase-8/p3. Running: #325, #346, #350.
 - 2026-12-19T09:20Z merged #346 (bugrep_vita.c decls; recorded under D314, object byte-identical).
+- 2026-12-19T09:50Z merged #350 (D316, vcache=1 replays without a host option; README on format 2 reports).
