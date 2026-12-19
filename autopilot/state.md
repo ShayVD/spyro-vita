@@ -36,7 +36,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/vblank.c"
       ],
       "agent": "adc40e6e829ce428c",
-      "reported": false
+      "reported": true
     },
     {
       "issue": 342,
