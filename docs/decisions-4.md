@@ -316,3 +316,17 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Left:**
   - PortalSkyPlain while flying into a portal (P 2,588), MobyShadows and glows (H about 1,250), DragonRing and SpyroDraw. Their renderers hand over their own screen points, so one candidate isn't known to be the vertex's own projection.
   - Seeing the change in a picture needs a shorter shot interval or hardware.
+
+### D314. `vita_data_dir()` and `vita_save_dir()` are declared once in `vita.h`; `vblank.c` and `menu.c` use them (#327, after D297, 2026-12-19)
+
+- **Why:** D297 (#287) moved the Vita's files onto `enc_path`. But `vblank.c` (`shots/`, `hold.req`, `hold.ack`) and `menu.c` (`config.txt`) still used the literal `VITA_DATA_DIR`, and each file declared the two functions itself, because `vita.h` was outside #287's Files.
+- **Chosen:**
+  - `vita.h` declares both functions, and the five files' own declarations are gone.
+  - `vblank.c` builds the shot, `hold.req` and `hold.ack` paths from `vita_data_dir()`. `menu.c`'s `save()` builds the `config.txt` path the same way.
+  - `VITA_DATA_DIR` is left only as `main.c`'s `paths_init` fallback for when the platform interface is down.
+- **Checked:**
+  - Stripped Vita objects: 4 of 405 differ. `menu.c` (`save()` only) and `vblank.c` (`hold()` and `vblank()` only) differ just by the path calls. `main.c` and `savestate.c` differ only in build stamps.
+  - Gate: host tests ok, `noassets` ok.
+  - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Shots, the menu's `config.txt` and `hold.req` are written in `ux0:data/spyro`.
+  - Run folder: `runtime/autopilot/runs/vita/issue-327-1`.
+- **Left:** `bugrep_vita.c` (#339, added after the issue was written) still declares the pair itself. It's harmless: the same declaration twice compiles the same. It goes after #342 rewrites that file: #346, patch `runtime/autopilot/runs/vita/issue-327-1/bugrep-decls.patch`. Hardware not checked.
