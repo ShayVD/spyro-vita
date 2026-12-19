@@ -283,3 +283,14 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Vita3K: 25 runs (9 routes at the default, 8 at `vc_helper=2`, 8 at `vc_helper=1`), every picture identical to `base-e603aaa` and `issue-311-1`. Deterministic counters the same in every mode; `vc.walk.rec` -92% (owner60) and -81% (toasty60) with the helper; `far_full` 0.
   - Run folder: `runtime/autopilot/runs/vita/issue-272-2`.
 - **Not done:** the hardware A/B that decides the default (`runs/vita/issue-272-2/hw/hw-session-272-2.sh`, VPK SHA-1 80d5b8e7, about 1 h 30 min; needs the owner's yes). The table-reuse handshake can still wait on a preempted helper, and the model test still models attempt 1 (#345).
+
+### D312. The Vita reads SUSPEND and RESUME through Encore's `enc_event_poll` (#288, #251 step 7, D247, 2026-12-19)
+
+- **Why:** #251 moves the Vita onto Encore's platform interface one area per PR (D247). Since D301 the backend handles a wake by itself (the vblank skip, G19; dropping queued sound, D300), but no Vita code read its events, so the queue filled (32 events, then a log line).
+- **Chosen:** `vblank.c`'s `events()` empties `enc_event_poll` every vblank, after the pad's `enc_input_poll`, on the game thread. The Vita freezes the app mid-frame, so SUSPEND and RESUME both arrive at the first poll after the wake.
+  - Each event gets a log line; RESUME gives how long the app was suspended (`suspended_us`).
+  - The stats window leaves the sleep out: `s_stat_t0` moves on by `suspended_us`, unless that would put it after now.
+  - Pacing and sound are unchanged: no `psx_clock_resync`; the backend's skip and drop do the work, as measured in D303.
+  - G13 (thread stacks in the image) doesn't arise on the Vita: the game thread is the main thread with the kernel's 4 MiB stack, every other thread's stack comes from `sceKernelCreateThread`, and P32 is empty there.
+- **Checked:** stripped Vita objects 2 of 405 differ (`vblank.c` +128 B .text; `main.c` only its stamp). Gate: host tests ok, `noassets` ok. Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Run folder `runtime/autopilot/runs/vita/issue-288-1`.
+- **Not checked:** a sleep and wake on hardware (Vita3K can't suspend): `runtime/autopilot/runs/vita/issue-288-1/hw-suspend-288.sh run`, then `check`, for the owner's yes. It also tells whether process time runs during sleep (D303's open note).

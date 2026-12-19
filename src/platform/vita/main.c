@@ -1001,7 +1001,8 @@ int vpk_log_flush(void) {
  * read the pad (panel_wait), the pad (pad.c), and the video with gpu=1
  * (video.c, gpu_gl.c's GLES mode on the render thread). The backend also
  * sets sceCtrl's wide analog mode, starts the touch panels and sceMotion,
- * and runs its power callback's thread. If it fails, gpu=1 can't start
+ * and runs its power callback's thread, whose SUSPEND and RESUME the game
+ * thread reads each vblank (vblank.c's events, #288). If it fails, gpu=1 can't start
  * (video.c) and gpu=0 runs with no pad, as with no controller before. */
 static void enc_start(void) {
   static const EncPlatformConfig cfg = {"spyro", "Spyro Vita", 0, NULL};
