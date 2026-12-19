@@ -94,12 +94,39 @@ static void cd_report(void) {
   }
 }
 
+/* SUSPEND and RESUME, the Vita's sleep (#288, #251 step 7), through
+ * Encore's enc_event_poll: once a vblank, after the pad's enc_input_poll
+ * (pad.c) has gathered them, on the game thread. The Vita freezes the app
+ * mid-frame, so both come at the first poll after the wake (the options
+ * menu's polls and the boot panels' queue theirs until play goes on). What
+ * a wake needs the backend has done by then (platform.h's suspend rules):
+ * enc_vblank_count leaves the sleep out, so psx_clock_due runs no missed
+ * vblanks (G19, D301), and the queued sound is gone (D300). Here: a line
+ * for each, and the stats window leaves the sleep out too (s_stat_t0 is
+ * process time; suspended_us is the same clock's gap). Other events: the
+ * Vita's backend sends none (no QUIT, focus or display change). */
+static void events(void) {
+  EncEvent ev;
+  while (enc_event_poll(&ev) > 0) {
+    if (ev.type == ENC_EVENT_SUSPEND)
+      vita_log("suspend: the Vita slept (Encore's SUSPEND, #288)");
+    else if (ev.type == ENC_EVENT_RESUME) {
+      vita_log("resume: after %u ms asleep, left out of the vblank count and this stats window; "
+               "the sound queue dropped (Encore's RESUME, #288)",
+               (unsigned)(ev.suspended_us / 1000));
+      if (s_stat_t0)
+        s_stat_t0 += ev.suspended_us;
+    }
+  }
+}
+
 static void vblank(void) {
   int v = psx_clock_tick(), i;
   SceUInt64 now;
 
   vita_watchdog_vblank(v); /* "where" lines, hang_test= (D73) */
   vita_pad_poll();
+  events();
   vita_pad_vblank();
   prof_enter(PROF_SPU);
   psx_cd_vblank();
