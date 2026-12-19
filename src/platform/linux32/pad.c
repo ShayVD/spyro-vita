@@ -281,7 +281,7 @@ void host_pad_hold(uint16_t mask, const unsigned char sticks[4]) {
 void host_pad_rewind(int vblank) {
   PadScript *ps = &s_main;
   int i;
-  if (host_schedule_owns_pad())
+  if (g_host_schedule.owns_pad)
     return;
   s_mask = 0;
   memset(s_sticks, 0x80, 4);

@@ -362,7 +362,11 @@ def main():
         with open(sched, "w") as f:
             for i, line in enumerate(session):
                 f.write(("# (left out) " if i in drop else "") + line + "\n")
-            f.write(f"{vreq + 1} save 1  # the report's state\n{vstate + 4} end\n")
+            # the end, and how many VSyncs the run may take in all (the
+            # stretches loads replay again count twice) before it gives up
+            limit = vstate + sum(int(l.split()[0]) for i, l in enumerate(session)
+                                 if i not in drop and l.split()[1:2] == ["load"]) + 2000
+            f.write(f"{vreq + 1} save 1  # the report's state\n{vstate + 4} end {limit}\n")
         cmd += ["--schedule", sched]
     cmd += shlex.split(kv.get("host_args", ""))
     print("bugrep_replay: " + " ".join(shlex.quote(c) for c in cmd))
@@ -372,11 +376,12 @@ def main():
                                  timeout=args.timeout or None)
         except subprocess.TimeoutExpired:
             rc = "a timeout"
-    steps = [l.strip() for l in open(os.path.join(out, "host.txt")) if "out of step" in l]
+    steps = [l.strip() for l in open(os.path.join(out, "host.txt")) if "out of step:" in l]
     if steps:  # the run went another way: where it first did
         print(f"bugrep_replay: {len(steps)} schedule lines out of step; the first: {steps[0]}")
-    if rc == 3 and steps:
-        print("NOT REPLAYED: the host's run left the session's schedule (see above)")
+    if rc == 3:
+        print("NOT REPLAYED: the host's run left the session's schedule"
+              + (" (see above)" if steps else f" (see {out}/host.txt)"))
         return 1
     if rc != 0:
         print(f"bugrep_replay: the host exited {rc} (see {out}/host.txt)")

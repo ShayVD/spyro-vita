@@ -18,6 +18,7 @@
 #include "psx_gpu.h"
 
 HostOpts g_host_opts = {.shot_dir = "."};
+HostSchedule g_host_schedule; /* --schedule (schedule.c); none: all zero */
 
 int host_vblank_count(void) { return psx_clock_count(); }
 void host_set_vblank(int vblank) { psx_clock_set(vblank); }
@@ -59,7 +60,8 @@ void host_vblank(void) {
     if (g_host_opts.cheats[i].vblank == v &&
         !port_cheat_request(g_host_opts.cheats[i].cheat, g_host_opts.cheats[i].level))
       host_log("cheat %d refused at vblank %d (not available now)", g_host_opts.cheats[i].cheat, v);
-  host_schedule_vblank(v);
+  if (g_host_schedule.vblank)
+    g_host_schedule.vblank(v);
   host_pad_vblank(v);
   psx_cd_vblank();
   psx_spu_vblank();
@@ -126,7 +128,8 @@ void host_vblank(void) {
  * (the Vita's menu runs there) and its late VSyncs (schedule.c). */
 void psx_platform_vsync(void) {
   int v, n;
-  host_schedule_vsync();
+  if (g_host_schedule.vsync)
+    g_host_schedule.vsync();
   host_vblank();
   v = host_vblank_count();
   for (int i = 0; i < g_host_opts.nhitches; i++)
@@ -136,7 +139,7 @@ void psx_platform_vsync(void) {
         host_vblank();
       break;
     }
-  for (n = host_schedule_late(v); n > 0; n--)
+  for (n = g_host_schedule.late ? g_host_schedule.late(v) : 0; n > 0; n--)
     host_vblank();
 }
 

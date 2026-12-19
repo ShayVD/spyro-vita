@@ -84,14 +84,18 @@ long long host_audio_take(long long after, int16_t **pcm, size_t *frames);
 int host_state_option(const char *val); /* 0 = ok */
 int host_state_hash_open(const char *path); /* 0 = ok */
 
-/* schedule.c: --schedule FILE, a recorded session in order (#342) */
+/* schedule.c: --schedule FILE, a recorded session in order (#342). Its
+ * load fills g_host_schedule's hooks (vblank.c, zero without it), so the
+ * platform library alone (tests/platform) links without the game. */
 int host_schedule_load(const char *path); /* 0 = ok */
-int host_schedule_active(void);
-int host_schedule_owns_pad(void);        /* it has pad lines: no rewind on a load */
-void host_schedule_loaded(void);         /* a state was loaded */
-void host_schedule_vsync(void);          /* VSync, before its vblanks */
-int host_schedule_late(int vblank);      /* VSync, after its first vblank: how many more */
-void host_schedule_vblank(int vblank);   /* each vblank, before the pad */
+typedef struct {
+  void (*vsync)(void);       /* VSync, before its vblanks */
+  int (*late)(int vblank);   /* VSync, after its first vblank: how many more */
+  void (*vblank)(int vblank); /* each vblank, before the pad */
+  void (*loaded)(void);      /* a state was loaded */
+  int owns_pad;              /* it has pad lines: no rewind on a load */
+} HostSchedule;
+extern HostSchedule g_host_schedule;
 
 /* gpu_soft.c: 1024x512 PS1 VRAM, 1-5-5-5 (bit 15 = mask/STP, R in low bits). */
 uint16_t *host_vram(void);

@@ -17,7 +17,8 @@
  *                        loop top), slot S; each load starts a new stretch
  *                        of vblanks (the counter goes back to the state's)
  *   V cheat NAME[:LEVEL] the menu's cheat (lives, levels, credits, warp:L)
- *   V end                exit 0 there
+ *   V end [MAX]          exit 0 there; with MAX, exit 3 if the run has
+ *                        gone MAX vblanks in all (loads count again) first
  * Lines take effect in order within each kind (pad, late, the rest). A line
  * after the Nth load waits for the host's Nth load. A line whose vblank has
  * passed (the run went another way) is logged as "schedule: ... out of
@@ -52,7 +53,13 @@ typedef struct {
 
 static List s_pad, s_late, s_vsync; /* s_vsync: set, save, load, cheat, end */
 static int s_on, s_epoch, s_out_of_step;
+static int s_max, s_run; /* the end line's MAX; vblanks run in all */
 static const char *s_path;
+
+static void sched_vsync(void);
+static int sched_late(int vblank);
+static void sched_vblank(int vblank);
+static void sched_loaded(void);
 
 static const char *const k_set[] = {
     "analog", "free_camera", "invert_x", "invert_y", "speed", "no_recentre",
@@ -147,6 +154,8 @@ int host_schedule_load(const char *path) {
       e.a = i;
     } else if (!strcmp(word, "end")) {
       e.kind = K_END;
+      if (rest[0] && sscanf(rest, "%d", &s_max) != 1)
+        goto bad;
     } else { /* the pad */
       e.kind = K_PAD;
       if (rest[0] || host_pad_parse_line(word, &e.mask, e.sticks) != 0)
@@ -169,14 +178,16 @@ int host_schedule_load(const char *path) {
            s_late.n, s_vsync.n, s_epoch, path);
   s_epoch = 0;
   s_on = 1;
+  g_host_schedule.vsync = sched_vsync;
+  g_host_schedule.late = sched_late;
+  g_host_schedule.vblank = sched_vblank;
+  g_host_schedule.loaded = sched_loaded;
+  g_host_schedule.owns_pad = s_pad.n > 0;
   return 0;
 }
 
-int host_schedule_active(void) { return s_on; }
-int host_schedule_owns_pad(void) { return s_on && s_pad.n > 0; }
-
 /* savestate_host.c: a state was loaded (the counter went back). */
-void host_schedule_loaded(void) {
+static void sched_loaded(void) {
   if (s_on)
     s_epoch++;
 }
@@ -205,7 +216,7 @@ static Ev *due(List *l, int v, int exact) {
 }
 
 /* host_vblank, before the pad is filled: the pad lines due. */
-void host_schedule_vblank(int vblank) {
+static void sched_vblank(int vblank) {
   Ev *e;
   if (!s_on)
     return;
@@ -216,7 +227,7 @@ void host_schedule_vblank(int vblank) {
 }
 
 /* psx_platform_vsync, after its first vblank: how many more. */
-int host_schedule_late(int vblank) {
+static int sched_late(int vblank) {
   Ev *e;
   if (!s_on || !(e = due(&s_late, vblank, 1)))
     return 0;
@@ -237,12 +248,21 @@ static void finish(int code) {
 
 /* psx_platform_vsync, first (the Vita's menu runs there): the settings,
  * state requests, cheats and the end due at the VSync's first vblank. */
-void host_schedule_vsync(void) {
+static void sched_vsync(void) {
   int v;
   Ev *e;
   if (!s_on)
     return;
   v = host_vblank_count() + 1;
+  if (s_max > 0 && ++s_run > s_max) { /* VSyncs: at least one vblank each */
+    host_log("schedule: %d VSyncs and the end not reached (line %d of %d waits: vblank %d, after "
+             "load %d; now after load %d)",
+             s_max, s_vsync.next < s_vsync.n ? s_vsync.ev[s_vsync.next].line : 0, s_vsync.n,
+             s_vsync.next < s_vsync.n ? s_vsync.ev[s_vsync.next].vblank : 0,
+             s_vsync.next < s_vsync.n ? s_vsync.ev[s_vsync.next].epoch : 0, s_epoch);
+    s_out_of_step++;
+    finish(3);
+  }
   while ((e = due(&s_vsync, v, 0))) {
     switch (e->kind) {
     case K_SET:
