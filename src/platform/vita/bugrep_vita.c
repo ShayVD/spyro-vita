@@ -23,6 +23,7 @@
 #include "psx_bugrep.h"
 #include "psx_region.h"
 #include "psx_state.h"
+#include "psx_vcache.h"
 #include "../../game/savestate.h"
 #include "../../game/present.h"
 #include "../../game/lod.h"
@@ -80,13 +81,14 @@ enum {
   L_HOST, /* the host can't change the ones below during a run */
   L_TICK60 = L_HOST, L_CD_NATIVE, L_SPU_NATIVE, L_PAL50,
   L_NATIVE_DRAW, L_ND_FAST, L_ND_DIRECT, /* what the renderers write to the primitive buffers */
+  L_VCACHE, /* the vertex cache's mode (persp/subpixel: 2, tex_filter alone: 1; it marks primitives) */
   L_N
 };
 static const char *const k_names[L_N] = {
     "analog", "free_camera", "invert_x", "invert_y", "speed", "no_recentre",
     "widescreen", "ws_logic", "ws_exact", "interp", "interp_mobys", "interp_anim",
     "lod_scale", "lod_budget", "lod_free", "skip_logos",
-    "tick60", "cd_native", "spu_native", "pal50", "native_draw", "nd_fast", "nd_direct",
+    "tick60", "cd_native", "spu_native", "pal50", "native_draw", "nd_fast", "nd_direct", "vcache",
 };
 
 typedef struct {
@@ -122,6 +124,7 @@ static void logic_now(Logic *l) {
   v[L_NATIVE_DRAW] = g_native_draw;
   v[L_ND_FAST] = g_nd_fast;
   v[L_ND_DIRECT] = g_nd_direct;
+  v[L_VCACHE] = g_psyxRtpDeriveHook ? 2 : psx_vcache_polys ? 1 : 0; /* psx_vcache_enable's */
 }
 
 static void host_args(FILE *f, const Logic *logic) {
@@ -162,6 +165,8 @@ static void host_args(FILE *f, const Logic *logic) {
   if (l[L_NATIVE_DRAW]) /* the primitive buffers hold what the native draw lists leave (D82) */
     fprintf(f, "%s --nd-fast %d%s", l[L_NATIVE_DRAW] == 2 ? " --native-draw-parse" : " --native-draw",
             l[L_ND_FAST], l[L_ND_DIRECT] ? " --nd-direct" : "");
+  if (l[L_VCACHE] == 2) /* the vertex cache records projections and tags primitives (D43) */
+    fprintf(f, " --vcache");
   fputc('\n', f);
 }
 
@@ -412,6 +417,7 @@ static int write_report(int vblank) {
           st.loads, st.loads_other, st.cheats);
   fprintf(f, "cards=%d%d\n", s_card_len[0] > 0, s_card_len[1] > 0);
   fprintf(f, "session=session.txt\n");
+  fprintf(f, "vcache=%d\n", s_have_boot ? s_boot.v[L_VCACHE] : l.v[L_VCACHE]); /* 1: no host option */
   host_args(f, s_have_boot ? &s_boot : &l); /* the settings at boot: session.txt has the changes */
   fprintf(f, "now_");
   host_args(f, &l);

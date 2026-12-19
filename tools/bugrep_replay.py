@@ -237,6 +237,9 @@ def scan_session(lines, kv):
             stops.append((int(kv.get("first_vblank", "0")), 0,
                           "the log outgrew its cap (bug_report_kb): it starts here, not at boot",
                           None))
+    if kv.get("vcache") == "1":
+        stops.append((0, 0, "the vertex cache's marks alone (tex_filter without persp or subpixel): "
+                            "the host has no such option", None))
     loads = 0
     for i, line in enumerate(lines):
         f = line.split("#", 1)[0].split()
