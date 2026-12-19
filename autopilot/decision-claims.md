@@ -54,3 +54,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D314 #327 vita_data_dir in vita.h (2026-12-19T07:30:37Z)
 - D315 #342 bug-report replay of long sessions (2026-12-19T08:31:16Z)
 - D316 #350 vcache=1 replays without a host option (2026-12-19T09:33:25Z)
+- D317 #325 faces with identical keys (2026-12-19T16:07:40Z)
