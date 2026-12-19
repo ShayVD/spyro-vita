@@ -332,20 +332,33 @@ typedef struct {
 
 /* #310: a face drawn (n vertices at byte offsets iv, index * 4, and screen
  * words xy, in the primitive's order) of a record that named its vertices:
- * each kept at its name */
-static void SatKeep(const FaceCtx *c, u32 n, const u32 *iv, const u32 *xy) {
-  u32 an = 0, k;
-  for (k = 0; k < n; k++)
+ * each kept at its name, under its vertices' keys mixed (VCD_PIECE_V, u/v 0).
+ * #325: and kept a second time under its keys and hw mixed: hw[k] the
+ * halfword the walk reads after vertex k's x/y (a textured face's u/v, an
+ * untextured one's next colour's red and green), the primitive's last
+ * vertex's 0 (an untextured face's lies past it). A far moby's faces whose
+ * keys are all the same have different u/v or lighting, so where two names
+ * under the keys alone leave neither (vcache.c nm_put), the walk looks here */
+static void SatKeep(const FaceCtx *c, u32 n, const u32 *iv, const u32 *xy, const u32 *hw) {
+  u32 an = 0, ah = 0, k;
+  for (k = 0; k < n; k++) {
     an ^= VCD_PIECE_V(xy[k], 0, k);
+    ah ^= VCD_PIECE_V(xy[k], k + 1 < n ? hw[k] : 0, k);
+  }
   for (k = 0; k < n; k++)
     PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF | VCD_KEEP, xy[k], xy[k],
                     MOBY_NAME(c->seq, iv[k] >> 2), 0, (int)VCD_CORNER(an, k));
+  if (ah != an) /* (#325) */
+    for (k = 0; k < n; k++)
+      PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_NAMED) | VCD_SELF | VCD_KEEP, xy[k], xy[k],
+                    MOBY_NAME(c->seq, iv[k] >> 2), 0, (int)VCD_CORNER(ah, k));
 }
+/* the indices, the screen words, then the halfwords (#325) */
 #define SAT_KEEP(c, n, ...)                                                                        \
   do {                                                                                             \
     if (__builtin_expect((c)->sat, 0)) {                                                   \
       const u32 kv_[] = {__VA_ARGS__};                                                             \
-      SatKeep((c), (n), kv_, kv_ + (n));                                                           \
+      SatKeep((c), (n), kv_, kv_ + (n), kv_ + 2 * (n));                                            \
     }                                                                                              \
   } while (0)
 
@@ -419,7 +432,8 @@ HAND_INLINE void EmitTriangle(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2
     key = (u32)((s32)sum >> c->zshift) + FACE_ZOFF(cw);
     if ((s32)key < 0)
       return;
-    SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x10), AT32(p + 0x18)); /* #310 */
+    SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x10), AT32(p + 0x18), col1 & 0xFFFFu,
+             col2 & 0xFFFFu, 0); /* #310, #325 */
     if ((r = nd_open(3)) != NULL) {
       nd_mk_g3(r, col0 + 0x30000000u, AT32(p + 0x8), col1, AT32(p + 0x10), col2, AT32(p + 0x18));
       LinkRec(c, (key << 3) + c->buckets, 0x1C, r);
@@ -434,8 +448,10 @@ HAND_INLINE void EmitTriangle(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2
     key = (u32)((s32)sum >> c->zshift) + FACE_ZOFF(cw);
     if ((s32)key < 0)
       return;
-    SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20)); /* #310 */
     tex2 = tex[-1];
+    SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20),
+             (uv3 ? tex2 >> 16 : tex[-3] + c->tex_bias) & 0xFFFFu, tex[-2] & 0xFFFFu,
+             tex2 & 0xFFFFu); /* #310, #325 */
     if ((r = nd_open(3)) != NULL) {
       /* the record from the values (D86); the xy the face loop stored */
       u32 uv0 = tex[-3] + c->tex_bias;
@@ -483,7 +499,7 @@ HAND_INLINE void EmitQuad(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2, u3
     if ((s32)sum < 0)
       return;
     SAT_KEEP(c, 4, i0, i1, i2, i3, AT32(p + 0x8), AT32(p + 0x10), AT32(p + 0x18),
-             AT32(p + 0x20)); /* #310 */
+             AT32(p + 0x20), col1 & 0xFFFFu, col2 & 0xFFFFu, col3 & 0xFFFFu, 0); /* #310, #325 */
     if ((r = nd_open(4)) != NULL) {
       nd_mk_g4(r, col0 + 0x38000000u, AT32(p + 0x8), col1, AT32(p + 0x10), col2, AT32(p + 0x18),
                col3, AT32(p + 0x20));
@@ -498,9 +514,10 @@ HAND_INLINE void EmitQuad(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2, u3
     sum += zoff;
     if ((s32)sum < 0)
       return;
-    SAT_KEEP(c, 4, i0, i1, i2, i3, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20),
-             AT32(p + 0x2C)); /* #310 */
     tex2 = tex[-1];
+    SAT_KEEP(c, 4, i0, i1, i2, i3, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20),
+             AT32(p + 0x2C), (tex[-3] + c->tex_bias) & 0xFFFFu, tex[-2] & 0xFFFFu,
+             tex2 & 0xFFFFu, tex2 >> 16); /* #310, #325 */
     if ((r = nd_open(4)) != NULL) {
       nd_mk_gt4(r, col0 + 0x3C000000u + ((cw & 1) << 25), AT32(p + 0x8), tex[-3] + c->tex_bias, col1,
                 AT32(p + 0x14), tex[-2], col2, AT32(p + 0x20), tex2, col3, AT32(p + 0x2C),
@@ -2218,7 +2235,6 @@ static void MetalTriangle(FaceCtx *c, u32 i0, u32 i1, u32 i2, u32 col0, u32 col1
   key = (u32)((s32)sum >> c->zshift) + FACE_ZOFF(cw);
   if ((s32)key < 0)
     return;
-  SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20)); /* #310 */
   bucket = (key << 3) + c->buckets;
   u0 = CFC2(21);
   u1 = CFC2(22);
@@ -2235,6 +2251,9 @@ static void MetalTriangle(FaceCtx *c, u32 i0, u32 i1, u32 i2, u32 col0, u32 col1
       }
     }
   }
+  /* #310, #325: kept with the u/v the primitive gets below */
+  SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20), u0 & 0xFFFFu,
+           u1 & 0xFFFFu, u2 & 0xFFFFu);
   AT32(p) = 0x09000000u;
   AT32(p + 0xC) = tex[0] + c->tex_bias;
   AT32(p + 0x18) = tex[1];
