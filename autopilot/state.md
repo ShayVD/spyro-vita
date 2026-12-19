@@ -45,6 +45,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a9d50eb4ff95bc044",
       "reported": true
+    },
+    {
+      "issue": 325,
+      "branch": "fix/325-wobble-fix-specdraw-mobydraw-faces-whose",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-325",
+      "pids": [],
+      "started_at": "2026-12-19T07:09Z",
+      "last_commit_at": "2026-12-19T07:09Z",
+      "files": [
+        "src/game/moby_hand.c",
+        "src/platform/common/vcache.c",
+        "docs/translation-log.md"
+      ],
+      "agent": "a0397a59cec538d0e",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -869,3 +884,4 @@ continue.
 - 2026-12-19T04:30Z merged #288 (D312, SUSPEND/RESUME via enc_event_poll; 796/796 pictures identical); hardware sleep check queued.
 - 2026-12-19T04:35Z started #327 (vita_data_dir in vita.h). Running: #312, #342, #327.
 - 2026-12-19T07:15Z merged #312 (D313, spread polygons kept where the data allows; sweep 5/5, 796/796 pictures identical); filed #346, #347, #348.
+- 2026-12-19T07:20Z started #325 (SpecDraw/MobyDraw identical keys); labelled #341, #343, #344 needs-owner. Running: #342, #325; #327 at its gate.
