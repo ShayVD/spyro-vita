@@ -39,6 +39,26 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "agent": "a0e2c6faa0ecd8ee8",
       "reported": false
+    },
+    {
+      "issue": 327,
+      "branch": "chore/327-vita-vblank-c-and-menu-c-through-vita",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-327",
+      "pids": [],
+      "started_at": "2026-12-19T04:25Z",
+      "last_commit_at": "2026-12-19T04:25Z",
+      "files": [
+        "src/platform/vita/vita.h",
+        "src/platform/vita/vblank.c",
+        "src/platform/vita/menu.c",
+        "src/platform/vita/main.c",
+        "src/platform/vita/log.c",
+        "src/platform/vita/audio.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/vita/savestate_vita.c"
+      ],
+      "agent": "a9d50eb4ff95bc044",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -861,3 +881,4 @@ continue.
 - 2026-12-19T02:50Z merged #272 (D311, core-2 helper on a copy, default 0; sweep 5/5, 25 Vita3K runs identical); hardware A/B queued (owner's yes). Next: #334-#336 wait for the owner's yes to fetch PCSX-Redux; the rest of the list goes on meanwhile.
 - 2026-12-19T03:05Z #259 labelled blocked (closes with #272's hardware A/B). Started #312 (wobble 4x depths), #288 (suspend/resume events) and #342 (bug-report replay). Waiting on the owner: PCSX-Redux fetch (#334-#336, #344), hardware A/Bs (#272, #341, #343).
 - 2026-12-19T04:30Z merged #288 (D312, SUSPEND/RESUME via enc_event_poll; 796/796 pictures identical); hardware sleep check queued.
+- 2026-12-19T04:35Z started #327 (vita_data_dir in vita.h). Running: #312, #342, #327.
