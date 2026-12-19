@@ -330,3 +330,41 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Shots, the menu's `config.txt` and `hold.req` are written in `ux0:data/spyro`.
   - Run folder: `runtime/autopilot/runs/vita/issue-327-1`.
 - **Left:** `bugrep_vita.c` (#339, added after the issue was written) still declares the pair itself. It's harmless: the same declaration twice compiles the same. It goes after #342 rewrites that file: #346, patch `runtime/autopilot/runs/vita/issue-327-1/bugrep-decls.patch`. Hardware not checked.
+
+### D315. Bug reports record the whole session in order, and the host replays it with `--schedule` (#342, after D308, 2026-12-19)
+
+- **Why:** D308 (#339) replays a report from boot, but the host's `--hitch` takes at most 16 late VSyncs. A real-time session on hardware has far more. A state load, a menu setting changed or an analog/digital switch during the session also broke the replay.
+- **Chosen:**
+  - **Report format 2.** It adds `session.txt`, the whole session in the order it happened:
+    - the pad and late VSyncs;
+    - the 24 logic settings each time they change (compared every vblank);
+    - save states saved and loaded (seen at the vblank whose pad first finds the request: SAVED, LOADED, or LOADED_OTHER for a state not saved this session);
+    - the menu's cheats.
+
+    A load's restored settings aren't taken as changes, and a recorder turned off and on is a gap. `pad.txt` and `steps.txt` are unchanged.
+  - **The linux32 host's `--schedule FILE`** (`src/platform/linux32/schedule.c`) plays it:
+    - late VSyncs without limit;
+    - settings, state requests and cheats at the start of VSync, where the Vita's menu runs;
+    - pad lines that a load doesn't rewind;
+    - each line after the Nth load waits for the host's Nth load;
+    - `V end MAX` caps a run;
+    - a missed line is logged as "out of step", and the run exits 3.
+
+    The calls go through a `g_host_schedule` hooks struct (zero without the option), so `tests/platform` links without the game.
+  - **`tools/bugrep_replay.py`:**
+    - It builds the schedule from `session.txt`; format 1 reports use `--schedule steps.txt`.
+    - It names where a replay stops matching and why: a state from an earlier session, a setting the host can't change mid-run (tick60, cd_native, the mixer, pal50, the native draw lists, vcache), a gap, or vcache=1.
+    - `--force` leaves those lines out.
+    - `host_args` are the settings at the first vblank, now with `--vcache`, because persp/subpixel's vertex cache tags primitives in game memory.
+  - **No periodic snapshot:** a state save takes 12-81 ms on the game thread in Vita3K, and the host can't load a Vita state (D51).
+- **Checked:**
+  - **Replays:** a Vita3K report at realtime=1 with 107 late VSyncs, a save and a load (counter 5203→3001), widescreen/analog switches and an analog↔digital switch replayed to its state, as did #339's format-1 report. A synthetic load-other and `set vcache=2` are named with their vblanks.
+  - **Without `--schedule`, no change:** route stone_s, 10,000 vblanks, the address-free state hashes identical at all 5,173 loop tops, 20/20 shots.
+  - **Gate:** host tests ok, `noassets` ok.
+  - **Vita3K:** 8 routes and `dark-hollow`, 796/796 pictures identical.
+  - Run folder: `runtime/autopilot/runs/vita/issue-342-1`.
+- **Left:**
+  - #349: the toasty60 report, where 28 LABL words near PS1 0x800728d4 differ with `--vcache`.
+  - #350: the README, and a host option for vcache=1.
+  - #346: `bugrep_vita.c`'s own declarations.
+  - #343: a report made on hardware.
