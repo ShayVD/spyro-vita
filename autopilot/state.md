@@ -36,7 +36,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/vita/bugrep_vita.c"
       ],
       "agent": "aeb138de9d0159832",
-      "reported": false
+      "reported": true
     },
     {
       "issue": 350,
@@ -51,7 +51,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tools/bugrep_replay.py"
       ],
       "agent": "a1b0465988c270574",
-      "reported": false
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
