@@ -11,18 +11,17 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 325,
-      "branch": "fix/325-wobble-fix-specdraw-mobydraw-faces-whose",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-325",
+      "issue": 344,
+      "branch": "test/344-spu-a-voice-keyed-on-and-off-in-one",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-344",
       "pids": [],
-      "started_at": "2026-12-19T07:09Z",
-      "last_commit_at": "2026-12-19T07:09Z",
+      "started_at": "2026-12-19T10:04Z",
+      "last_commit_at": "2026-12-19T10:04Z",
       "files": [
-        "src/game/moby_hand.c",
-        "src/platform/common/vcache.c",
-        "docs/translation-log.md"
+        "src/platform/common/libspu.c",
+        "tests/"
       ],
-      "agent": "a0397a59cec538d0e",
+      "agent": "a7502d3531475ebea",
       "reported": false
     }
   ],
@@ -854,3 +853,9 @@ continue.
 - 2026-12-19T08:40Z started #346 (bugrep_vita.c decls) and #350 (README, vcache=1 option); labelled #346-#350 phase-8/p3. Running: #325, #346, #350.
 - 2026-12-19T09:20Z merged #346 (bugrep_vita.c decls; recorded under D314, object byte-identical).
 - 2026-12-19T09:50Z merged #350 (D316, vcache=1 replays without a host option; README on format 2 reports).
+- 2026-12-19T10:10Z owner: "yes, fetch PCSX-Redux and yes to hardware run". PCSX-Redux a5d621af fetched (SHA-1 checked, .tools/); #344 started against it; needs-owner off #344. Hardware: the Vita lock is held by PID 86822 (CRSH00001); waiting (poll every 3 min, never overriding). Plan when it frees: #272's A/B (unattended, ~1.5 h, runs/vita/issue-272-2/hw/hw-session-272-2.sh); #288, #343, #341 need the owner at the Vita.
+- 2026-12-19T10:20Z owner: "Unattended A/B first". When the Vita lock frees: runs/vita/issue-272-2/hw/hw-session-272-2.sh (VPK spyro-vita-272-2.vpk); then #288, #343, #341 when the owner says ready.
+- 2026-12-19T10:40Z #272 A/B at 10:33: every run NOT ANSWERING (no reply on 192.168.1.11:1338; ping and FTP 1337 dead). Nothing ran or was installed. hw.env corrected 1.4 -> 1.11. Script fixed (rc capture, stop on exit 4), hw-script-check SHA-1 9946c4de; a rerun needs the owner's new yes once the Vita answers. Logs renamed *-noanswer-1033.
+- 2026-12-19T10:55Z owner: "Yes, it's awake now" (rerun of #272's A/B, script 9946c4de) and "ip is 192.168.1.96". hw.env set to 1.96; the Vita answers (ping, 1337, 1338). The lock went back to CRSH00001 (PID 56709): waiting, then the A/B starts.
+- 2026-12-19T14:40Z #272 A/B (11:22): vh272b1-b4 ran to frames= (vc_helper 0,2,0,2); b5 launched and the Vita stopped answering after 39 s (Network is unreachable), so the owner's files stay as ux0:data/spyro/*.hw-backup (Mac copy ~/.cache/vita-port-kit/backup-SPYV00001-192.168.1.96); b6 NOT ANSWERING, session stopped. Needs --restore when the Vita answers. #325 gate PASS, sweep 5/5.
+- 2026-12-19T19:45Z merged #325 (D317, faces with identical keys by the halfword after x/y; H SpecDraw 222 -> 0; sweep 5/5, 796/796 identical); filed #351. #344 reported (no libspu change; test only; Redux silences too). The Mac moved to 192.168.5.x: the Vita (192.168.1.96) unreachable; owner's files still *.hw-backup on the Vita.
