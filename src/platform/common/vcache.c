@@ -465,6 +465,13 @@ enum {
   OP_INV_RING,   /* DragonRing */
   OP_INV_MOBY,   /* MobyDraw */
   OP_INV_OTHER,
+  /* #312: polygons found whole whose depths no choice brought under 4 times
+   * apart (spread), drawn perspective-correct after all (spread_fix): a
+   * MobyDraw polygon, every vertex one candidate; a world polygon with a
+   * corner the grid moved onto another point's key (its vertices so) */
+  OP_SPR_MOBY,
+  OP_SPR_MOVED,
+  OP_SPR_MOVED_V,
   OP_N
 };
 static unsigned s_op[2][OP_N];
@@ -1030,6 +1037,11 @@ static void op_line(void) {
            s_opv[OP_ONE_SPYRO] + s_opv[OP_ONE_OTHER], s_opv[OP_ONE_SPYRO], s_opv[OP_ONE_OTHER],
            s_opv[OP_INV_SPYRO], s_opv[OP_INV_SHADOW], s_opv[OP_INV_RING], s_opv[OP_INV_MOBY],
            s_opv[OP_INV_OTHER]);
+  PsyX_Log("vcache spread kept: %u polygons found whole with depths 4x apart drawn "
+           "perspective-correct: MobyDraw %u (every vertex one candidate), world %u (%u corners "
+           "the grid moved onto another point's key, at their own projection) (#312)",
+           s_opv[OP_SPR_MOBY] + s_opv[OP_SPR_MOVED], s_opv[OP_SPR_MOBY], s_opv[OP_SPR_MOVED],
+           s_opv[OP_SPR_MOVED_V]);
 }
 
 /* (the host's, on the game thread with no other: the counts of the frame
@@ -5597,6 +5609,82 @@ static int sp_point(const Table *tb, uint32_t gen, uint32_t key, uint32_t anchor
   return -1;
 }
 
+/* #312: a polygon found whole whose depths no choice brings under 4 times
+ * apart (spread: drawn affine next to perspective-correct neighbours). The
+ * 4x test is for candidates of one point at other scales and other points
+ * on one pixel; two kinds failed it that the data can place:
+ *  - (a) MobyDraw, every vertex one candidate (each its own projection, the
+ *    entries' only point): large models close to the eye, depths about 220
+ *    to 885 a quad (and down to 20 with a clamped near corner), real
+ *    geometry. The moby renderer mixes no scales (only the world's
+ *    precision path does) and with one candidate each there is nothing to
+ *    choose: drawn with those depths. Its sprites' corners are hand-overs
+ *    (ent), never this.
+ *  - (b) EnvDraw: a corner the grid moved (env_hand.c GridCorrect) onto a
+ *    key where another point, about 6 times deeper, was projected, so the
+ *    corner found that one. Its own projection is kept under (key,
+ *    VCD_MOVED) (#229, NameMoved); with it in place of the entry the
+ *    choice fits: the corner is drawn there, at its own projection, as a
+ *    corner the grid moved onto a key with no entry is (#229).
+ * ent: the vertices found at an entry of their own (not a hand-over).
+ * Returns 0 (drawn affine, as before) or 0x10, with the vertices placed at
+ * a moved corner's own projection in bits 0-3, their places and depths in
+ * ov[], the others' picks in pick[]. Only polygons drawn affine before come
+ * here, and it reads the table only. */
+static __attribute__((noinline)) unsigned spread_fix(int pres, const Table *tab, uint32_t gen,
+                                                     short *const *xy, int n,
+                                                     const Cand *const *e, const unsigned *en,
+                                                     unsigned ent, unsigned *cost, int *pick,
+                                                     VCacheVert *ov) {
+  static const int k_all[4] = {0, 1, 2, 3};
+  const int cx = cx_find(tab, gen, xy[0]);
+  int i;
+  if (cx == VCX_MOBY && ent == (1u << n) - 1) {
+    for (i = 0; i < n && en[i] == 1; i++)
+      ;
+    if (i < n)
+      return 0;
+    memset(pick, 0, sizeof(int) * 4);
+    OP_ADD(pres, OP_SPR_MOBY, 1);
+    return 0x10;
+  }
+  if (cx == VCX_ENV) {
+    const Cand *e2[4];
+    unsigned en2[4], m = 0, mv = 0;
+    Cand oc[4][VC_CANDS];
+    for (i = 0; i < n; i++) {
+      const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+      unsigned nc;
+      int r = -1, oent;
+      Touch t = TOUCH0;
+      e2[i] = e[i];
+      en2[i] = en[i];
+      if (ent & 1u << i)
+        r = sp_point(tab, gen, key, VCD_MOVED, &ov[i].dx, &ov[i].dy, oc[i], &nc, &oent,
+                     &cost[VCC_LOOK_PROBES], &t);
+      cost[VCC_LOOK_LINES] += t.n;
+      if (r == 1) {
+        e2[i] = oc[i];
+        en2[i] = nc;
+        mv |= 1u << i;
+        m++;
+      }
+    }
+    if (m && choose(e2, en2, k_all, n, cost, pick)) {
+      for (i = 0; i < n; i++)
+        if (mv & 1u << i) {
+          ov[i].w = oc[i][pick[i]].w;
+          pick[i] = 0; /* (not one of the entry's candidates) */
+        }
+      OP_ADD(pres, OP_SPR_MOVED, 1);
+      OP_ADD(pres, OP_SPR_MOVED_V, m);
+      return 0x10 | mv;
+    }
+    memset(pick, 0, sizeof(int) * 4);
+  }
+  return 0;
+}
+
 int psx_vcache_polys;
 
 /* The whole lookup (psx_vcache_poly's counts of the polygon already made):
@@ -6387,8 +6475,29 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     /* chosen above */
   } else if (persp) {
     if (!choose(e, en, k_all, n, cost, pick)) {
-      st->spread++;
-      persp = 0;
+      /* #312: or drawn perspective-correct after all (spread_fix), a moved
+       * corner at its own projection as an own point (ow) */
+      const uint32_t gen = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen;
+      VCacheVert ov[4];
+      unsigned ent = 0, mv;
+      for (i = 0; i < n; i++)
+        ent |= (unsigned)!hk[i] << i;
+      mv = spread_fix(pres, ptab, gen, xy, n, e, en, ent, cost, pick, ov);
+      if (!mv) {
+        st->spread++;
+        persp = 0;
+      }
+      for (i = 0; i < n; i++)
+        if (mv & 1u << i) {
+          oc[i][0].dx = oc[i][0].dy = 0;
+          oc[i][0].w = ov[i].w;
+          owp[i][0] = ov[i].dx;
+          owp[i][1] = ov[i].dy;
+          e[i] = oc[i];
+          en[i] = 1;
+          et[i] = 0;
+          ow[i] = 1;
+        }
     }
   }
   if (nnone && !der) { /* not found: no entry */
@@ -6516,9 +6625,10 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   unsigned *const cost = COST(work);
   const Cand *e[4];
   uint32_t et[4], ref[4], persp = VREF_PERSP;
-  unsigned en[4], probes = 0, lines = 0, other = 0;
+  unsigned en[4], probes = 0, lines = 0, other = 0, mv = 0; /* (#312: spread_fix's) */
   const Table *tab = NULL;
   int i, pick[4] = {0, 0, 0, 0}, clamp = 0;
+  VCacheVert ov[4];
 
   if (!pres && !s_rtab)
     pend_flush(); /* #259 (FR_AHEAD): an in-place walk of the table recording, on its thread */
@@ -6615,8 +6725,13 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   st->hits += (unsigned)n;
   st->other += other;
   if (!choose(e, en, k_all, n, cost, pick)) {
-    st->spread++;
-    persp = 0;
+    /* #312: or drawn perspective-correct after all (spread_fix) */
+    mv = spread_fix(pres, tab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen, xy,
+                    n, e, en, (1u << n) - 1, cost, pick, ov);
+    if (!mv) {
+      st->spread++;
+      persp = 0;
+    }
   }
   if (persp)
     st->persp++;
@@ -6626,6 +6741,10 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   }
   for (i = 0; i < n; i++) {
     uint32_t r = ref[i] | persp | (uint32_t)pick[i] << VREF_CAND_SHIFT;
+    if (mv & 1u << i) { /* #312: a moved corner's own projection (as poly_full's ow) */
+      et[i] = 0;
+      r |= VREF_CLAMP;
+    }
     if (et[i] & T_MULTI)
       r |= VREF_NOPOS;
     if (et[i] & T_CLAMP)
@@ -6641,6 +6760,10 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
     for (i = 0; i < n; i++) {
       c[i].dx = c[i].dy = 0;
       c[i].w = 1;
+      if (mv & 1u << i) { /* #312 */
+        c[i] = ov[i];
+        continue;
+      }
       if (!(et[i] & T_MULTI))
         cand_pos(tab, &e[i][0], &c[i].dx, &c[i].dy);
       if (persp)
