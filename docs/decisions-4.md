@@ -329,7 +329,7 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Gate: host tests ok, `noassets` ok.
   - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. Shots, the menu's `config.txt` and `hold.req` are written in `ux0:data/spyro`.
   - Run folder: `runtime/autopilot/runs/vita/issue-327-1`.
-- **Left:** `bugrep_vita.c` (#339, added after the issue was written) still declares the pair itself. It's harmless: the same declaration twice compiles the same. It goes after #342 rewrites that file: #346, patch `runtime/autopilot/runs/vita/issue-327-1/bugrep-decls.patch`. Hardware not checked.
+- **Done after:** #346 (2026-12-19) removed `bugrep_vita.c`'s own pair; its stripped object is byte-identical (sha1 11bdbfcf). Before that, `bugrep_vita.c` (#339, added after the issue was written) still declared the pair itself. It's harmless: the same declaration twice compiles the same. It goes after #342 rewrites that file: #346, patch `runtime/autopilot/runs/vita/issue-327-1/bugrep-decls.patch`. Hardware not checked.
 
 ### D315. Bug reports record the whole session in order, and the host replays it with `--schedule` (#342, after D308, 2026-12-19)
 
