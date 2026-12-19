@@ -9,7 +9,28 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 272,
+      "branch": "perf/272-vertex-cache-work-out-kept-projections",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-272",
+      "pids": [],
+      "started_at": "2026-12-18T21:36Z",
+      "last_commit_at": "2026-12-18T21:36Z",
+      "files": [
+        "src/platform/vita/perfcount.c",
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/platform/vita/pres_thread.c",
+        "src/platform/vita/main.c",
+        "docs/vcache-core2.md",
+        "tests/vcache/",
+        "docs/presentation.md"
+      ],
+      "agent": "a2b326c646c1ea9c4",
+      "reported": false
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -422,7 +443,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "270": 1,
     "244": 1,
     "232": 1,
-    "274": 1
+    "274": 1,
+    "272": 2
   },
   "blocked": [],
   "issues_filed": {
@@ -806,3 +828,4 @@ continue.
 - 2026-12-18T20:00Z merged #337 (D307, card import; routes 795/795 identical); filed the real-.vmp hardware check. #339 will collide on README.md.
 - 2026-12-18T21:30Z merged #339 (D308, bug reports; 796/796 pictures identical); filed its replay and hardware follow-ups. #331 and #338 gating.
 - 2026-12-18T21:45Z merged #331 (D309, names table probes to a free place; Si one answer in 8 layouts) and #338 (D310, envelopes stay a gate, docs only). Retro: Encore ps1_spu_env.c misses the decay dip (338-1 report). Next: #272 attempt 2.
+- 2026-12-18T21:55Z #272 attempt 2 started (develop with D309 merged into its branch at f7b18b1; perfcount.c added to Files). #334-#336 wait: they need PCSX-Redux, which isn't installed (tools/oracle/fetch_redux.sh downloads a 50 MB dmg: owner's yes), and they share src/platform/common/ with #272.
