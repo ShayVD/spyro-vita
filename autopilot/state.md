@@ -9,28 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 272,
-      "branch": "perf/272-vertex-cache-work-out-kept-projections",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-272",
-      "pids": [],
-      "started_at": "2026-12-18T21:36Z",
-      "last_commit_at": "2026-12-18T21:36Z",
-      "files": [
-        "src/platform/vita/perfcount.c",
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/platform/vita/pres_thread.c",
-        "src/platform/vita/main.c",
-        "docs/vcache-core2.md",
-        "tests/vcache/",
-        "docs/presentation.md"
-      ],
-      "agent": "a2b326c646c1ea9c4",
-      "reported": true
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -332,6 +311,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "minutes of play without loads, read the audio N: lines; owner listens for crackle"
+    },
+    {
+      "title": "Hardware A/B for #272 (core-2 vertex-cache helper, D311)",
+      "expected": "Artisans game ms lower with vc_helper=1 or 2 than 0 by more than the mode-0 runs spread; Toasty late vblanks per 300 no worse",
+      "issue": 272,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-272-2/hw/hw-session-272-2.sh: Artisans owner60 virtual vblanks MAX 400, vc_helper 0/2 x3 then 1/0 x3; Toasty real time 0,2,0,1; ~1h30; VPK runs/vita/issue-272-2/hw/spyro-vita-272-2.vpk (80d5b8e7)"
     }
   ],
   "owner_decisions": [
@@ -830,3 +818,4 @@ continue.
 - 2026-12-18T21:45Z merged #331 (D309, names table probes to a free place; Si one answer in 8 layouts) and #338 (D310, envelopes stay a gate, docs only). Retro: Encore ps1_spu_env.c misses the decay dip (338-1 report). Next: #272 attempt 2.
 - 2026-12-18T21:55Z #272 attempt 2 started (develop with D309 merged into its branch at f7b18b1; perfcount.c added to Files). #334-#336 wait: they need PCSX-Redux, which isn't installed (tools/oracle/fetch_redux.sh downloads a 50 MB dmg: owner's yes), and they share src/platform/common/ with #272.
 - 2026-12-19T02:00Z #272 attempt 2 reported done (plan B: helper works on a copy; 21 same-answers routes strict, 25 Vita3K runs identical, ctest 54/54, TSan clean on arm64). Gating with the transition sweep. Hardware A/B script: runs/vita/issue-272-2/hw/hw-session-272-2.sh (owner's yes).
+- 2026-12-19T02:50Z merged #272 (D311, core-2 helper on a copy, default 0; sweep 5/5, 25 Vita3K runs identical); hardware A/B queued (owner's yes). Next: #334-#336 wait for the owner's yes to fetch PCSX-Redux; the rest of the list goes on meanwhile.
