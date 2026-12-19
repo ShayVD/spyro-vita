@@ -489,7 +489,12 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": null,
+  "hardware_pending": {
+    "target": "vita",
+    "since": "2026-12-19T10:33Z",
+    "commit": "3aa0f24",
+    "step": "run #272 A/B (hw-session-272-2.sh, VPK 80d5b8e7)"
+  },
   "job": null,
   "batch": null,
   "lanes": [
