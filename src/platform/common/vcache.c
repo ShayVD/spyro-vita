@@ -5615,8 +5615,8 @@ static int sp_point(const Table *tb, uint32_t gen, uint32_t key, uint32_t anchor
  * on one pixel; two kinds failed it that the data can place:
  *  - (a) MobyDraw, every vertex one candidate (each its own projection, the
  *    entries' only point): large models close to the eye, depths about 220
- *    to 885 a quad (and down to 20 with a clamped near corner), real
- *    geometry. The moby renderer mixes no scales (only the world's
+ *    to 885 a quad (and down to 1 at a clamped near corner, 460 times
+ *    apart), strips of them frame after frame: real geometry. The moby renderer mixes no scales (only the world's
  *    precision path does) and with one candidate each there is nothing to
  *    choose: drawn with those depths. Its sprites' corners are hand-overs
  *    (ent), never this.
