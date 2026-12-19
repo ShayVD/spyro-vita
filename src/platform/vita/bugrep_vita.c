@@ -41,8 +41,6 @@
 extern int g_psx_spu_native;     /* psx_spu.h: the native mix (mixer=3) */
 const char *psx_mcrd_root(void); /* libmcrd.c: the memory cards' folder */
 extern int g_native_draw, g_nd_fast, g_nd_direct; /* src/game/native_draw.c (D82, D92, D99) */
-const char *vita_data_dir(void);  /* main.c */
-const char *vita_save_dir(void);  /* main.c */
 
 #define B_SELECT 0x0001
 #define B_L1 0x0400
