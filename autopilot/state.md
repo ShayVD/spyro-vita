@@ -11,20 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 312,
-      "branch": "fix/312-wobble-fix-draw-polygons-found-whole",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-312",
-      "pids": [],
-      "started_at": "2026-12-19T02:20Z",
-      "last_commit_at": "2026-12-19T02:20Z",
-      "files": [
-        "src/platform/common/vcache.c",
-        "docs/translation-log.md"
-      ],
-      "agent": "a8c94ca6ca15ba710",
-      "reported": true
-    },
-    {
       "issue": 342,
       "branch": "feat/342-bug-report-replay-long-hardware-sessions",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-342",
@@ -882,3 +868,4 @@ continue.
 - 2026-12-19T03:05Z #259 labelled blocked (closes with #272's hardware A/B). Started #312 (wobble 4x depths), #288 (suspend/resume events) and #342 (bug-report replay). Waiting on the owner: PCSX-Redux fetch (#334-#336, #344), hardware A/Bs (#272, #341, #343).
 - 2026-12-19T04:30Z merged #288 (D312, SUSPEND/RESUME via enc_event_poll; 796/796 pictures identical); hardware sleep check queued.
 - 2026-12-19T04:35Z started #327 (vita_data_dir in vita.h). Running: #312, #342, #327.
+- 2026-12-19T07:15Z merged #312 (D313, spread polygons kept where the data allows; sweep 5/5, 796/796 pictures identical); filed #346, #347, #348.
