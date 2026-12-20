@@ -2719,17 +2719,45 @@ static inline int under4b(const float *a, const float *b) {
     return (ua > ub ? ua - ub : ub - ua) < 0x01000000u;
   return under4(*a, *b);
 }
+/* The host's x87 (i686, no SSE; see flt): the walk's quotients stay on the
+ * x87 stack at 64-bit precision (its compiled code compares them there,
+ * never stored as floats: #214 for choose_f; #225 for same_depthb's three
+ * inlined same_depth, in resolve and poly_full, base aaf2cf8's object),
+ * where two different ones never round to one value
+ * (24-bit significands: they differ by 2^-50 of themselves or more) and one
+ * past a float bound stays past it. There the answers are the real order. */
+#if defined(__i386__) && !defined(__SSE_MATH__)
+#define RAT_REAL 1
+#else
+#define RAT_REAL 0
+#endif
+
 /* same_depth on the bits (#206, resolve's): bits apart by at most 0x28000
  * are at most 1.01954 times apart (inside 1.0199), by 0x53000 or more at
- * least 1.02068 (past 1.0201); between, the float test as before */
+ * least 1.02068 (past 1.0201). Between, #225: same_depth's answer without
+ * dividing. Its two products can't decide otherwise than its quotient
+ * (their bounds are over 2^-24 of themselves from 1.02f), so the answer is
+ * the quotient x = n / d (n the larger) rounded, against 1.02f = SD_C / 2^23
+ * (the exponents differ by 0 or 1 here). A float quotient is at most 1.02f
+ * exactly when x < (2 SD_C + 1) / 2^24, the midpoint (x can't equal it: d's
+ * significand has no factor 2^24); on the x87 (RAT_REAL) the quotient is
+ * compared unrounded, x <= 1.02f. Both are 64-bit integer products of the
+ * significands. Any other value: same_depth. */
+#define SD_C 0x828F5Cu /* 1.02f's significand (0x3F828F5C), the leading 1 set */
 static inline int same_depthb(const float *a, const float *b, unsigned *div) {
   const uint32_t ua = w_bits(a), ub = w_bits(b);
   if (__builtin_expect(w_normal(ua) && w_normal(ub), 1)) {
-    const uint32_t d = ua > ub ? ua - ub : ub - ua;
+    const uint32_t un = ua > ub ? ua : ub, ud = ua > ub ? ub : ua, d = un - ud;
+    uint64_t n, m;
     if (d <= 0x28000u)
       return 1;
     if (d >= 0x53000u)
       return 0;
+    n = (uint64_t)((un & 0x7FFFFFu) | 0x800000u) << ((un >> 23) - (ud >> 23));
+    m = (ud & 0x7FFFFFu) | 0x800000u;
+    if (RAT_REAL)
+      return n << 23 <= m * SD_C;
+    return n << 24 < m * (2 * SD_C + 1);
   }
   return same_depth(*a, *b, div);
 }
@@ -4625,16 +4653,7 @@ static inline void rat_make(Ratio *r, uint32_t ua, uint32_t ub, float a, float b
   r->e = (int)(un >> 23) - (int)(ud >> 23);
 }
 
-/* The host's x87 (i686, no SSE; see flt): choose_f's quotients stay on the
- * x87 stack at 64-bit precision (its compiled code compares them there,
- * never stored as floats), where two different ones never round to one
- * value (24-bit significands: they differ by 2^-50 of themselves or more)
- * and one under 4 stays under. There the answers are the real order. */
-#if defined(__i386__) && !defined(__SSE_MATH__)
-#define RAT_REAL 1
-#else
-#define RAT_REAL 0
-#endif
+/* (RAT_REAL, the host's x87: with same_depthb, above) */
 
 /* choose_f's ratio of a < ratio of b, divided as choose_f does */
 static int rat_lt_div(const Ratio *a, const Ratio *b, unsigned *cost) {
@@ -4919,6 +4938,61 @@ static inline void der_keep(Der *dr, uint32_t gen) {
     dr->gen = gen;
 }
 
+/* derive_depth's depth at the projection's own scale (#202): of the
+ * entry's candidates, the one whose ratio to w is the smallest and at most
+ * 2 (other scales are 4 or 16 times off; of equal ratios, the last), else
+ * w. der_scale_f is how it was found until #225, by dividing: now only for
+ * a w or candidate that isn't a positive normal float. Not on the host's
+ * x87 (RAT_REAL), where derive_depth divides as before. */
+#if !RAT_REAL
+static float der_scale_f(const Entry *s2, float w, unsigned *cost) {
+  float bw = 0, br = 2.0f;
+  int j;
+  for (j = 0; j < (int)T_N(s2->tag); j++) {
+    const float r = ratio(s2->c[j].w, w);
+    cost[VCC_LOOK_DIV]++;
+    if (r <= br) {
+      br = r;
+      bw = s2->c[j].w;
+    }
+  }
+  return bw > 0 ? bw : w;
+}
+
+/* #225: the ratio n / d as der_scale_f has it is at most 2 exactly when
+ * n/d <= 2: past 2, n/d = mn 2^e / md is at least 2 + 2 / md (e 1 or more,
+ * the numerator mn 2^e - 2 md even), over 2 + 2^-23, the midpoint from
+ * which a float rounds up */
+static inline int rat_le2(const Ratio *r) {
+  return r->e <= 8 && ((uint64_t)r->mn << r->e) <= ((uint64_t)r->md << 1);
+}
+
+/* der_scale_f's answer without dividing (#225): the ratios as choose's
+ * (Ratio, rat_lt), r <= br as !(br < r) */
+static float der_scale(const Entry *s2, float w, unsigned *cost) {
+  const unsigned n = T_N(s2->tag);
+  const uint32_t uw = w_bits(&w);
+  Ratio best, r;
+  float bw = 0;
+  int hb = 0;
+  unsigned j;
+  if (!w_normal(uw))
+    return der_scale_f(s2, w, cost);
+  for (j = 0; j < n; j++) {
+    const uint32_t uc = w_bits(&s2->c[j].w);
+    if (!w_normal(uc))
+      return der_scale_f(s2, w, cost);
+    rat_make(&r, uc, uw, s2->c[j].w, w);
+    if (hb ? !rat_lt(&best, &r, cost) : rat_le2(&r)) {
+      best = r;
+      hb = 1;
+      bw = s2->c[j].w;
+    }
+  }
+  return hb ? bw : w;
+}
+#endif
+
 /* derive's depth (above), at the place derive_place gave (*out, slot): the
  * other corners' candidates e[], en[]; ov (#197, NULL: none) a corner's
  * place (pixels from its pixel centre) where ov[v][2] is set, in place of
@@ -4966,6 +5040,10 @@ static int derive_depth(Table *tab, short *const *xy, const Cand *const *e, cons
   w = 1 / q;
   cost[VCC_LOOK_DIV]++;
   if (slot) { /* the projection's own depth, at the scale the polygon uses */
+#if RAT_REAL
+    /* The host's x87: w here is 1 / q unrounded (the compiled code keeps it
+     * on the x87 stack into this loop; base aaf2cf8's object), which a
+     * float's bits can't give, so the ratios are divided as before (#225) */
     const Entry *const s2 = &tab->s[slot - 1];
     float bw = 0, br = 2.0f; /* other scales are 4 or 16 times off */
     for (j = 0; j < (int)T_N(s2->tag); j++) {
@@ -4978,10 +5056,13 @@ static int derive_depth(Table *tab, short *const *xy, const Cand *const *e, cons
     }
     if (bw > 0)
       w = bw;
+#else
+    w = der_scale(&tab->s[slot - 1], w, cost);
+#endif
   }
   w = flt(w);
   for (i = 0; i < 3; i++)
-    if (!under4(w, z[idx[i]]))
+    if (!under4b(&w, &z[idx[i]]))
       return 0;
   out->w = w;
   return 1;
@@ -5147,16 +5228,46 @@ static inline int near8(float ax, float ay, float bx, float by) {
   return ax - bx <= 0.125f && bx - ax <= 0.125f && ay - by <= 0.125f && by - ay <= 0.125f;
 }
 
-/* #237: res_place (below) at a place past the log, from xl: the same
- * answers from its own lc and far places */
-static __attribute__((noinline)) int xres_place(const Table *tab, const Entry *en, unsigned r,
-                                                float *x, float *y, float *w, int *alt, int *cl) {
+/* #225: a place as the frame holds it: dx, dy (1/256 pixel from the pixel
+ * centre, as a candidate's), or dy FAR_MARK and x, y (pixels: a far or lfar
+ * place; x, y are set only then) */
+typedef struct {
+  int16_t dx, dy;
+  float x, y;
+} Pl;
+static inline float pl_x(const Pl *p) { return p->dy == FAR_MARK ? p->x : p->dx * (1.0f / 256); }
+static inline float pl_y(const Pl *p) { return p->dy == FAR_MARK ? p->y : p->dy * (1.0f / 256); }
+/* candidate c's place (cand_pos's) */
+static inline void cand_pl(const Table *t, const Cand *c, Pl *p) {
+  p->dx = c->dx;
+  p->dy = c->dy;
+  if (c->dy == FAR_MARK) {
+    p->x = t->far[(uint16_t)c->dx][0];
+    p->y = t->far[(uint16_t)c->dx][1];
+  }
+}
+/* near8 on two places (#225): neither far, on their 1/256 steps. As floats
+ * they are those steps scaled by 2^-8, whose difference (17 bits at most) is
+ * exact, so near8 is the same test, |ddx| and |ddy| <= 32. A far one:
+ * near8. */
+static inline int near8p(const Pl *a, const Pl *b) {
+  if (__builtin_expect(a->dy != FAR_MARK && b->dy != FAR_MARK, 1)) {
+    const int ddx = a->dx - b->dx, ddy = a->dy - b->dy;
+    return ddx <= 32 && ddx >= -32 && ddy <= 32 && ddy >= -32;
+  }
+  return near8(pl_x(a), pl_y(a), pl_x(b), pl_y(b));
+}
+
+/* #237: res_pl (below) at a place past the log, from xl: the same answers
+ * from its own lc and far places */
+static __attribute__((noinline)) int xres_pl(const Table *tab, const Entry *en, unsigned r, Pl *p,
+                                             float *w, int *alt, int *cl) {
   const Xlog *const xl = tab->xl;
   const unsigned xr = r - VC_LOG;
   if (!(xl->log[xr] & LOG_LC)) {
     if (!T_N(en->tag))
       return 0;
-    cand_pos(tab, &en->c[0], x, y);
+    cand_pl(tab, &en->c[0], p);
     *w = 0;
     *alt = 0;
     *cl = (en->tag & T_CLAMP) != 0;
@@ -5173,20 +5284,20 @@ static __attribute__((noinline)) int xres_place(const Table *tab, const Entry *e
       *alt = l->w < 0;
       *w = *alt ? -l->w : l->w;
     }
+    p->dx = l->dx;
+    p->dy = l->dy;
     if (l->dy == FAR_MARK) {
-      *x = xl->lfar[(uint16_t)l->dx][0];
-      *y = xl->lfar[(uint16_t)l->dx][1];
-    } else {
-      *x = l->dx * (1.0f / 256);
-      *y = l->dy * (1.0f / 256);
+      p->x = xl->lfar[(uint16_t)l->dx][0];
+      p->y = xl->lfar[(uint16_t)l->dx][1];
     }
     *cl = (xl->log[xr] & LOG_CL) != 0;
   }
   return 1;
 }
 
-/* Log place r under entry en: its point (pixels from the pixel centre), its
- * depth (0: candidate 0's point, at its candidates' depths there), alt (a
+/* Log place r under entry en: its point (*p, #225: as the frame holds it;
+ * res_place below gives it in pixels from the pixel centre), its depth (0:
+ * candidate 0's point, at its candidates' depths there), alt (a
  * maybe-precision depth: w / 16 too) and clamped. 0: no usable answer (an
  * invalid projection, or a first one with no candidate); 2: candidate 0's
  * point (w 0, #214: so the caller needn't compare w), else 1.
@@ -5194,14 +5305,14 @@ static __attribute__((noinline)) int xres_place(const Table *tab, const Entry *e
  * #214: lc's depth is tested on its bits when it is a normal float (its
  * sign is alt, the rest its size: the float tests' answers), as the
  * float tests before for any other value (0, subnormal, infinite, NaN). */
-static int res_place(const Table *tab, const Entry *en, unsigned r, float *x, float *y, float *w,
-                     int *alt, int *cl) {
+static int res_pl(const Table *tab, const Entry *en, unsigned r, Pl *p, float *w, int *alt,
+                  int *cl) {
   if (__builtin_expect(r >= VC_LOG, 0)) /* #237: a place past the log: xl's */
-    return xres_place(tab, en, r, x, y, w, alt, cl);
+    return xres_pl(tab, en, r, p, w, alt, cl);
   if (!(VC_LOG_LD(tab, r) & LOG_LC)) { /* the first, or the first's point again */
     if (!T_N(en->tag))
       return 0;
-    cand_pos(tab, &en->c[0], x, y);
+    cand_pl(tab, &en->c[0], p);
     *w = 0;
     *alt = 0;
     *cl = (en->tag & T_CLAMP) != 0;
@@ -5218,16 +5329,27 @@ static int res_place(const Table *tab, const Entry *en, unsigned r, float *x, fl
       *alt = l->w < 0;
       *w = *alt ? -l->w : l->w;
     }
+    p->dx = l->dx;
+    p->dy = l->dy;
     if (l->dy == FAR_MARK) {
-      *x = tab->lfar[(uint16_t)l->dx][0];
-      *y = tab->lfar[(uint16_t)l->dx][1];
-    } else {
-      *x = l->dx * (1.0f / 256);
-      *y = l->dy * (1.0f / 256);
+      p->x = tab->lfar[(uint16_t)l->dx][0];
+      p->y = tab->lfar[(uint16_t)l->dx][1];
     }
     *cl = (VC_LOG_LD(tab, r) & LOG_CL) != 0;
   }
   return 1;
+}
+
+/* res_pl with the point in pixels from the pixel centre (x, y set unless 0) */
+static inline int res_place(const Table *tab, const Entry *en, unsigned r, float *x, float *y,
+                            float *w, int *alt, int *cl) {
+  Pl p;
+  const int rk = res_pl(tab, en, r, &p, w, alt, cl);
+  if (rk) {
+    *x = pl_x(&p);
+    *y = pl_y(&p);
+  }
+  return rk;
 }
 
 
@@ -5407,7 +5529,8 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
     const Entry *const en = &tab->s[amb[i] ? ks[i] : 0]; /* (#189: a hand-over's ks is -1) */
     const Cand *const c = en->c;
     const unsigned nc = T_N(en->tag);
-    float kx[RC_PTS], ky[RC_PTS], fx = 0, fy = 0, x, y, w;
+    Pl kp[RC_PTS], f = {0, 0, 0, 0}, p; /* (#225: near8p on the places as held) */
+    float w;
     unsigned r, j, k, m, nk, nsel, pts, near = 0, seen = 0;
     int pass, alt, ccl, cl, onept, rk;
     if (!amb[i])
@@ -5437,34 +5560,30 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
             continue;
         }
         near += !pass;
-        if (!(rk = res_place(tab, en, r, &x, &y, &w, &alt, &ccl))) {
+        if (!(rk = res_pl(tab, en, r, &p, &w, &alt, &ccl))) {
           *why = RW_INV_NEAR;
           return 0; /* invalid: the prim may be that one */
         }
-        if (!nsel++) {
-          fx = x;
-          fy = y;
-        } else if (!near8(fx, fy, x, y))
+        if (!nsel++)
+          f = p;
+        else if (!near8p(&f, &p))
           onept = 0;
         cl |= ccl;
         if (pts < 2) { /* one point (as add_cand) counted once (#193: past two, only that it isn't one) */
           for (k = 0; k < nk; k++)
-            if (near8(kx[k], ky[k], x, y))
+            if (near8p(&kp[k], &p))
               break;
           pts += k == nk;
-          if (nk < RC_PTS) {
-            kx[nk] = x;
-            ky[nk] = y;
-            nk++;
-          }
+          if (nk < RC_PTS)
+            kp[nk++] = p;
         }
         for (m = 0; m < (rk == 2 ? nc : 1u + (alt != 0)); m++) { /* (#214: rk 2, w 0) */
           float wd;
           if (rk == 2) { /* candidate 0's point: the candidates there */
             if (c[m].dy == FAR_MARK || c[0].dy == FAR_MARK) {
-              float cx, cy;
-              cand_pos(tab, &c[m], &cx, &cy);
-              if (!near8(cx, cy, x, y))
+              Pl cp;
+              cand_pl(tab, &c[m], &cp);
+              if (!near8p(&cp, &p)) /* (p is c[0]'s: a far one, near8's floats) */
                 continue;
             } else if (c[m].dx - c[0].dx > 32 || c[0].dx - c[m].dx > 32 ||
                        c[m].dy - c[0].dy > 32 || c[0].dy - c[m].dy > 32)
@@ -5501,12 +5620,12 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
         continue;
       }
       rx[i] = 1;
-      rp[i][0] = fx;
-      rp[i][1] = fy;
+      rp[i][0] = pl_x(&f);
+      rp[i][1] = pl_y(&f);
       for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r], seen++) /* its oldest */
-        if (res_place(tab, en, r, &x, &y, &w, &alt, &ccl) && near8(fx, fy, x, y)) {
-          rp[i][0] = x;
-          rp[i][1] = y;
+        if (res_pl(tab, en, r, &p, &w, &alt, &ccl) && near8p(&f, &p)) {
+          rp[i][0] = pl_x(&p);
+          rp[i][1] = pl_y(&p);
         }
     }
     cost[VCC_LOOK_LINES] += seen; /* a model: a line each */
