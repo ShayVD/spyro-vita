@@ -11,24 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 334,
-      "attempt": 1,
-      "agent": "a9cd39dc2ee45e0a3",
-      "branch": "fix/334-openpete-fixes-widescreen-edge-culling",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-334",
-      "files": [
-        "src/game/lod.c",
-        "src/game/lod.h",
-        "src/platform/linux32/main.c",
-        "tests/lod/CMakeLists.txt",
-        "tests/lod/fog_check.sh",
-        "docs/host-build.md",
-        "docs/translation-log.md"
-      ],
-      "started_at": "2026-12-20T16:20Z",
-      "reported": true
-    },
-    {
       "issue": 225,
       "attempt": 1,
       "agent": "acdd9440f4c857519",
@@ -887,3 +869,4 @@ continue.
 - 2026-12-20T16:10Z merged #219 (D319, dead pres_ngte_vcache removed; 405 stripped Vita objects: only render_ctx.c's function and build stamps differ; gate ok), closed. No workers running.
 - 2026-12-20T16:20Z started #334 (OpenPete widescreen edge culling, draw-distance terrain animation and fog; reproduce first, then narrow Files). Everything else is held behind its broad Files.
 - 2026-12-20T16:00Z #334 narrowed after reproduction (cases 1 and 2 absent; fog is a port bug; Files lod.c/h, linux32 main.c, tests/lod, docs). Started #225 (vcache divisions and near8). Running: #334, #225.
+- 2026-12-20T18:30Z merged #334 (D320, fog levels keep 1x; edge culling and terrain animation absent here), closed. Owner: Vita at 192.168.5.236; files restored (hw-left-* kept for the owner); owner's yes 'Yes, run the A/B': #272 resume script e5a2cb66 running since 17:58 (b5-b10 rc=0 so far). #225 running.
