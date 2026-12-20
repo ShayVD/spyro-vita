@@ -9,20 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 225,
-      "attempt": 1,
-      "agent": "acdd9440f4c857519",
-      "branch": "feat/225-draw-distance-derive-depth-s-and-same",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-225",
-      "files": [
-        "src/platform/common/vcache.c"
-      ],
-      "started_at": "2026-12-20T16:00Z",
-      "reported": true
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -873,3 +860,4 @@ continue.
 - 2026-12-20T16:00Z #334 narrowed after reproduction (cases 1 and 2 absent; fog is a port bug; Files lod.c/h, linux32 main.c, tests/lod, docs). Started #225 (vcache divisions and near8). Running: #334, #225.
 - 2026-12-20T18:30Z merged #334 (D320, fog levels keep 1x; edge culling and terrain animation absent here), closed. Owner: Vita at 192.168.5.236; files restored (hw-left-* kept for the owner); owner's yes 'Yes, run the A/B': #272 resume script e5a2cb66 running since 17:58 (b5-b10 rc=0 so far). #225 running.
 - 2026-12-20T18:55Z #272 hardware A/B done (b5-t4 rc 0): helper loses (D321), vc_helper stays 0; hardware_runs recorded, hardware_pending cleared. #259 unblocked (next: #225 hardware A/B after merge, owner's yes). #225 reported done; gate running.
+- 2026-12-20T19:10Z merged #225 (D322, walk lookups without dividing; vc.div -67..-95%), closed. No workers running.
