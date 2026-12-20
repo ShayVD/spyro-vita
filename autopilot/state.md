@@ -9,7 +9,31 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 259,
+      "attempt": 2,
+      "agent": "aa13b8c2bd957d39a",
+      "branch": "perf/259-ab-225",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-259",
+      "files": [
+        "runtime/autopilot/runs/vita/issue-259-2/"
+      ],
+      "started_at": "2026-12-20T19:15Z"
+    },
+    {
+      "issue": 335,
+      "attempt": 1,
+      "agent": "ae961d87b47ff891d",
+      "branch": "fix/335-openpete-fixes-60-fps-interpolation-of",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-335",
+      "files": [
+        "src/platform/common/",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-20T19:20Z"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -861,3 +885,4 @@ continue.
 - 2026-12-20T18:30Z merged #334 (D320, fog levels keep 1x; edge culling and terrain animation absent here), closed. Owner: Vita at 192.168.5.236; files restored (hw-left-* kept for the owner); owner's yes 'Yes, run the A/B': #272 resume script e5a2cb66 running since 17:58 (b5-b10 rc=0 so far). #225 running.
 - 2026-12-20T18:55Z #272 hardware A/B done (b5-t4 rc 0): helper loses (D321), vc_helper stays 0; hardware_runs recorded, hardware_pending cleared. #259 unblocked (next: #225 hardware A/B after merge, owner's yes). #225 reported done; gate running.
 - 2026-12-20T19:10Z merged #225 (D322, walk lookups without dividing; vc.div -67..-95%), closed. No workers running.
+- 2026-12-20T19:20Z started #259 attempt 2 (prepare the hardware A/B of #225: base 3cbbb8a vs d561282; Files = its run folder) and #335 (OpenPete interpolation bugs; reproduce first, then narrow Files). Running: #259, #335.
