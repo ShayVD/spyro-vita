@@ -407,3 +407,14 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Vita3K: 8 routes and `dark-hollow`, 796/796 pictures identical. The routes don't reach the case.
   - Run folder: `runtime/autopilot/runs/vita/issue-325-1`.
 - **Left:** MobyDraw 31 on H (13 polygons, vblanks 7,904-8,636): textured faces never kept, probably because their own moby named no vertex (not confirmed). Also SpyroDraw 12 and other 17, not looked at here.
+
+### D318. A voice keyed on and off in one SpuUpdate stays silent, as now; a test pins it (#344, 2026-12-20)
+
+- **Why:** #338 found three `SpuUpdate`s in the second attract demo that key a voice on and off together. Our SPU applies the key-off and the voice stays silent. DuckStation (OpenPete's `koff_with_kon`) keeps it playing.
+- **Found (PCSX-Redux a5d621af, out of process):**
+  - Redux also silences the voice at all three events, but only because KOFF lands 75 cycles after KON, and here that is one 768-cycle sample later. The KONs fall in the last 18-61 cycles of a sample; 12 of the run's 83 KON-then-KOFF pairs cross a boundary like this, so it is timing, not a rule.
+  - Holding the update so both writes land in one sample makes Redux play the voice (WAV differences: 30-65 ms, peak about 2,500, identical to dropping the key-off).
+  - So Redux and DuckStation both play a voice keyed on and off in one sample. A console's rule and timing are not measured.
+- **Chosen:** `libspu.c` unchanged. `tests/spu/test_spu_keys.c` (ctest `spu_keys`) pins today's behaviour: on then off in one update is silent, on alone sounds, off then on sounds.
+- **Checked:** host ctest 55/55 with `spu_keys`; gate ok after a rerun (the first timed out when the Mac rebooted and Docker stopped); `noassets` ok. No Vita or game code changed. Run folder: `runtime/autopilot/runs/vita/issue-344-1`.
+- **Left:** a console measurement would settle it. The sound at stake is short and rare (three in about 3,000 vblanks of one demo).
