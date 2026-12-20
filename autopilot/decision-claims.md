@@ -58,3 +58,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D318 #344 key on and off in one SpuUpdate (2026-12-20T15:17:21Z)
 - D319 #219 dead pres_ngte_vcache removed (2026-12-20T15:30:45Z)
 - D320 #334 fog rule (2026-12-20T18:17:37Z)
+- D321 #272 helper not adopted (2026-12-20T18:47:49Z)
