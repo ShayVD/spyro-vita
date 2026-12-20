@@ -473,3 +473,29 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - The helper code stays, off. Removing it is a cleanup for the owner to decide.
   - #345 (the model test for plan B) matters only if the helper is kept.
   - #259 needs a cut that shows on hardware. The next candidate is #225's walk change (fewer divisions on the Vita).
+
+### D322. The walk's lookups decide without dividing: `same_depthb`, `derive_depth`'s scale pick and `resolve`'s `near8` (#225, after D217, 2026-12-20)
+
+- **Why:** D217's leftovers on the walk's lookups were `same_depthb`'s divided fallback, `derive_depth`'s pick among a slot's candidates by ratio, and `resolve`'s `near8` comparing in float.
+- **Chosen** (`vcache.c` only):
+  - **`same_depthb`:** between its bit bounds, the answer is `same_depth`'s quotient against 1.02f, worked out as 64-bit significand products.
+    - Float platforms: x < (2·0x828F5C+1)/2^24.
+    - The host's x87 (`RAT_REAL`): x ≤ 1.02f, because all three inlined sites in base's object compare the quotient unrounded on the stack.
+  - **`derive_depth`:** `der_scale` compares the candidates' ratios to w as `choose` does (#214). `rat_le2` is the exact n/d ≤ 2: a 24-bit ratio past 2 lies beyond the rounding midpoint. Values that aren't positive normal floats use the old loop. `under4` becomes `under4b`.
+  - **`resolve`:** places are kept as the frame holds them (`Pl`: 1/256 steps, or a far float). Two non-far places are near when |ddx| and |ddy| are ≤ 32, which is exact. A far place is tested with `near8` as before. `res_place` is now `res_pl`'s wrapper for the other callers.
+  - **Kept as it was:**
+    - On the host's x87, `derive_depth`'s old loop stays, because w = 1/q stays unrounded on the x87 stack and no exact integer form exists from a float's bits.
+    - The value divisions (`1/z`, `/d`, `1/q`) stay on every platform.
+- **Checked:**
+  - Same answers, strict, 8/8 routes, 114.2M polygons: 0 changed. Base and fix were built clean.
+  - Brute force against base: 0 mismatches on arm64 and on i686. The harness catches 4 wrong variants.
+  - Vita3K: 796/796 shots identical.
+  - Vita3K `vc.div`: −95% wobble60, −79% owner60, −78% stone60, −72% toasty60, −67% demo60, −25% dark-hollow.
+  - Host gprof: `resolve` −41% (S) and −33% (H); `res_place` → `res_pl` −83% and −66%.
+  - Host lookup divisions fall only 0–2%, because x87 keeps `derive_depth`'s.
+  - ctest 55/55, sweep 5/5, Vita build ok; gate ok; `noassets` ok.
+  - Run folder: `runtime/autopilot/runs/vita/issue-225-1`.
+- **Left:**
+  - The time saved on hardware is not measured (#259: an Artisans A/B, needing the owner's yes).
+  - `same_depth` on the record path (`add_cand`, `hk_pair`) could take the same integer form, after the same check of its x87 sites.
+  - `res_several`, `derive`'s #217 branch, `sev_depths` and `own_point` still use the float `near8`.
