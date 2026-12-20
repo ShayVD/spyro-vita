@@ -453,3 +453,23 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Left:**
   - Terrace Village (41%) and Tree Tops (40%) sit just under the threshold. If either looks foggy at MAX, the threshold is the knob.
   - Forcing 4× everywhere (`--lod-guards-only`) leaves a hole near Spyro in Beast Makers: the known near-list bound, which the adaptive limiter avoids.
+
+### D321. The core-2 helper loses on hardware: `vc_helper` stays 0 (#272, after D311, 2026-12-20)
+
+- **Why:** D311 merged the helper behind `vc_helper` (default 0) and left the default to a hardware A/B.
+- **Run:** on the owner's yes, VPK 80d5b8e7, one key changed per run, alternating so drift hits each side. b1–b4 ran on 12-19; b5–b12 and t1–t4 ran on 12-20 with a resume script (`hw-session-272-2-resume.sh`, SHA-1 e5a2cb66). Every run exited 0. Logs: `logs/hw-vh272b1..b12`, `logs/hw-vh272t1..t4`.
+  - **Artisans** (owner60 route, virtual vblanks, DRAW DISTANCE MAX), the game thread's game + OT ms per vblank, vblanks 6,600–9,000, no late vblanks:
+
+    | Mode | ms per vblank | Busy |
+    |---|---|---|
+    | 0, today's code | 9.70 (6 runs, 9.69–9.70) | 58% |
+    | 1, helper | 10.23 (3 runs, 10.22–10.23) | 61% |
+    | 2, keep-all | 12.45 (3 runs, 12.26–12.55) | 73% |
+
+    The helper was busy 2.2 ms per vblank on core 2.
+  - **Toasty in real time**, late vblanks over 70 windows: mode 0 1,487 and 1,474; mode 2 2,127; mode 1 1,666.
+- **Chosen:** `vc_helper` stays 0. The helper makes the game thread 0.53 ms per vblank slower (+5%) and gives 12% more late vblanks than today's code. Keeping every projection costs the game thread more than the helper takes off it.
+- **Left:**
+  - The helper code stays, off. Removing it is a cleanup for the owner to decide.
+  - #345 (the model test for plan B) matters only if the helper is kept.
+  - #259 needs a cut that shows on hardware. The next candidate is #225's walk change (fewer divisions on the Vita).
