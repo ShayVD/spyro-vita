@@ -418,3 +418,15 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Chosen:** `libspu.c` unchanged. `tests/spu/test_spu_keys.c` (ctest `spu_keys`) pins today's behaviour: on then off in one update is silent, on alone sounds, off then on sounds.
 - **Checked:** host ctest 55/55 with `spu_keys`; gate ok after a rerun (the first timed out when the Mac rebooted and Docker stopped); `noassets` ok. No Vita or game code changed. Run folder: `runtime/autopilot/runs/vita/issue-344-1`.
 - **Left:** a console measurement would settle it. The sound at stake is short and rare (three in about 3,000 vblanks of one demo).
+
+### D319. The dead `pres_ngte_vcache` is removed (#219, after D202, 2026-12-20)
+
+- **Why:** since D202 (#205) the presenter's renderers call `pres_vcache_ngte` in `vcache.c`. The old copy in `render_ctx.c` had no callers, but comments still named it.
+- **Chosen:** `render_ctx.c` loses `pres_ngte_vcache`. The comments in `render_ctx_names.h` and `vcache.c` now name `pres_vcache_ngte`. `g_pres_rtp_value_hook` stays: the renderers test it to know whether the cache records.
+- **Checked:**
+  - Vita builds of base 219df25 and the fix: 405 stripped objects compared.
+    - `render_ctx.c`'s object: only `pres_ngte_vcache` is gone; text is 400 → 296 bytes and BSS is the same size, with its symbols reordered.
+    - `savestate.c` and `main.c`: build-time stamps only.
+  - Gate: host tests ok, `noassets` ok.
+  - Same answers was not run: no code the game runs changed.
+  - Run folder: `runtime/autopilot/runs/vita/issue-219-1`.
