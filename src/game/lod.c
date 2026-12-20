@@ -71,6 +71,7 @@
 #include "loaders.h" /* g_LoadStage: the load rule (D283) */
 #include "moby.h"
 #ifndef RENDER_PRES
+#include "psx_arena.h" /* the game's copy only (the fog rule's scan, #334) */
 #include "psx_vcache.h" /* the game's copy only (records, dd_free #271) */
 #include "tick60.h" /* the game's copy only (logic60) */
 #endif
@@ -161,6 +162,8 @@ static struct {
                                   through, and back-offs past the 1x draw */
   unsigned loading, loading_far; /* the load rule (D283): draws while a level
                                     loads, and those beyond 1x */
+  unsigned fog, fog_far; /* the fog rule (#334): draws in a fog level, and
+                            those beyond 1x */
   unsigned long long recs; /* ... and the records of the draws limit() saw */
   unsigned long long used, k, extra;
   unsigned used_max, cap, k_min, near_max, records_max, sector_max, after_env_max;
@@ -389,6 +392,106 @@ static int level_loading(void) {
   return g_LoadStage >= 0 && g_Gamestate < GS_TitleScreen;
 }
 
+/* The fog rule (#334). Where a level's distance is fog, the original's
+ * distances are part of its look: the near draw fades the world into its
+ * far colours over m_LodDistance (env_hand.c FadeColourN and the texture's
+ * CLUT row), the mobys fade into the fog past their detail distance
+ * (moby_hand.c PickFaces, with g_SkipLowPolyWorld), and in Beast Makers and
+ * Misty Bog nothing is drawn past the near draw at all (loaders.c). A longer
+ * distance moves all of that out: the fog thins, the world past the
+ * original's distance shows its own colours, and pass 2's mobys, which take
+ * no fog, stand out of it. So in a fog level every draw is at 1x; past the
+ * original's distance there is only fog to draw.
+ *
+ * Which levels: the colours themselves, by the method of OpenPete's
+ * terrain.c (commit 2de42e8, terrain_heavy_fog_refresh and tn_hf_*; MIT,
+ * D306), written again here. Over every sector's high-poly colour pairs
+ * (near, far; the sector's counts word at +0x14: vertices, colours, and the
+ * low-poly words before them), the far colours' lower median per channel;
+ * a pair is pulled when its far colour is within FOG_SPREAD of that median
+ * on every channel and its near colour is not: the fade carries the vertex
+ * into one colour, not to a darker copy of itself. A fog level has at least
+ * FOG_PULLED_PCT% of its pairs pulled (OpenPete's measure over the three
+ * games: members from 50.6%, the highest other level 41.7%, Terrace
+ * Village). In this game: Beast Makers, Misty Bog and Jacques (40, 42, 54).
+ * Scanned once a level (its id, sector table, count and first sector; never
+ * while it loads), by the game's copy on the game thread; the presenter's
+ * copy takes the verdict with the rest of the state. */
+#define FOG_SPREAD 24
+#define FOG_PULLED_PCT 45
+#define FOG_SECTORS_MAX 4096
+static int s_fog;        /* the level is a fog level */
+static int s_fog_pct;    /* its pairs pulled, in percent (the lod line) */
+static u32 s_fog_sig[4]; /* the level it was found for */
+
+#ifndef RENDER_PRES
+/* A word of PS1 memory the level's tables point at, or NULL outside the
+ * arena (a table mid-load). */
+static const u32 *fog_words(u32 a, u32 n) {
+  const uintptr_t p = (uintptr_t)P32_DEC((uintptr_t)MIPS_KUSEG(a));
+  if (p < g_psx_arena_base || n > PSX_MEM_SIZE / 4 || p - g_psx_arena_base > PSX_MEM_SIZE - n * 4)
+    return NULL;
+  return (const u32 *)p;
+}
+
+static int fog_near(u32 c, u32 med) {
+  int k;
+  for (k = 0; k < 24; k += 8) {
+    const int d = (int)((c >> k) & 0xFF) - (int)((med >> k) & 0xFF);
+    if (d > FOG_SPREAD || d < -FOG_SPREAD)
+      return 0;
+  }
+  return 1;
+}
+
+static void fog_scan(void) {
+  const u32 table = (u32)(uintptr_t)P32_ENC(P32_GET(g_Environment.m_SectorPointer));
+  const u32 n = (u32)g_Environment.m_SectorCount;
+  const u32 *sectors = n && n <= FOG_SECTORS_MAX ? fog_words(table, n) : NULL;
+  u32 sig[4], hist[3][256], med = 0, pairs = 0, pulled = 0, i;
+  int pass, k;
+  sig[0] = (u32)g_LevelId, sig[1] = table, sig[2] = n, sig[3] = sectors ? sectors[0] : 0;
+  if (!memcmp(sig, s_fog_sig, sizeof sig))
+    return;
+  memset(hist, 0, sizeof hist);
+  for (pass = 0; pass < 2 && sectors; pass++) {
+    if (pass) {
+      for (k = 0; k < 3; k++) { /* the lower median */
+        u32 acc = 0, v = 0;
+        while (v < 255 && (acc += hist[k][v]) * 2 < pairs)
+          v++;
+        med |= v << (k * 8);
+      }
+    }
+    for (i = 0; i < n; i++) {
+      const u32 *h = fog_words(sectors[i], 6), *cols;
+      u32 nc, c;
+      if (!h)
+        continue;
+      nc = (h[5] >> 8) & 0xFF; /* +0x14: vertices, colours, ..., low-poly words */
+      cols = fog_words(sectors[i] + 0x1Cu + ((h[5] >> 24) + (h[5] & 0xFF)) * 4u, nc * 2);
+      if (!cols)
+        continue;
+      for (c = 0; c < nc; c++) {
+        const u32 far = cols[nc + c] & 0xFFFFFF;
+        if (!pass) {
+          for (k = 0; k < 3; k++)
+            hist[k][(far >> (k * 8)) & 0xFF]++;
+          pairs++;
+        } else if (fog_near(far, med) && !fog_near(cols[c] & 0xFFFFFF, med)) {
+          pulled++;
+        }
+      }
+    }
+  }
+  if (!pairs)
+    return; /* no colours (a table mid-load): look again next draw */
+  memcpy(s_fog_sig, sig, sizeof sig);
+  s_fog_pct = (int)((unsigned long long)pulled * 100 / pairs);
+  s_fog = pulled * 100 >= pairs * FOG_PULLED_PCT;
+}
+#endif
+
 void port_lod_draw_begin(int shown) {
   const DB *db = P32_GET(g_CurDB) == &g_DB[0] ? &g_DB[1] : &g_DB[0]; /* GamestateDraw's */
   u32 lo = (u32)(uintptr_t)P32_ENC(port_poly_start(P32_GET(db->m_PolyBuf))); /* D54 */
@@ -434,6 +537,13 @@ void port_lod_draw_begin(int shown) {
     s_k = LOD_ONE;
     s_hold = 60;
   }
+#ifndef RENDER_PRES
+  if (!level_loading())
+    fog_scan();
+#endif
+  /* The fog rule (#334): a fog level keeps the original's distances. */
+  if (s_fog && !g_lod.fog_rule_off)
+    s_k = LOD_ONE;
   if (s_k > scale_top() || s_k < LOD_ONE)
     s_k = s_k < LOD_ONE ? LOD_ONE : scale_top();
 #ifndef RENDER_PRES
@@ -609,6 +719,10 @@ void port_lod_draw_end(int shown) {
     s_st.loading++;
     s_st.loading_far += k > LOD_ONE;
   }
+  if (s_fog) {
+    s_st.fog++;
+    s_st.fog_far += k > LOD_ONE;
+  }
   s_st.used += (unsigned)used;
   s_st.k += (unsigned)k;
   if ((unsigned)used > s_st.used_max)
@@ -717,9 +831,17 @@ void port_lod_report(char *out, unsigned len) {
    * (level_loading),
    * so other lines are as before; L of them, F beyond 1x (0 with the rule;
    * about 40 bytes, the line stays under 600) */
-  if (s_st.loading && n > 0 && (unsigned)n + 1 < len)
-    snprintf(out + n, len - (unsigned)n, "; loading %u draws, %u beyond 1x", s_st.loading,
-             s_st.loading_far);
+  if (s_st.loading && n > 0 && (unsigned)n + 1 < len) {
+    const int l = snprintf(out + n, len - (unsigned)n, "; loading %u draws, %u beyond 1x",
+             s_st.loading, s_st.loading_far);
+    n = l > 0 ? n + l : n;
+  }
+  /* the fog rule (#334): only in a window with draws in a fog level, so
+   * other lines are as before; F of them, B beyond 1x (0 with the rule),
+   * and the level's pulled pairs (about 50 bytes) */
+  if (s_st.fog && n > 0 && (unsigned)n + 1 < len)
+    snprintf(out + n, len - (unsigned)n, "; fog level (%d%% pulled) %u draws, %u beyond 1x",
+             s_fog_pct, s_st.fog, s_st.fog_far);
   memset(&s_st, 0, sizeof s_st);
   memset(&s_bt, 0, sizeof s_bt);
 }
@@ -733,7 +855,8 @@ void port_lod_report(char *out, unsigned len) {
   X(s_ext_cur) X(s_level) X(s_gamestate) X(s_loaded) X(s_demo_shown)        \
   X(s_poly_lo) X(s_env_limit) X(s_moby_limit) X(s_env_last) X(s_env_end)      \
   X(s_rec2) X(s_st) X(s_logic60) X(s_near) X(s_last_bytes) X(s_last_60) X(s_bt)  \
-  X(s_ref_bytes) X(s_ref_ok) X(s_ref_recs) X(s_rec_mark)
+  X(s_ref_bytes) X(s_ref_ok) X(s_ref_recs) X(s_rec_mark) X(s_fog) X(s_fog_pct)  \
+  X(s_fog_sig)
 #define LOD_SIZE(v) + sizeof v
 /* D282: the presenter's copies (pres_draw.c lod_begin) hold LOD_STATE_MAX */
 static_assert(0 LOD_STATE(LOD_SIZE) <= LOD_STATE_MAX, "lod.c's state outgrew LOD_STATE_MAX (lod.h)");

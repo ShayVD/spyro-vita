@@ -11,17 +11,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 334,
+      "issue": 225,
       "attempt": 1,
-      "agent": "a9cd39dc2ee45e0a3",
-      "branch": "fix/334-openpete-fixes-widescreen-edge-culling",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-334",
+      "agent": "acdd9440f4c857519",
+      "branch": "feat/225-draw-distance-derive-depth-s-and-same",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-225",
       "files": [
-        "src/game/",
-        "src/platform/common/",
-        "docs/translation-log.md"
+        "src/platform/common/vcache.c"
       ],
-      "started_at": "2026-12-20T16:20Z"
+      "started_at": "2026-12-20T16:00Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -473,7 +471,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": null,
+  "hardware_pending": {
+    "issue": 272,
+    "script": "runtime/autopilot/runs/vita/issue-272-2/hw/hw-session-272-2-resume.sh",
+    "sha1": "e5a2cb66",
+    "vpk_sha1": "80d5b8e796bf",
+    "owner_yes": "2026-12-20 Yes, run the A/B",
+    "runs": "vh272b5-b12, t1-t4",
+    "vita_ip": "192.168.5.236"
+  },
   "job": null,
   "batch": null,
   "lanes": [
@@ -862,3 +868,5 @@ continue.
 - 2026-12-20T15:35Z the Mac rebooted ~15:04 (colima stopped; #344's gate timed out in tests, #219's vita_both.sh died); restarted colima kh1fast. Merged #344 (D318, spu_keys test, libspu unchanged), closed. #219 committed 3c7b5ea; its Vita base/fix builds (PID 42043) running; object compare, host ctest, native build and same answers pending. Mac still on 192.168.5.173: Vita unreachable.
 - 2026-12-20T16:10Z merged #219 (D319, dead pres_ngte_vcache removed; 405 stripped Vita objects: only render_ctx.c's function and build stamps differ; gate ok), closed. No workers running.
 - 2026-12-20T16:20Z started #334 (OpenPete widescreen edge culling, draw-distance terrain animation and fog; reproduce first, then narrow Files). Everything else is held behind its broad Files.
+- 2026-12-20T16:00Z #334 narrowed after reproduction (cases 1 and 2 absent; fog is a port bug; Files lod.c/h, linux32 main.c, tests/lod, docs). Started #225 (vcache divisions and near8). Running: #334, #225.
+- 2026-12-20T18:30Z merged #334 (D320, fog levels keep 1x; edge culling and terrain animation absent here), closed. Owner: Vita at 192.168.5.236; files restored (hw-left-* kept for the owner); owner's yes 'Yes, run the A/B': #272 resume script e5a2cb66 running since 17:58 (b5-b10 rc=0 so far). #225 running.
