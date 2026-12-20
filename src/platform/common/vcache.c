@@ -2667,9 +2667,10 @@ static void pres_sink(Sink *k) {
   k->lc_line = &s_pres_lc_line; /* #296 */
 }
 
-/* The presenter's renderers' native RTPS (render_ctx.c pres_ngte_vcache,
- * on g_pres_rtp_value_hook): into the presenter's own table (#158), on its
- * own thread or inline (#162) */
+/* The presenter's value hook (g_pres_rtp_value_hook): a projection by value
+ * into the presenter's own table (#158), on its own thread or inline (#162).
+ * The presenter's renderers' native RTPS go through pres_vcache_ngte below
+ * (#205); the hook itself is still what they test to know the cache records. */
 static void pres_rtp_value_hook(const int *proj, int vx, int vy, int vz, unsigned int sxy, int sz3) {
   Sink k;
   pres_sink(&k);

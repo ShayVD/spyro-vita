@@ -48,13 +48,6 @@ void pres_vc_derive(int how, unsigned int sxy, unsigned int a, unsigned int b, i
   g_pres_rtp_derive_hook(how, sxy, a, b, p, q);
 }
 
-/* The vertex cache's hook on a native projection (gte_ops.c's ngte_vcache,
- * on the presenter's hook) */
-void pres_ngte_vcache(const NgteProj *p, unsigned int vxy, unsigned int vz, const NgteRtp *o) {
-  const int proj[15] = {p->r11, p->r12, p->r13, p->r21, p->r22, p->r23, p->r31, p->r32, p->r33,
-                        p->trx, p->try_, p->trz, p->ofx, p->ofy, p->h};
-  g_pres_rtp_value_hook(proj, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz), o->sxy, (int)o->sz3);
-}
 void (*g_pres_rtp_hook)(int idx, int sf);
 void (*g_pres_rtp_value_hook)(const int *proj, int vx, int vy, int vz, unsigned int sxy, int sz3);
 
