@@ -222,6 +222,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "logs": "logs/hw-vh272b1..b12, logs/hw-vh272t1..t4",
       "yes": "Yes, run the A/B (2026-12-20, resume of b5-t4; b1-b4 on 12-19 under the earlier yes)",
       "result": "game+ot ms per vblank 6,600-9,000: mode 0 9.70 (6 runs, 9.69-9.70), mode 1 helper 10.23 (3 runs), mode 2 keep-all 12.45 (3 runs); Toasty late vblanks: mode 0 1487/1474, mode 2 2127, mode 1 1666. The helper loses: #272 not adopted."
+    },
+    {
+      "date": "2026-12-20",
+      "issue": "install",
+      "vpk": "build/vita/spyro-vita.vpk from develop aeb666f (VPK SHA-1 cac2ac8d, eboot ee6917ac)",
+      "routes": "none: --put-eboot only",
+      "logs": "runtime/autopilot/runs/vita/install-aeb666f/put.log",
+      "yes": "stop loop and put the most up to date port on vita",
+      "result": "eboot installed to ux0:app/SPYV00001, read back identical"
     }
   ],
   "perf_candidates": [
@@ -886,3 +895,4 @@ continue.
 - 2026-12-20T18:55Z #272 hardware A/B done (b5-t4 rc 0): helper loses (D321), vc_helper stays 0; hardware_runs recorded, hardware_pending cleared. #259 unblocked (next: #225 hardware A/B after merge, owner's yes). #225 reported done; gate running.
 - 2026-12-20T19:10Z merged #225 (D322, walk lookups without dividing; vc.div -67..-95%), closed. No workers running.
 - 2026-12-20T19:20Z started #259 attempt 2 (prepare the hardware A/B of #225: base 3cbbb8a vs d561282; Files = its run folder) and #335 (OpenPete interpolation bugs; reproduce first, then narrow Files). Running: #259, #335.
+- 2026-12-20T19:30Z owner: stop. Stopped workers #259 (A/B prep: VPKs built in runs/vita/issue-259-2, script not finished) and #335 (stage 1 diagnostic uncommitted in its worktree); branches and worktrees kept; loop ended. Installed develop aeb666f's eboot on the Vita (read back identical).
