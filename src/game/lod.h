@@ -35,6 +35,9 @@ typedef struct {
   int load_rule_off; /* tests: the longer distance also while a level loads,
                         as before D283 (host --lod-no-load-rule, the
                         mutant of tests/lod lod_balloon_load) */
+  int fog_rule_off; /* tests: the longer distance also in a fog level, as
+                       before #334 (host --lod-no-fog-rule, the mutant of
+                       tests/lod lod_fog) */
 } LodConfig;
 
 #define LOD_BUDGET_60 0xC000 /* 48 KB: the default budget (lod.c, #180), and the
