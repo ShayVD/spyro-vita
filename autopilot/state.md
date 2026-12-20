@@ -9,7 +9,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 334,
+      "attempt": 1,
+      "agent": "a9cd39dc2ee45e0a3",
+      "branch": "fix/334-openpete-fixes-widescreen-edge-culling",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-334",
+      "files": [
+        "src/game/",
+        "src/platform/common/",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-20T16:20Z"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -847,3 +861,4 @@ continue.
 - 2026-12-20T00:10Z #344 gate: first run failed 'ignored' on .tools/ (fetch_redux.sh installed a second copy into the worktree); removed, gate rerunning. Started #219 (dead pres_ngte_vcache). Running: #344 gate, #219.
 - 2026-12-20T15:35Z the Mac rebooted ~15:04 (colima stopped; #344's gate timed out in tests, #219's vita_both.sh died); restarted colima kh1fast. Merged #344 (D318, spu_keys test, libspu unchanged), closed. #219 committed 3c7b5ea; its Vita base/fix builds (PID 42043) running; object compare, host ctest, native build and same answers pending. Mac still on 192.168.5.173: Vita unreachable.
 - 2026-12-20T16:10Z merged #219 (D319, dead pres_ngte_vcache removed; 405 stripped Vita objects: only render_ctx.c's function and build stamps differ; gate ok), closed. No workers running.
+- 2026-12-20T16:20Z started #334 (OpenPete widescreen edge culling, draw-distance terrain animation and fog; reproduce first, then narrow Files). Everything else is held behind its broad Files.
