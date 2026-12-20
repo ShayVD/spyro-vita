@@ -109,6 +109,8 @@
  *   --lod-guards-only (tests): no limiter, only the hard buffer bounds.
  *   --lod-no-load-rule (tests): the longer distance also while a level
  *   loads (the balloon ride), as before D283: tests/lod's mutant.
+ *   --lod-no-fog-rule (tests): the longer distance also in a fog level
+ *   (Beast Makers, Misty Bog, Jacques), as before #334: tests/lod's mutant.
  *   --lod-budget KB: with --tick60, in play, the limiter keeps each draw
  *   under KB of primitives (default 48, LOD_BUDGET_60; D175); 0: no budget,
  *   only the buffer's limits, as before #180 (the Vita's dd_budget=0).
@@ -735,6 +737,8 @@ int main(int argc, char **argv) {
       g_lod.guards_only = 1; /* tests: only the hard bounds (lod.c) */
     } else if (strcmp(a, "--lod-no-load-rule") == 0) {
       g_lod.load_rule_off = 1; /* tests: the mutant of the load rule (lod.c, D283) */
+    } else if (strcmp(a, "--lod-no-fog-rule") == 0) {
+      g_lod.fog_rule_off = 1; /* tests: the mutant of the fog rule (lod.c, #334) */
     } else if (strcmp(a, "--lod-stats") == 0) {
       TAKE();
       g_lod.stats = 1;
