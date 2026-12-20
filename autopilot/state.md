@@ -11,20 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 344,
-      "branch": "test/344-spu-a-voice-keyed-on-and-off-in-one",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-344",
-      "pids": [],
-      "started_at": "2026-12-19T10:04Z",
-      "last_commit_at": "2026-12-19T10:04Z",
-      "files": [
-        "src/platform/common/libspu.c",
-        "tests/"
-      ],
-      "agent": "a7502d3531475ebea",
-      "reported": true
-    },
-    {
       "issue": 219,
       "branch": "feat/219-cleanup-remove-dead-pres-ngte-vcache",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-219",
@@ -875,3 +861,4 @@ continue.
 - 2026-12-19T14:40Z #272 A/B (11:22): vh272b1-b4 ran to frames= (vc_helper 0,2,0,2); b5 launched and the Vita stopped answering after 39 s (Network is unreachable), so the owner's files stay as ux0:data/spyro/*.hw-backup (Mac copy ~/.cache/vita-port-kit/backup-SPYV00001-192.168.1.96); b6 NOT ANSWERING, session stopped. Needs --restore when the Vita answers. #325 gate PASS, sweep 5/5.
 - 2026-12-19T19:45Z merged #325 (D317, faces with identical keys by the halfword after x/y; H SpecDraw 222 -> 0; sweep 5/5, 796/796 identical); filed #351. #344 reported (no libspu change; test only; Redux silences too). The Mac moved to 192.168.5.x: the Vita (192.168.1.96) unreachable; owner's files still *.hw-backup on the Vita.
 - 2026-12-20T00:10Z #344 gate: first run failed 'ignored' on .tools/ (fetch_redux.sh installed a second copy into the worktree); removed, gate rerunning. Started #219 (dead pres_ngte_vcache). Running: #344 gate, #219.
+- 2026-12-20T15:35Z the Mac rebooted ~15:04 (colima stopped; #344's gate timed out in tests, #219's vita_both.sh died); restarted colima kh1fast. Merged #344 (D318, spu_keys test, libspu unchanged), closed. #219 committed 3c7b5ea; its Vita base/fix builds (PID 42043) running; object compare, host ctest, native build and same answers pending. Mac still on 192.168.5.173: Vita unreachable.
