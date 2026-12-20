@@ -56,3 +56,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D316 #350 vcache=1 replays without a host option (2026-12-19T09:33:25Z)
 - D317 #325 faces with identical keys (2026-12-19T16:07:40Z)
 - D318 #344 key on and off in one SpuUpdate (2026-12-20T15:17:21Z)
+- D319 #219 dead pres_ngte_vcache removed (2026-12-20T15:30:45Z)
