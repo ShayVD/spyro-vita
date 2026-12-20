@@ -25,7 +25,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/host-build.md",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-20T16:20Z"
+      "started_at": "2026-12-20T16:20Z",
+      "reported": true
     },
     {
       "issue": 225,
@@ -488,7 +489,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": null,
+  "hardware_pending": {
+    "issue": 272,
+    "script": "runtime/autopilot/runs/vita/issue-272-2/hw/hw-session-272-2-resume.sh",
+    "sha1": "e5a2cb66",
+    "vpk_sha1": "80d5b8e796bf",
+    "owner_yes": "2026-12-20 Yes, run the A/B",
+    "runs": "vh272b5-b12, t1-t4",
+    "vita_ip": "192.168.5.236"
+  },
   "job": null,
   "batch": null,
   "lanes": [
