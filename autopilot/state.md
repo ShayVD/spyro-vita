@@ -19,7 +19,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "src/platform/common/vcache.c"
       ],
-      "started_at": "2026-12-20T16:00Z"
+      "started_at": "2026-12-20T16:00Z",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -201,6 +202,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "logs": "logs/hw-rel1217-*",
       "yes": "then you will do a hardware test and get a pr into main",
       "result": "D305: all rc 0, no hangs"
+    },
+    {
+      "date": "2026-12-19/20",
+      "issue": 272,
+      "vpk": "runtime/autopilot/runs/vita/issue-272-2/hw/spyro-vita-272-2.vpk (80d5b8e796bf)",
+      "routes": "Artisans pause-ws.pad (ap20-art, virtual vblanks, DD MAX) x12; o-toasty REALTIME x4",
+      "logs": "logs/hw-vh272b1..b12, logs/hw-vh272t1..t4",
+      "yes": "Yes, run the A/B (2026-12-20, resume of b5-t4; b1-b4 on 12-19 under the earlier yes)",
+      "result": "game+ot ms per vblank 6,600-9,000: mode 0 9.70 (6 runs, 9.69-9.70), mode 1 helper 10.23 (3 runs), mode 2 keep-all 12.45 (3 runs); Toasty late vblanks: mode 0 1487/1474, mode 2 2127, mode 1 1666. The helper loses: #272 not adopted."
     }
   ],
   "perf_candidates": [
@@ -471,15 +481,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": {
-    "issue": 272,
-    "script": "runtime/autopilot/runs/vita/issue-272-2/hw/hw-session-272-2-resume.sh",
-    "sha1": "e5a2cb66",
-    "vpk_sha1": "80d5b8e796bf",
-    "owner_yes": "2026-12-20 Yes, run the A/B",
-    "runs": "vh272b5-b12, t1-t4",
-    "vita_ip": "192.168.5.236"
-  },
+  "hardware_pending": null,
   "job": null,
   "batch": null,
   "lanes": [
