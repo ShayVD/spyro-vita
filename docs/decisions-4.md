@@ -430,3 +430,26 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Gate: host tests ok, `noassets` ok.
   - Same answers was not run: no code the game runs changed.
   - Run folder: `runtime/autopilot/runs/vita/issue-219-1`.
+
+### D320. A fog level keeps the original draw distance (#334, after D306, 2026-12-20)
+
+- **Why:** OpenPete v0.5.0 fixed fog in Beast Makers, Misty Bog and Jacques under a longer draw distance. Ours had the same bug. The longer draw distance scaled `m_LodDistance`, and with it the near draw's fade into the far colours (`env_hand.c` `FadeColourN` and the CLUT row) and the mobys' fog (`moby_hand.c` `PickFaces`). Pass-2 mobys took no fog at all. In those levels that fade is the fog, so it thinned and the world past it showed in its own colours. At 4:3 and 1× the original has no such problem, so this is a port bug.
+- **Chosen:** in a fog level every draw stays at 1×, the original's picture; past the original distance there is only fog to draw.
+  - **Classing:** `lod.c` `fog_scan` looks at the level's far palette. A level is a fog level when at least 45% of its high-poly colour pairs have the far colour within 24 of the far median and the near colour not. That holds for 40 (81%), 42 (100%) and 54 (50%). The next highest are 41 (41%), 43 and 60 (40%).
+  - **Credit:** the method follows OpenPete's `games/common/renderer/terrain.c` at commit `2de42e8` (`terrain_heavy_fog_refresh`, `tn_hf_*`; MIT, D306), rewritten, not copied. `docs/translation-log.md` names it.
+  - **When it runs:** the scan runs once a level, on the game thread, never while the level loads. The presenter takes the verdict with the rest of the lod state. The lod line gains `fog level (P% pulled) N draws, M beyond 1x`.
+  - **Switch:** the host's `--lod-no-fog-rule` turns the rule off, for the mutant test.
+- **Not chosen:** OpenPete's own approach, which keeps the longer distance and fades at the original one. It looks the same and costs more.
+- **Absent here, so nothing changed:**
+  - Particles and shadows vanishing at the 16:9 edges: our narrowed projection (`present.c` `PortProjectionHook`, ×17/21) makes the game's own 0..511 on-screen tests cover the 16:9 picture. A temporary count found thousands of particles and shadows drawn in the side strips.
+  - Frozen terrain animation past the original distance: `func_800258F0` `SectorLists` applies a sector's animations for the list it is drawn from. On the whole tour at 2×, 3,606 sectors beyond 1× were animated.
+- **Checked:**
+  - Fog levels: 16:9 at 2× is now identical to 1× in all three levels (4 of 4 shots each). The mutant gives develop's old 2× pictures.
+  - Host ctest 57/57, with `lod_fog` and `lod_fog_mutant`.
+  - Same answers 8/8, strict: 0 changed.
+  - Vita3K: 8 routes and dark-hollow identical to `base-e603aaa` and `issue-311-1` (no standard route visits a fog level).
+  - Sweep 5/5; gate ok; `noassets` ok.
+  - Run folder: `runtime/autopilot/runs/vita/issue-334-1`.
+- **Left:**
+  - Terrace Village (41%) and Tree Tops (40%) sit just under the threshold. If either looks foggy at MAX, the threshold is the knob.
+  - Forcing 4× everywhere (`--lod-guards-only`) leaves a hole near Spyro in Beast Makers: the known near-list bound, which the adaptive limiter avoids.
