@@ -11,27 +11,49 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 259,
-      "attempt": 2,
-      "agent": "aa13b8c2bd957d39a",
-      "branch": "perf/259-ab-225",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-259",
-      "files": [
-        "runtime/autopilot/runs/vita/issue-259-2/"
-      ],
-      "started_at": "2026-12-20T19:15Z"
-    },
-    {
       "issue": 335,
       "attempt": 1,
-      "agent": "ae961d87b47ff891d",
+      "agent": "a7380a1ea92288fc1",
       "branch": "fix/335-openpete-fixes-60-fps-interpolation-of",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-335",
       "files": [
         "src/platform/common/",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-20T19:20Z"
+      "started_at": "2026-12-22T13:33Z"
+    },
+    {
+      "issue": 336,
+      "attempt": 1,
+      "agent": "a0284c122916bfe54",
+      "branch": "fix/336-openpete-fixes-moby-depth-and-sinking",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-336",
+      "files": [
+        "runtime/autopilot/runs/vita/issue-336-1/"
+      ],
+      "started_at": "2026-12-22T13:33Z"
+    },
+    {
+      "issue": 340,
+      "attempt": 1,
+      "agent": "a0f53e1bb260b4e56",
+      "branch": "feat/340-trial-draw-terrain-in-float-from-level",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-340",
+      "files": [
+        "docs/terrain-gpu.md"
+      ],
+      "started_at": "2026-12-22T13:33Z"
+    },
+    {
+      "issue": 352,
+      "attempt": 1,
+      "agent": "a2f79c948433881a0",
+      "branch": "docs/352-audit-check-our-port-against-openpete-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-352",
+      "files": [
+        "docs/openpete-audit.md"
+      ],
+      "started_at": "2026-12-22T13:33Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -467,7 +489,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "decision": "as #308",
       "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
       "switch": null
-    }
+    },
+    "2026-12-22: owner: continue autopilot to fully implement the OpenPete solutions. Order: #335, #336, #340 (design, then trial, then the rest if it works), #352 (audit of older OpenPete fixes) and what it files; #329/#347/#348/#351 wait for the verdict of #340. #259 is held (outside this scope, needs a hardware yes)."
   ],
   "attempts": {
     "161": 1,
@@ -896,3 +919,4 @@ continue.
 - 2026-12-20T19:10Z merged #225 (D322, walk lookups without dividing; vc.div -67..-95%), closed. No workers running.
 - 2026-12-20T19:20Z started #259 attempt 2 (prepare the hardware A/B of #225: base 3cbbb8a vs d561282; Files = its run folder) and #335 (OpenPete interpolation bugs; reproduce first, then narrow Files). Running: #259, #335.
 - 2026-12-20T19:30Z owner: stop. Stopped workers #259 (A/B prep: VPKs built in runs/vita/issue-259-2, script not finished) and #335 (stage 1 diagnostic uncommitted in its worktree); branches and worktrees kept; loop ended. Installed develop aeb666f's eboot on the Vita (read back identical).
+- 2026-12-22T13:33Z owner: resume for OpenPete's solutions. Filed #352 (audit of its older Spyro 1 fixes). #336 and #340 split into a first stage with no shared files. Running: #335 (continued), #336 (class the cases), #340 (design), #352. #259's worker entry dropped, branch and VPKs kept. tyscorp's comment on #336: OpenPete's sunken-moby fix is expensive; the worker prices it.
