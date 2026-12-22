@@ -354,9 +354,9 @@ static void lp_sector(const TerrainView *v, const TerrainView *vf, const Terrain
       in += n;
     }
     if (p < end && (*(u32 *)P32_DEC(p) >> 24) == 2 && semi)
-      q = P32_DEC(p + 12);
+      q = (const u32 *)P32_DEC(p + 12);
     else
-      q = P32_DEC(p);
+      q = (const u32 *)P32_DEC(p);
     same = p < end && (int)(q[0] >> 24) == n * 2;
     for (k = 0; same && k < n; k++) {
       const u32 xy = proj[(w0 >> (26 - 6 * k) & 0x3F) * 2]; /* (shifted up for the clip bits, or not) */
