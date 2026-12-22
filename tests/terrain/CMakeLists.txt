@@ -1,0 +1,61 @@
+# The terrain decoder and the C reference of its vertex stage
+# (src/platform/common/terrain_mesh.c, psx_terrain.h; #356, step 2 of the GPU
+# terrain trial, docs/terrain-gpu.md).
+#  - terrain_synth: sectors the test packs itself; malformed ones refused.
+#  - terrain_levels: every level of the user's disc against the design's
+#    counts (section 2). Exit 77 (skipped) without disc/files/WAD.WAD.
+#  - terrain_env: every level again, through the game's own renderer
+#    (func_800258F0, env_hand.c) from random cameras: slot, band, fog row,
+#    winding, places, colours. Skipped without the disc too.
+#  - the mutants: the same checks with one deliberate error in the decoder
+#    (terrain_mesh.c MUT_*), which they must catch.
+# The decoder is compiled here again with TERRAIN_TEST, which holds the
+# mutants; every other build has none of it.
+set(TERRAIN_C "${CMAKE_SOURCE_DIR}/src/platform/common/terrain_mesh.c")
+set(TERRAIN_WAD "${CMAKE_SOURCE_DIR}/disc/files/WAD.WAD")
+
+# 32-bit floats as the shader's and every other target's, not the x87's
+set(TERRAIN_FP -msse2 -mfpmath=sse)
+add_executable(test_terrain test_terrain.c "${TERRAIN_C}")
+target_include_directories(test_terrain PRIVATE "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_terrain PRIVATE TERRAIN_TEST=1)
+target_compile_options(test_terrain PRIVATE ${SPYRO_HOST_FLAGS} ${TERRAIN_FP})
+target_link_options(test_terrain PRIVATE -m32 -no-pie)
+target_link_libraries(test_terrain PRIVATE m)
+add_test(NAME terrain_synth COMMAND test_terrain synth)
+add_test(NAME terrain_levels COMMAND test_terrain levels "${TERRAIN_WAD}")
+set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
+# 1 winding, 2 OT bias, 3 colour number, 4 centroid, 5 texture rotation,
+# 6 the bounds check
+foreach(m 1 2 3 4 5 6)
+  add_test(NAME terrain_synth_mutant${m} COMMAND test_terrain synth -m ${m})
+endforeach()
+spyro_mutant_test(terrain_synth_mutant1 "terrain FAIL: winding: .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant2 "terrain FAIL: [a-z ]*: OT bias .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant3 "terrain FAIL: [a-z]*: corner . colour .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant4 "terrain FAIL: triangle, rotation .: corner . centroid .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant5 "terrain FAIL: triangle, rotation .: corner . texture place .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant6 "terrain FAIL: bounds: read past the end of the block")
+
+# As tests/m2c_diff: the game's libraries, which refer to each other
+add_executable(test_terrain_env test_terrain_env.c "${TERRAIN_C}")
+target_include_directories(test_terrain_env PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_terrain_env PRIVATE TERRAIN_TEST=1)
+target_link_libraries(test_terrain_env PRIVATE -Wl,--start-group spyro_game
+  spyro_platform_linux32 spyro_platform_common -Wl,--end-group m pthread)
+target_compile_options(test_terrain_env PRIVATE ${SPYRO_HOST_FLAGS} ${TERRAIN_FP})
+target_link_options(test_terrain_env PRIVATE -m32 -no-pie)
+add_test(NAME terrain_env COMMAND test_terrain_env "${TERRAIN_WAD}")
+set_tests_properties(terrain_env PROPERTIES SKIP_RETURN_CODE 77)
+# (7: the half units the GTE cuts from each corner's depth left out)
+foreach(m 1 2 3 4 5 7)
+  add_test(NAME terrain_env_mutant${m} COMMAND test_terrain_env "${TERRAIN_WAD}" -c 10 -m ${m})
+  set_tests_properties(terrain_env_mutant${m} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+spyro_mutant_test(terrain_env_mutant1 "terrain env FAIL: winding.*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant2 "terrain env FAIL: slot: off by more than one.*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant3 "terrain env FAIL: colours.*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant4 "terrain env FAIL: slot: .*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant5 "terrain env FAIL: texture places.*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant7 "terrain env FAIL: slot: too many HP faces.*terrain env: FAILED")
