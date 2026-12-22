@@ -499,3 +499,13 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - The time saved on hardware is not measured (#259: an Artisans A/B, needing the owner's yes).
   - `same_depth` on the record path (`add_cand`, `hk_pair`) could take the same integer form, after the same check of its x87 sites.
   - `res_several`, `derive`'s #217 branch, `sev_depths` and `own_point` still use the float `near8`.
+
+### D323. The port was checked against OpenPete's older Spyro 1 fixes (v0.1.3 to v0.5.0); the black row under the pause menu is the original's and stays (#352, 2026-12-22)
+
+- **Why:** the owner asked for OpenPete's solutions in full. #334, #335, #336 and #340 cover its v0.5.0 fixes and its float terrain; its earlier fixes had never been compared with our port.
+- **Result** (`docs/openpete-audit.md`, 17 entries, OpenPete read at f5ec9f6f): 4 shared, 1 the original's own look, 10 absent, 2 not seen. No crash or memory overrun is shared.
+  - **Shared:** the credits' letters at 30 fps, Town Square's bulls (30 Hz logic with interpolation only), the portal's sky on entry (#353); terrain faces that exist only in the low-poly model at a longer draw distance, seen only from free-camera poses (#354).
+  - **Ours alone, found on the way:** line sparks stretch for one frame in dragon rescues (#353).
+- **Chosen:** the black row under the pause menu stays. PCSX-Redux shows it too.
+- **Not seen is not absent:** big mobys culled at the 16:9 edges, and mobys at the edges in dragon cutscenes (two rescues compared, not every dragon).
+- **Checked:** the macOS host build; linux32 for the locked chests; PCSX-Redux for the pause menu. Nothing ran on a Vita. Gate: host tests ok (57/57, 1,045 s), `noassets` ok. Run folder `runtime/autopilot/runs/vita/issue-352-1`.

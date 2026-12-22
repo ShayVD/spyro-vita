@@ -11,27 +11,86 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 259,
-      "attempt": 2,
-      "agent": "aa13b8c2bd957d39a",
-      "branch": "perf/259-ab-225",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-259",
-      "files": [
-        "runtime/autopilot/runs/vita/issue-259-2/"
-      ],
-      "started_at": "2026-12-20T19:15Z"
-    },
-    {
       "issue": 335,
       "attempt": 1,
-      "agent": "ae961d87b47ff891d",
+      "agent": "a7380a1ea92288fc1",
       "branch": "fix/335-openpete-fixes-60-fps-interpolation-of",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-335",
       "files": [
-        "src/platform/common/",
+        "src/game/present.c",
+        "src/game/present_border.h",
+        "src/game/pres/pres_snap.c",
+        "src/game/pres/pres_draw.h",
+        "tests/pres/CMakeLists.txt",
+        "tests/pres/test_border.c",
+        "docs/translation-log.md",
+        "docs/presentation.md"
+      ],
+      "started_at": "2026-12-22T13:33Z"
+    },
+    {
+      "issue": 336,
+      "attempt": 1,
+      "agent": "a0284c122916bfe54",
+      "branch": "fix/336-openpete-fixes-moby-depth-and-sinking",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-336",
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/game/moby_hand.c",
+        "src/game/pete_render_hand.c",
+        "tests/vcache/",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-20T19:20Z"
+      "started_at": "2026-12-22T13:33Z"
+    },
+    {
+      "issue": 340,
+      "attempt": 1,
+      "agent": "a0f53e1bb260b4e56",
+      "branch": "feat/340-trial-draw-terrain-in-float-from-level",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-340",
+      "files": [
+        "docs/terrain-gpu.md"
+      ],
+      "started_at": "2026-12-22T13:33Z",
+      "reported": true
+    },
+    {
+      "issue": 355,
+      "attempt": 1,
+      "agent": "a71a94ee05eff4413",
+      "branch": "feat/355-gpu-terrain-step-1-draw-today-s-terrain",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-355",
+      "files": [
+        "src/game/order_table.c",
+        "src/game/env_hand.c",
+        "src/game/native_draw.h",
+        "src/platform/common/gpu_walk.c",
+        "src/platform/common/psx_gpu.h",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/vita/main.c",
+        "src/platform/pc/gpu_gl.c",
+        "tests/walk/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-22T14:45Z"
+    },
+    {
+      "issue": 356,
+      "attempt": 1,
+      "agent": "aedd25ec8936c496b",
+      "branch": "feat/356-gpu-terrain-step-2-decode-the-level-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-356",
+      "files": [
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/common/psx_terrain.h",
+        "tests/terrain/",
+        "tests/CMakeLists.txt",
+        "CMakeLists.txt"
+      ],
+      "started_at": "2026-12-22T15:23Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -331,9 +390,10 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "expected": "no more late vblanks per 300 with dd_free=1 in Artisans and Toasty, at x2.00 where 1x was held",
       "issue": 271,
       "needs": "hardware",
-      "status": "queued",
+      "status": "gain",
       "target": "vita",
-      "ab": "owner60 and o-toasty pads in real time, MAX 400, dd_budget=auto; dd_free=1,0,0,1; late vblanks per 300 and the lod lines; needs #295 (the key) merged first; script runs/vita/issue-271-1/hw/hw-session-271.sh"
+      "ab": "owner60 and o-toasty pads in real time, MAX 400, dd_budget=auto; dd_free=1,0,0,1; late vblanks per 300 and the lod lines; needs #295 (the key) merged first; script runs/vita/issue-271-1/hw/hw-session-271.sh",
+      "result": "D302 (2026-12-17): draws farther at the same late count; dd_free=1 stays the default"
     },
     {
       "title": "#259 vc_fast_rec lean/ahead record modes (D278)",
@@ -350,18 +410,20 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "expected": "no silent grains, no pushes that did not fit, no dry counts outside loads over minutes of play; mixer=3 and mixer=1",
       "issue": 315,
       "needs": "hardware",
-      "status": "queued",
+      "status": "no-gain",
       "target": "vita",
-      "ab": "minutes of play without loads, read the audio N: lines; owner listens for crackle"
+      "ab": "minutes of play without loads, read the audio N: lines; owner listens for crackle",
+      "result": "D303 (2026-12-17): owner: sound was fine; dry 6, cut 7 in 2.8 min"
     },
     {
       "title": "Hardware A/B for #272 (core-2 vertex-cache helper, D311)",
       "expected": "Artisans game ms lower with vc_helper=1 or 2 than 0 by more than the mode-0 runs spread; Toasty late vblanks per 300 no worse",
       "issue": 272,
       "needs": "hardware",
-      "status": "queued",
+      "status": "no-gain",
       "target": "vita",
-      "ab": "runs/vita/issue-272-2/hw/hw-session-272-2.sh: Artisans owner60 virtual vblanks MAX 400, vc_helper 0/2 x3 then 1/0 x3; Toasty real time 0,2,0,1; ~1h30; VPK runs/vita/issue-272-2/hw/spyro-vita-272-2.vpk (80d5b8e7)"
+      "ab": "runs/vita/issue-272-2/hw/hw-session-272-2.sh: Artisans owner60 virtual vblanks MAX 400, vc_helper 0/2 x3 then 1/0 x3; Toasty real time 0,2,0,1; ~1h30; VPK runs/vita/issue-272-2/hw/spyro-vita-272-2.vpk (80d5b8e7)",
+      "result": "D321 (2026-12-20): the helper makes the game thread slower; vc_helper stays 0"
     },
     {
       "title": "Hardware check for #288 (sleep and wake through enc_event_poll, D312)",
@@ -371,6 +433,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-288-1/hw-suspend-288.sh run, owner sleeps the Vita ~30 s once play starts, then hw-suspend-288.sh check; VPK runs/vita/issue-288-1/branch.vpk"
+    },
+    {
+      "title": "Hardware A/B of #225 (D322: the walk decides without dividing), for #259",
+      "expected": "Artisans game + OT ms per vblank lower with the fix by more than either side spread; Toasty late vblanks no worse",
+      "issue": 259,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-259-2/hw-session-259-2.sh (SHA-1 9622a736): base 3cbbb8a (VPK bc6dcbac) vs fix d561282 (VPK ab10aa9c), Artisans x3 each, Toasty x2 each, ~50 min; read with read-259-2.py. D322 is merged and has no switch: its speed is measured in Vita3K counters only"
     }
   ],
   "owner_decisions": [
@@ -467,7 +538,9 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "decision": "as #308",
       "owner_words": "make changes to encore side in a new session for 308 and 313 if you need",
       "switch": null
-    }
+    },
+    "2026-12-22: owner: continue autopilot to fully implement the OpenPete solutions. Order: #335, #336, #340 (design, then trial, then the rest if it works), #352 (audit of older OpenPete fixes) and what it files; #329/#347/#348/#351 wait for the verdict of #340. #259 is held (outside this scope, needs a hardware yes).",
+    "2026-12-22: owner (relayed by the session that started this one): vita is not available for a while, continue without it. Until the owner says it is back: nothing touches the Vita (no run, FTP, check or ping), no job waits to start a run. Hardware A/Bs are queued with build, script and SHA-1; the issue says what is unmeasured; no speed gain is recorded as proven and no speed option goes on by default without a hardware run. Once it is back, each run needs the owner yes in the coordinator session."
   ],
   "attempts": {
     "161": 1,
@@ -896,3 +969,13 @@ continue.
 - 2026-12-20T19:10Z merged #225 (D322, walk lookups without dividing; vc.div -67..-95%), closed. No workers running.
 - 2026-12-20T19:20Z started #259 attempt 2 (prepare the hardware A/B of #225: base 3cbbb8a vs d561282; Files = its run folder) and #335 (OpenPete interpolation bugs; reproduce first, then narrow Files). Running: #259, #335.
 - 2026-12-20T19:30Z owner: stop. Stopped workers #259 (A/B prep: VPKs built in runs/vita/issue-259-2, script not finished) and #335 (stage 1 diagnostic uncommitted in its worktree); branches and worktrees kept; loop ended. Installed develop aeb666f's eboot on the Vita (read back identical).
+- 2026-12-22T13:33Z owner: resume for OpenPete's solutions. Filed #352 (audit of its older Spyro 1 fixes). #336 and #340 split into a first stage with no shared files. Running: #335 (continued), #336 (class the cases), #340 (design), #352. #259's worker entry dropped, branch and VPKs kept. tyscorp's comment on #336: OpenPete's sunken-moby fix is expensive; the worker prices it.
+- 2026-12-22T14:03Z #335 stage 1: letterbox bars are a port bug (bars step at 30 Hz in the in-between frames); moby colours, distant fog, HUD eggs absent here. Files narrowed, fix running. #336, #340, #352 running.
+- 2026-12-22T14:12Z Vita unavailable (owner, relayed): continue on host, Vita3K and PCSX-Redux only; no job was waiting on it. Hardware queue corrected: #271 (D302), #315 (D303), #272 (D321) were already run; queued now: #288 sleep/wake (hw-suspend-288.sh, VPK cc95523a) and #259's A/B of #225 (script 9622a736). Waiting on the owner's hands or files too: #328, #341, #343.
+- 2026-12-22T14:40Z #352 reported: 17 older OpenPete fixes classed (4 shared, 1 original, 10 absent, 2 not seen) plus one bug of ours (line sparks). Filed #353 (four in-between-frame bugs, after #335) and #354 (low-poly-only faces, after #340). Gate running; D323 claimed. #335 in checks, #336 redoing GPU shots as window grabs, #340 design.
+- 2026-12-22T14:45Z #340 design reported (docs/terrain-gpu.md: the OT slot as depth; trial recommended), gate queued behind #352's. Filed the trial as #355-#360; #340 keeps the verdict; #329, #347, #348, #351 now depend on #340; #259 labelled needs-owner. Started #355; #356 when a slot frees.
+- 2026-12-22T15:20Z #336 stage 1: one port bug (mobys very close to the camera, wobble fix on: faces picked at the GTE's capped place, drawn at the exact one); sunk mobys, double-sided walls, atlas bleed, Sparx order absent. Files widened, fix running. Filed #361 (tex_filter seams), #362 (wrong textures for one frame after a camera jump), both p3. Finding: the Vita3K picture gate compares the CPU replay, not the GPU's picture; GPU-side changes need CAPTURE=1 window grabs. #352's gate is in its test run, #340's behind it.
+- 2026-12-22T15:23Z merged #352 (D323, audit), closed. Host tests now run -j3 (57 tests, each with its own folder). Started #356. Running: #335, #336, #355, #356; #340's design in its gate.
+- 2026-12-22T16:11Z stopped my own gate of #340's design (no attempt counted): it held build.lock 85 min while waiting for kh1's Docker job, with 7 builds behind it. Rerun it when the queue is short. Kit lesson: the gate should not hold the build lock while it waits for the test slot or Docker.
+- 2026-12-22T16:35Z Mac at 3% battery, discharging; told #335 and #355 to commit and stop their own heavy jobs. #336 (037edfe) and #356 (f64f3e1) are committed, their checks queued. On power: resume all four, then rerun #340's gate.
+- 2026-12-22T21:00Z on AC again after sleeping 17:40-22:00 local (no reboot); resumed #335 and #355; #336 and #356 have live jobs. #340's gate still to rerun when the queue is short.
