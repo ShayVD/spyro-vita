@@ -1154,6 +1154,8 @@ static void draws_flush(void) {
   s_nheld = 0;
 }
 
+extern int g_native_draw; /* native_draw.c, D82 */
+
 static int depth_init(void) {
   const char *const e = getenv("SPYRO_TERRAIN_GPU"); /* the trial's switch: 2 or 3 */
   if (!e || !psx_terrain_gpu(atoi(e)))
@@ -1163,6 +1165,8 @@ static int depth_init(void) {
   if (!s_depth_func || !s_depth_mask)
     return -1;
   s_depth_func(GL_LEQUAL);
+  if (!g_native_draw)
+    g_native_draw = 1; /* the slots go to the walk with the records' mode; before nd_init */
   host_log("gpu: terrain_gpu=%d (#355)", g_terrain_gpu);
   return 0;
 }
