@@ -175,11 +175,17 @@ int main(int argc, char **argv) {
   PsxGpuWalk *const w = psx_gpu_game_walk();
   PsxTerrainStats st;
   int mode, i, expect[2] = {0, 0};
-  void *mem = NULL;
+  /* in the image, for the offset model (p32.h) */
+  static char block[(2u << 24) + PSX_RAM_SIZE];
+  void *mem = block;
   u32 *ot;
-  if (posix_memalign(&mem, 1u << 24, PSX_RAM_SIZE))
-    return 2;
-  memset(mem, 0, PSX_RAM_SIZE);
+  while ((uintptr_t)mem & 0xFF)
+    mem = (char *)mem + 1;
+#if SPYRO_NATIVE_MEM /* the packets on both sides of where 24-bit links wrap */
+  mem = (char *)mem + ((0xEB0000u - (u32)(uintptr_t)P32_ENC(mem)) & 0xFFFF00u);
+#else
+  mem = (char *)mem + (-(uintptr_t)mem & 0xFFFFFFu);
+#endif
   g_psx_arena_base = (uintptr_t)mem;
   *(u32 *)PSX_OT_TERMINATOR = 0xFFFFFF;
   ot = (u32 *)((char *)mem + 0x100000);

@@ -46,6 +46,7 @@
 #define NATIVE_DRAW_H
 
 #include "mips2c_rt.h"
+#include "psx_mem.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -446,7 +447,9 @@ enum { ND_WALK_SLOTS = 8, OT_SLOTS_MAX = 2048 };
 typedef struct {
   int linked;       /* its list is linked: the next one starts it again */
   int bad;          /* terrain in two places: the list is drawn as with 0 */
-  u32 lo, hi;       /* the terrain's packets, 24-bit links: [lo, hi) */
+  u32 lo, hi;       /* the terrain's packets: [lo, hi), from the game's
+                       memory on (MEM_OT_OFS: links can wrap in their 24
+                       bits where that isn't 16 MB-aligned) */
   u32 hud;          /* the HUD chain's first, if has_hud */
   int has_hud, n;   /* buckets that aren't empty */
   struct {
@@ -478,8 +481,8 @@ static inline void ot_slots_terrain_end(u32 from, u32 to) {
     t->linked = t->bad = 0, t->lo = t->hi = 0;
   if (from == to)
     return;
-  from &= 0xFFFFFFu;
-  to &= 0xFFFFFFu;
+  from = (u32)MEM_OT_OFS(from);
+  to = (u32)MEM_OT_OFS(to);
   if (from > to || (t->lo != t->hi && t->hi != from))
     t->bad = 1;
   else if (t->lo == t->hi)

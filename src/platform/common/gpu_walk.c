@@ -731,7 +731,8 @@ static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
  * from nv on (split ns was the last before it) */
 static void keys_packet(Keys *k, PsxGpuWalk *w, uint32_t link, int nv, int ns) {
   const OtSlots *const t = k->t;
-  const int terrain = link >= t->lo && link < t->hi, before = link < t->lo;
+  const uint32_t at = (uint32_t)MEM_OT_OFS(link);
+  const int terrain = at >= t->lo && at < t->hi, before = at < t->lo;
   unsigned rank = 0;
   if (k->next < t->n && t->b[k->next].head == link)
     k->slot = (int)t->b[k->next++].slot, k->terrain = k->after = 0;
