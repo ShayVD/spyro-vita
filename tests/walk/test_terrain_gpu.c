@@ -181,8 +181,8 @@ int main(int argc, char **argv) {
   u32 *ot;
   while ((uintptr_t)mem & 0xFF)
     mem = (char *)mem + 1;
-#if SPYRO_NATIVE_MEM /* the packets on both sides of where 24-bit links wrap */
-  mem = (char *)mem + ((0xEB0000u - (u32)(uintptr_t)P32_ENC(mem)) & 0xFFFF00u);
+#if SPYRO_NATIVE_MEM /* every list starts 512 bytes before 24-bit links wrap */
+  mem = (char *)mem + ((0xEDFE00u - (u32)(uintptr_t)P32_ENC(mem)) & 0xFFFF00u);
 #else
   mem = (char *)mem + (-(uintptr_t)mem & 0xFFFFFFu);
 #endif
@@ -207,7 +207,7 @@ int main(int argc, char **argv) {
       const int world = i % 32 != 31, terrain = world && i % 8 != 7;
       int n;
       void *head;
-      s_fp = (u32 *)((char *)mem + 0x120000 + (i & 1) * 0x40000);
+      s_fp = (u32 *)((char *)mem + 0x120000);
       if (world)
         objects((int)rnd(12), slots);
       if (terrain) {
