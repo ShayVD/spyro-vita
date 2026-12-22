@@ -48,6 +48,7 @@
 #include "mips2c_rt.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #define AT32_ND(a) (*(u32 *)P32_DEC((uintptr_t)(u32)P32_ENC(a)))
 #define ADDR_ND(sym) ((u32)(uintptr_t)P32_ENC(sym))
@@ -430,6 +431,61 @@ static inline __attribute__((always_inline)) void nd_chain(NdChain *c, int kind,
 static inline __attribute__((always_inline)) void nd_chain_rec(NdChain *c, u32 *r, u32 prim) {
   if (!nd_commit(r, c->tail, prim))
     nd_chain_link(c, prim);
+}
+
+/* terrain_gpu=2 and 3 (#355, docs/terrain-gpu.md): what the walk needs to
+ * give the list's triangles a depth. Per list, filled only when the mode is
+ * on: the 24-bit link of each bucket's first packet with the bucket's slot,
+ * in the walk's order (func_80016784), the HUD chain's first packet, and
+ * the primitive space the environment renderer took (EnvDraw), whose
+ * packets are the terrain's. The game's two tables take turns per list as
+ * the record pools do; the presenter has its own. The table goes to the
+ * walk with the list: its number in the records' mode, from bit
+ * ND_WALK_SLOTS up (0: none). */
+enum { ND_WALK_SLOTS = 8, OT_SLOTS_MAX = 2048 };
+typedef struct {
+  int linked;       /* its list is linked: the next one starts it again */
+  int bad;          /* terrain in two places: the list is drawn as with 0 */
+  u32 lo, hi;       /* the terrain's packets, 24-bit links: [lo, hi) */
+  u32 hud;          /* the HUD chain's first, if has_hud */
+  int has_hud, n;   /* buckets that aren't empty */
+  struct {
+    u32 head, slot;
+  } b[OT_SLOTS_MAX];
+} OtSlots;
+/* NULL with terrain_gpu 0 or 1 (gpu_walk.c psx_terrain_gpu) */
+extern OtSlots *g_ot_slots[2], *g_pres_ot_slots;
+extern int g_ot_slots_cur;
+#ifdef RENDER_PRES
+#define OT_SLOTS_NOW() g_pres_ot_slots
+#else
+#define OT_SLOTS_NOW() g_ot_slots[g_ot_slots_cur]
+#endif
+
+/* EnvDraw's start and end: no terrain record joins another renderer's
+ * marker, nor another's a terrain marker, so a packet is all terrain or
+ * none. The end gives the primitive space it took. */
+static inline void ot_slots_terrain_begin(void) {
+  if (OT_SLOTS_NOW())
+    memset(g_nd_side, 0, sizeof(NdSide) * ND_SIDE_N);
+}
+static inline void ot_slots_terrain_end(u32 from, u32 to) {
+  OtSlots *const t = OT_SLOTS_NOW();
+  if (!t)
+    return;
+  memset(g_nd_side, 0, sizeof(NdSide) * ND_SIDE_N);
+  if (t->linked)
+    t->linked = t->bad = 0, t->lo = t->hi = 0;
+  if (from == to)
+    return;
+  from &= 0xFFFFFFu;
+  to &= 0xFFFFFFu;
+  if (from > to || (t->lo != t->hi && t->hi != from))
+    t->bad = 1;
+  else if (t->lo == t->hi)
+    t->lo = from, t->hi = to;
+  else
+    t->hi = to;
 }
 
 /* A GT3 the code chains by hand (env's last list): its record, and a marker

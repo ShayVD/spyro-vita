@@ -247,6 +247,15 @@
  *                       rect anyway; the same pixels). 1: the fills only.
  *                       3: 2's audit, poison where 2 writes nothing (a
  *                       picture that differs shows a reader; diagnostic)
+ *       terrain_gpu=2   with gpu=1 and native_draw 1 or 2: the opaque terrain
+ *                       drawn first with a depth, then the rest of the walk
+ *                       in its order, testing it (#355, docs/terrain-gpu.md;
+ *                       the trial of terrain on the GPU). 2: the depth is the
+ *                       triangle's place in the walk (the same picture). 3:
+ *                       its ordering-table slot, what drew before the terrain
+ *                       a slot farther (differs only where two terrain faces
+ *                       share a slot). Diagnostic: draws nothing faster
+ *                       (default 0; not in the options menu)
  *       parse_core=3    that thread on core 3, the system's, if the start-up
  *                       check ("cores" line) found a thread of ours may run
  *                       there; else core 1 (default 1; D71)
@@ -464,6 +473,8 @@ extern int g_nd_fast;     /* D92 */
 extern int g_nd_ab; /* D91 */
 extern int g_nd_direct; /* D99 */
 extern int g_gpu_clear; /* gpu_soft.c, D111 */
+int psx_terrain_gpu(int mode); /* gpu_walk.c (#355) */
+static int s_terrain_gpu;      /* terrain_gpu= (#355): 0, 2 or 3 */
 extern int g_vita_pres_prio; /* pres_thread.c, pres_prio= (#195) */
 static int s_vc_lazy = 0;    /* vc_lazy= (#195): psx_vcache_set_lazy (#193); off since #198 */
 static int s_vc_lazy_logic = 1; /* vc_lazy_logic= (#196): psx_vcache_set_lazy_logic (D188) */
@@ -723,6 +734,8 @@ static void read_config(void) {
       g_vita_opts.gpu_parts = atoi(v);
     else if (!strcmp(line, "gpu_clear"))
       g_gpu_clear = atoi(v);
+    else if (!strcmp(line, "terrain_gpu")) /* #355: 0, 2 or 3 */
+      s_terrain_gpu = atoi(v);
     else if (!strcmp(line, "parse_thread"))
       g_vita_opts.parse_thread = atoi(v);
     else if (!strcmp(line, "native_draw"))
@@ -1227,6 +1240,11 @@ int main(int argc, char **argv) {
       vita_log("cd: no worker thread for cd_native=1: the sector reads as before");
     }
   }
+  if (s_terrain_gpu) /* before the shaders and the first list */
+    vita_log("terrain_gpu=%d: %s (#355)", s_terrain_gpu,
+             psx_terrain_gpu(s_terrain_gpu) ? "the opaque terrain first, with a depth from its "
+                                              "place in the OT walk (2) or its OT slot (3)"
+                                            : "not a mode: off");
   if (vita_video_init() != 0) {
     /* once vitaGL has the display, SDL's renderer can't take it */
     vita_log("video: renderer set-up failed%s", g_vita_gpu ? " (try gpu=0 in config.txt)" : "");

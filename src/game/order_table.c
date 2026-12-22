@@ -5,19 +5,22 @@
  * 0xFFFFFF terminator; OT links can only reach the game's memory block, so
  * the port keeps its copy there (port.c; psx_arena.h PSX_OT_TERMINATOR:
  * at its PS1 address in the arena, in the native build's block). */
+#include "native_draw.h" /* u32; terrain_gpu's slots (#355) */
 #include "present.h"
 #include "psx_arena.h"
 
 #include <stdint.h>
-
-typedef uint32_t u32;
 
 extern P32F(u32 *) g_WorldOT;
 extern P32F(u32 *) g_HudOT;
 
 #define OT_TERMINATOR ((u32 *)PSX_OT_TERMINATOR)
 
-void nd_list_linked(void); /* native_draw.c: the records so far are this list's */
+#ifdef PRES_DRAW
+extern int g_pres_walk_nd; /* pres_draw.c: the records' mode of the presenter's list */
+#else
+extern int g_psx_walk_nd; /* walk.c: ... of the game's */
+#endif
 
 #if SPYRO_MEM_AUDIT
 #include "psx_mem.h"
@@ -43,13 +46,58 @@ static void link24(u32 *from, void *to) {
   p[2] = (unsigned char)(a >> 16);
 }
 
+/* terrain_gpu=2 and 3 (#355): the table of the list being linked (native_draw.h),
+ * started, a bucket's first packet noted, and handed to the walk with the
+ * records' mode nd_list_linked has just set; it needs native_draw's. */
+static OtSlots *slots_begin(void) {
+  OtSlots *const t = OT_SLOTS_NOW();
+  if (!t)
+    return NULL;
+  if (t->linked) /* no terrain since the last list */
+    t->bad = 0, t->lo = t->hi = 0;
+  t->linked = 1;
+  t->n = t->has_hud = 0;
+  return t;
+}
+
+static inline void slots_note(OtSlots *t, u32 head, u32 slot) {
+  if (!t)
+    return;
+  if (t->n == OT_SLOTS_MAX) {
+    t->bad = 1;
+    return;
+  }
+  t->b[t->n].head = head & 0xFFFFFFu;
+  t->b[t->n++].slot = slot;
+}
+
+static inline void slots_hud(OtSlots *t, u32 head) {
+  if (t)
+    t->has_hud = 1, t->hud = head & 0xFFFFFFu;
+}
+
+static void slots_end(OtSlots *t) {
+  if (!t)
+    return;
+#ifdef PRES_DRAW
+  if (g_pres_walk_nd)
+    g_pres_walk_nd |= 3 << ND_WALK_SLOTS;
+#else
+  if (g_psx_walk_nd)
+    g_psx_walk_nd |= (g_ot_slots_cur + 1) << ND_WALK_SLOTS;
+  g_ot_slots_cur ^= 1;
+#endif
+}
+
 /* func_80016784: link the OT's buckets (highest first), then the HUD OT,
  * then the terminator; clears every bucket. Returns the head for DrawOTag. */
 void *func_80016784(int size) {
   u32 *base = P32_GET(g_WorldOT), *at = base + size * 2, *hud = P32_GET(g_HudOT);
   u32 *tail, *head, *next;
+  OtSlots *ts;
 
   nd_list_linked();
+  ts = slots_begin();
   for (;;) {
     if (at == base) {
       /* World OT empty: draw the HUD OT alone. */
@@ -58,6 +106,8 @@ void *func_80016784(int size) {
       hud[0] = 0;
       if (!tail)
         return OT_TERMINATOR;
+      slots_hud(ts, hud[1]);
+      slots_end(ts);
       hud[1] = 0;
       link24(tail, OT_TERMINATOR);
       return audit_list(head);
@@ -68,6 +118,7 @@ void *func_80016784(int size) {
       break;
   }
   head = (u32 *)P32_DEC((uintptr_t)at[1]);
+  slots_note(ts, at[1], (u32)(at - base) / 2);
   at[0] = 0;
   at[1] = 0;
   while (at != base) {
@@ -75,18 +126,21 @@ void *func_80016784(int size) {
     at -= 2;
     if (!next)
       continue;
+    slots_note(ts, at[1], (u32)(at - base) / 2);
     link24(tail, next);
     tail = (u32 *)P32_DEC((uintptr_t)at[0]);
     at[1] = 0;
     at[0] = 0;
   }
   if (hud[1]) {
+    slots_hud(ts, hud[1]);
     link24(tail, (void *)P32_DEC((uintptr_t)hud[1]));
     tail = (u32 *)P32_DEC((uintptr_t)hud[0]);
     hud[1] = 0;
     hud[0] = 0;
   }
   link24(tail, OT_TERMINATOR);
+  slots_end(ts);
   return audit_list(head);
 }
 

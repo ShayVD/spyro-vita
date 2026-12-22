@@ -196,6 +196,9 @@ static int s_clip_x0, s_clip_y0, s_clip_x1, s_clip_y1; /* VRAM, exclusive end */
 static int s_texmode = P_UNTEX; /* P_UNTEX..P_T16, or -1: not drawn */
 static BlendMode s_blend;
 static GLuint s_bound_fbo = (GLuint)-1;
+/* terrain_gpu=2, 3 (#355): the bound target's depth buffer holds nothing
+ * but this vertex buffer's terrain (s_dok), or nothing at all (s_dclean) */
+static int s_dok, s_dclean;
 static unsigned s_gen, s_use;
 
 /* ---- GL state shadow (issue #169, D171) ----
@@ -504,6 +507,11 @@ static struct {
   unsigned ctkind;          /* ... triangles whose kind differs */
 } s_dst;
 
+/* terrain_gpu=2, 3 (#355): the parts drawn in two passes, their runs of one
+ * state, depth clears of their own, indices sent */
+static struct {
+  unsigned parts, runs, clears, idx;
+} s_dst3;
 /* Whether the walk may leave a list direct (native_draw.c reads it when the
  * list is linked): the lean vertex in gpu_fused's one pass. Set where the
  * options change, which the game thread waits for (gpu_thread.c's sync). */
@@ -721,6 +729,7 @@ static void swap(void) {
   vglSwapBuffers(GL_FALSE);
   vita_gpu_meter_display(0);
   gs_forget(); /* vitaGL's own work at the swap (D171) */
+  s_dok = s_dclean = 0;
   enc_present();
 }
 
@@ -733,6 +742,19 @@ static void swap(void) {
 #define GLSL_MD                                                                \
   "float md(float qv, float qn, float qinv) { return qv - qn * floor(qv * qinv); }\n"
 
+/* terrain_gpu=2, 3 (#355) compiles the primitives' vertex shaders with
+ * DEPTH: the depth is the triangle's key (psx_gpu.h PSX_KEY_OF: the dither
+ * byte, then a), 1 - key / 65536, the same over the whole triangle whatever
+ * its w. Without it, 0 as before, and nothing tests it. */
+#define VS_DEPTH                                                               \
+  "#ifdef DEPTH\n"                                                             \
+  "  float qz = 1.0 - (a_tex.w * 256.0 + floor(a_col.w * 255.0 + 0.5)) * (1.0 / 65536.0);\n" \
+  "#else\n"                                                                    \
+  "  const float qz = 0.0;\n"                                                  \
+  "#endif\n"
+static const char k_vs_depth_def[] = "#define DEPTH 1\n";
+static const char k_vs_lean_depth_def[] = "#define LEAN 1\n#define DEPTH 1\n";
+
 static const char k_vs_prim[] =
     "attribute vec4 a_pos;\n" /* x, y, tpage, clut (shorts) */
     "attribute vec4 a_tex;\n" /* u, v, bright, dither (bytes) */
@@ -743,7 +765,8 @@ static const char k_vs_prim[] =
     "varying vec4 v_pc;\n"    /* page x, y; clut x, y (VRAM words) */
     GLSL_MD
     "void main() {\n"
-    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, 0.0, 1.0);\n"
+    VS_DEPTH
+    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, qz, 1.0);\n"
     "  v_uv = a_tex.xy;\n"
     "  v_col = a_col;\n"
     "  float qpage = md(a_pos.z, 65536.0, 1.0 / 65536.0);\n"
@@ -777,11 +800,12 @@ static const char k_vs_prim_x[] =
     "varying vec2 v_off;\n"
     GLSL_MD
     "void main() {\n"
+    VS_DEPTH
     "#ifdef LEAN\n"
-    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, 0.0, 1.0);\n"
+    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, qz, 1.0);\n"
     "#else\n"
     "  vec2 qxy = a_pos.xy + a_qw.xy;\n"
-    "  gl_Position = vec4(((qxy + u_xf.xy) * u_xf.zw - 1.0) * a_qw.z, 0.0, a_qw.z);\n"
+    "  gl_Position = vec4(((qxy + u_xf.xy) * u_xf.zw - 1.0) * a_qw.z, qz * a_qw.z, a_qw.z);\n"
     "#endif\n"
     "  v_uv = a_tex.xy;\n"
     "  v_filt = a_flags;\n"
@@ -1368,7 +1392,7 @@ static int link(Prog *p, const char *const *vs, int nvs, const char *const *fs, 
     if (vs[nvs - 1] == k_vs_prim_x) {
       b[nb++] = (Bind){3, "a_box"};
       b[nb++] = (Bind){4, "a_offd"};
-      if (nvs == 1)
+      if (vs[0] != k_vs_lean_def && vs[0] != k_vs_lean_depth_def)
         b[nb++] = (Bind){5, "a_qw"};
       b[nb++] = (Bind){6, "a_flags"};
     }
@@ -1435,8 +1459,12 @@ static int variant_of(int filter, int cache, int xmode) {
 static int build_variant(int v) {
   static const char *const fmt_def[3] = {"#define FMT 0\n", "#define FMT 1\n", "#define FMT 2\n"};
   static const char *const filt_def[3] = {"", "#define FILTER 1\n", "#define FILTER 2\n"};
-  const char *vs[2] = {v == V_PLAIN ? k_vs_prim : k_vs_prim_x, k_vs_prim_x};
-  int nvs = v != V_PLAIN && s_vprog == s_vprog_l ? 2 : 1;
+  const char *const body = v == V_PLAIN ? k_vs_prim : k_vs_prim_x;
+  const int lean = v != V_PLAIN && s_vprog == s_vprog_l;
+  const char *const def = lean ? g_terrain_gpu ? k_vs_lean_depth_def : k_vs_lean_def
+                               : g_terrain_gpu ? k_vs_depth_def : NULL;
+  const char *vs[2] = {def ? def : body, body};
+  int nvs = def ? 2 : 1;
   const char *fs[4];
   /* FILTER 1 in k_fs_filt_body is 3-point, 2 bilinear */
   int i, filter = v == V_F3 ? 1 : v == V_FB ? 2 : 0;
@@ -1444,8 +1472,6 @@ static int build_variant(int v) {
   if (v == V_AU) { /* one program (D74) */
     if (s_vprog[v][P_T16].prog)
       return 0;
-    if (nvs == 2)
-      vs[0] = k_vs_lean_def;
     fs[0] = fmt_def[2];
     fs[1] = k_fs_prim_head;
     fs[2] = k_fs_atlas_uber_body;
@@ -1460,8 +1486,6 @@ static int build_variant(int v) {
                 (v != V_AO && (g_vita_opts.gpu_uber || g_vita_opts.gpu_bench) &&
                  build_variant(V_AU))))
     return -1;
-  if (nvs == 2)
-    vs[0] = k_vs_lean_def;
   fs[0] = k_fs_prim_head;
   fs[1] = k_fs_untex;
   if (link(&s_vprog[v][P_UNTEX], vs, nvs, fs, 2, 0, "untextured"))
@@ -1557,6 +1581,7 @@ static void fill_buffer(void);
 
 static void bind_fbo(GLuint fbo) {
   if (s_bound_fbo != fbo) {
+    s_dok = s_dclean = 0; /* a new scene: the depth isn't kept (#355) */
     if (g_vita_opts.gpu_fill)
       fill_end();
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -2514,6 +2539,7 @@ static Target *target_for(int x, int y, int w, int h) {
   }
   glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
   s_bound_fbo = t->fbo;
+  s_dok = s_dclean = 0;
   t->used = ++s_use;
   set_tscale(t, dynres_scale());
   vita_log("gpu: target %d: VRAM %d,%d %dx%d -> %dx%d (%s)", s_ntargets - 1, t->x, t->y, t->w,
@@ -3027,6 +3053,20 @@ static void vertices_in(const GrVertex *vertices, const VCacheVert *side, int co
   vbo_count(t0, (size_t)count * sizeof *vertices);
 }
 
+/* terrain_gpu=2, 3 (#355): per triangle, whether it is opaque terrain by its
+ * key (kept: the vertices are the walk's, refilled later) */
+static uint8_t s_tterr[MAX_VERTEX_BUFFER_SIZE / 3 + 1];
+static int s_nterr;
+
+static void terrain_in(const GrVertex *v, int count) {
+  int i;
+  s_nterr = 0;
+  for (i = 0; i + 3 <= count; i += 3)
+    s_nterr += s_tterr[i / 3] = PSX_KEY_TERRAIN(&v[i]);
+  if (!s_dclean) /* the depths there are the last vertex buffer's */
+    s_dok = 0;
+}
+
 void gl_vertices(const GrVertex *vertices, const VCacheVert *side, int count,
                  const uint32_t *dr, int ndr) {
   uint64_t t0 = 0, t1;
@@ -3039,6 +3079,8 @@ void gl_vertices(const GrVertex *vertices, const VCacheVert *side, int count,
     s_fmode = g_vita_opts.gpu_fused != 0;
   }
   vertices_in(vertices, side, count, dr, ndr);
+  if (g_terrain_gpu)
+    terrain_in(vertices, s_nverts);
   if (t0) {
     s_fab.bufs[s_fmode]++;
     s_fab.vert_us[s_fmode] += now_us() - t0;
@@ -3305,9 +3347,64 @@ static const Prog *prog_of(int t, float sel) {
          : plain ? &s_vprog[V_AO][fmt] : &s_vprog[f ? V_A0 : V_X0][fmt];
 }
 
+/* terrain_gpu=2, 3 (#355): the triangles deferred_issue draws now, by their
+ * place in the vertex buffer, in order; their indices */
+static uint16_t s_dtri[MAX_VERTEX_BUFFER_SIZE / 3 + 1];
+static uint16_t s_didx[MAX_VERTEX_BUFFER_SIZE];
+static int s_ndtri; /* 0: draw() draws its range */
+
+static void draw_indexed(int from, int to) {
+  int i, n = 0;
+  for (i = from; i < to; i++) {
+    const int v = s_dtri[i] * 3;
+    s_didx[n++] = (uint16_t)v;
+    s_didx[n++] = (uint16_t)(v + 1);
+    s_didx[n++] = (uint16_t)(v + 2);
+  }
+  /* vitaGL copies them into the frame's own memory (no buffer bound) */
+  glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, s_didx);
+  vita_pc(VPC_GL_DRAWS, 1);
+  vita_pc(VPC_GL_TRIS, (unsigned)(to - from));
+  s_st.gl_draws++;
+  s_dst3.idx += (unsigned)n;
+}
+
+/* draw() for the triangles in s_dtri: runs with the same program */
+static void draw_list(float scale, float alpha, float sel) {
+  const Prog *p = &s_prog[s_texmode];
+  int i, e;
+  if (!(s_filter || s_cache) || s_texmode == P_UNTEX) {
+    gs_uniform3f(p->semi, scale, alpha, sel);
+    draw_indexed(0, s_ndtri);
+    return;
+  }
+  for (i = 0; i < s_ndtri; i = e) {
+    const int t = s_dtri[i], f = s_tkind[t];
+    const int hw = f == 2 && s_filter == 1 && s_blend == BM_NONE;
+    p = prog_of(t, sel);
+    for (e = i + 1; e < s_ndtri && prog_of(s_dtri[e], sel) == p; e++)
+      ;
+    if (f && s_alin[s_acur] != hw) {
+      gs_active(1);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, hw ? GL_LINEAR : GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, hw ? GL_LINEAR : GL_NEAREST);
+      gs_active(0);
+      s_alin[s_acur] = hw;
+    }
+    gs_use_program(p->prog);
+    gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
+    gs_uniform3f(p->semi, scale, alpha, sel);
+    draw_indexed(i, e);
+  }
+}
+
 static void draw(int start, int n, float scale, float alpha, float sel) {
   const Prog *p = &s_prog[s_texmode];
   int t, end;
+  if (s_ndtri) {
+    draw_list(scale, alpha, sel);
+    return;
+  }
   if (!(s_filter || s_cache) || s_texmode == P_UNTEX) {
     if (g_vita_opts.gpu_fill)
       fill_run(s_blend != BM_NONE && sel != 1 ? FK_BLEND
@@ -3500,14 +3597,98 @@ static void batch_issue(const Batch *b) {
   memcpy(s_xf, xf, sizeof s_xf);
 }
 
+/* terrain_gpu=2, 3 (#355): the batches not sent yet, all on one target and
+ * from one vertex buffer; the last one is s_batch, which can still grow.
+ * What is sent together stands alone: a later part's keys are all nearer
+ * than an earlier's, so depths lost between two (a new scene) aren't
+ * missed. */
+enum { MAX_DEFERRED = 1024 };
+static Batch s_def[MAX_DEFERRED];
+static int s_ndef;
+
+/* a and b draw with the same state, so one's triangles can follow the
+ * other's (gpu_join's rule; neither need be next to the other) */
+static int batch_same(const Batch *a, const Batch *b) {
+  return a->t == b->t && a->x0 == b->x0 && a->y0 == b->y0 && a->x1 == b->x1 && a->y1 == b->y1 &&
+         a->ox == b->ox && a->oy == b->oy && a->blend == b->blend &&
+         (a->blend != BM_SUBTRACT || (a->texmode == P_UNTEX && b->texmode == P_UNTEX)) &&
+         (a->texmode == b->texmode || s_filter || s_cache);
+}
+
+/* one pass over the deferred batches: the opaque terrain (terrain 1), or
+ * everything else, each run of batches with one state in one go */
+static void deferred_pass(int terrain) {
+  int i, j, t;
+  for (i = 0; i < s_ndef; i = j) {
+    Batch b = s_def[i];
+    s_ndtri = 0;
+    for (j = i; j < s_ndef; j++) {
+      const Batch *const d = &s_def[j];
+      const int opaque = d->blend == BM_NONE;
+      if (terrain && !opaque)
+        continue; /* between two opaque runs: drawn in the other pass */
+      if (j > i && s_ndtri && !batch_same(&b, d))
+        break;
+      if (!s_ndtri)
+        b = *d;
+      for (t = d->start / 3; t < (d->start + d->n) / 3; t++)
+        if ((opaque && s_tterr[t]) == terrain)
+          s_dtri[s_ndtri++] = (uint16_t)t;
+      if (b.texmode == P_UNTEX)
+        b.texmode = d->texmode;
+    }
+    if (s_ndtri)
+      batch_issue(&b);
+    s_dst3.runs += s_ndtri > 0;
+  }
+  s_ndtri = 0;
+}
+
+static void deferred_issue(void) {
+  int i, t, terrain = 0;
+  if (s_nterr)
+    for (i = 0; i < s_ndef && !terrain; i++)
+      if (s_def[i].blend == BM_NONE)
+        for (t = s_def[i].start / 3; t < (s_def[i].start + s_def[i].n) / 3 && !terrain; t++)
+          terrain = s_tterr[t];
+  if (!terrain) { /* no depth needed: as with 0 */
+    for (i = 0; i < s_ndef; i++)
+      batch_issue(&s_def[i]);
+    s_ndef = 0;
+    return;
+  }
+  s_dst3.parts++;
+  bind_fbo(s_def[0].t->fbo);
+  if (!s_dok) {
+    glDisable(GL_SCISSOR_TEST);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    s_dst3.clears++;
+  }
+  s_dok = 1;
+  s_dclean = 0;
+  glEnable(GL_DEPTH_TEST);
+  deferred_pass(1);
+  glDepthMask(GL_FALSE);
+  deferred_pass(0);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_DEPTH_TEST);
+  s_ndef = 0;
+}
+
 static void batch_flush(void) {
   Batch b = s_batch;
   uint64_t t0;
-  if (!b.n)
+  if (!b.n && !s_ndef)
     return;
   s_batch.n = 0;
   t0 = g_vita_opts.gpu_parts || g_vita_opts.gpu_fused == 2 ? now_us() : 0;
-  batch_issue(&b);
+  if (g_terrain_gpu) {
+    if (b.n)
+      s_def[s_ndef++] = b;
+    deferred_issue();
+  } else {
+    batch_issue(&b);
+  }
   if (!t0)
     return;
   t0 = now_us() - t0;
@@ -3599,13 +3780,18 @@ static void draw_triangles(int start_vertex, int triangles) {
       if (s_batch.texmode == P_UNTEX)
         s_batch.texmode = s_texmode;
     } else {
-      batch_flush();
+      if (g_terrain_gpu && s_batch.n && s_batch.t == t && s_ndef < MAX_DEFERRED - 1) {
+        s_def[s_ndef++] = s_batch; /* kept for its two passes (#355) */
+        s_batch.n = 0;
+      } else {
+        batch_flush();
+      }
       s_batch.t = t, s_batch.x0 = x0, s_batch.y0 = y0, s_batch.x1 = x1, s_batch.y1 = y1;
       s_batch.ox = s_org_x, s_batch.oy = s_org_y, s_batch.blend = s_blend;
       s_batch.texmode = s_texmode, s_batch.start = start_vertex, s_batch.n = n;
       memcpy(s_batch.xf, xf, sizeof xf);
     }
-    if (!g_vita_opts.gpu_join)
+    if (!g_vita_opts.gpu_join && !g_terrain_gpu)
       batch_flush();
   }
   t0 = parts_us();
@@ -3765,7 +3951,12 @@ static void clear_targets(int x, int y, int w, int h) {
     glClearColor(s_clear_rgb[0], s_clear_rgb[1], s_clear_rgb[2], 1.0f);
     glEnable(GL_SCISSOR_TEST);
     glScissor(sx0, sy0, sx1 - sx0, sy1 - sy0);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (g_terrain_gpu && whole) { /* the depth with it (#355) */
+      glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+      s_dok = s_dclean = 1;
+    } else {
+      glClear(GL_COLOR_BUFFER_BIT);
+    }
     clr_part(&s_st.clr_gl_us, &t0);
   }
 }
@@ -4020,6 +4211,10 @@ int gl_gpu_init(void) {
   glGenBuffers(1, &s_vbo_side);
   direct_mode();
   glDisable(GL_DEPTH_TEST);
+  if (g_terrain_gpu) { /* #355; the test only on inside deferred_issue */
+    glDepthFunc(GL_LEQUAL);
+    glClearDepthf(1.0f);
+  }
   glDisable(GL_CULL_FACE);
   glDisable(GL_STENCIL_TEST);
   enc_begin();
@@ -4607,6 +4802,17 @@ void gl_report(int vblank) {
              vblank, g_nd_direct, s_dst.bufs, s_dst.tris, s_dst.conv, s_dst.other, s_dst.cbufs,
              (unsigned long long)s_dst.cverts, (unsigned long long)s_dst.cbad, s_dst.ctkind);
   memset(&s_dst, 0, sizeof s_dst);
+  if (g_terrain_gpu) {
+    PsxTerrainStats k;
+    psx_terrain_stats_take(&k);
+    vita_log("gpu %d: terrain_gpu=%d: %u lists keyed, %u not; triangles: %u opaque terrain, %u "
+             "semi-transparent terrain, %u others; %u packets put in before the terrain, %u on "
+             "the tie rule's other side; %u parts in two passes, %u runs, %u depth clears of "
+             "their own, %u KB of indices (#355)",
+             vblank, g_terrain_gpu, k.lists, k.plain, k.terrain, k.semi, k.other, k.before, k.ties,
+             s_dst3.parts, s_dst3.runs, s_dst3.clears, s_dst3.idx / 512);
+    memset(&s_dst3, 0, sizeof s_dst3);
+  }
   vita_log("gpu %d: %u draws, %u triangles, %u presents, %u VRAM uploads (%u.%02u ms), "
            "%u copies into targets (%u moves between them), %u readbacks (%u replayed; "
            "%u.%02u ms), %d targets at %dx%d; %u untextured subtract draws joined (D92)",
