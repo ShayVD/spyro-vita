@@ -57,18 +57,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "reported": true
     },
     {
-      "issue": 352,
-      "attempt": 1,
-      "agent": "a2f79c948433881a0",
-      "branch": "docs/352-audit-check-our-port-against-openpete-s",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-352",
-      "files": [
-        "docs/openpete-audit.md"
-      ],
-      "started_at": "2026-12-22T13:33Z",
-      "reported": true
-    },
-    {
       "issue": 355,
       "attempt": 1,
       "agent": "a71a94ee05eff4413",
@@ -88,6 +76,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "started_at": "2026-12-22T14:45Z"
+    },
+    {
+      "issue": 356,
+      "attempt": 1,
+      "agent": "aedd25ec8936c496b",
+      "branch": "feat/356-gpu-terrain-step-2-decode-the-level-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-356",
+      "files": [
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/common/psx_terrain.h",
+        "tests/terrain/",
+        "tests/CMakeLists.txt",
+        "CMakeLists.txt"
+      ],
+      "started_at": "2026-12-22T15:23Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -972,3 +975,4 @@ continue.
 - 2026-12-22T14:40Z #352 reported: 17 older OpenPete fixes classed (4 shared, 1 original, 10 absent, 2 not seen) plus one bug of ours (line sparks). Filed #353 (four in-between-frame bugs, after #335) and #354 (low-poly-only faces, after #340). Gate running; D323 claimed. #335 in checks, #336 redoing GPU shots as window grabs, #340 design.
 - 2026-12-22T14:45Z #340 design reported (docs/terrain-gpu.md: the OT slot as depth; trial recommended), gate queued behind #352's. Filed the trial as #355-#360; #340 keeps the verdict; #329, #347, #348, #351 now depend on #340; #259 labelled needs-owner. Started #355; #356 when a slot frees.
 - 2026-12-22T15:20Z #336 stage 1: one port bug (mobys very close to the camera, wobble fix on: faces picked at the GTE's capped place, drawn at the exact one); sunk mobys, double-sided walls, atlas bleed, Sparx order absent. Files widened, fix running. Filed #361 (tex_filter seams), #362 (wrong textures for one frame after a camera jump), both p3. Finding: the Vita3K picture gate compares the CPU replay, not the GPU's picture; GPU-side changes need CAPTURE=1 window grabs. #352's gate is in its test run, #340's behind it.
+- 2026-12-22T15:23Z merged #352 (D323, audit), closed. Host tests now run -j3 (57 tests, each with its own folder). Started #356. Running: #335, #336, #355, #356; #340's design in its gate.
