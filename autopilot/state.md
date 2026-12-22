@@ -17,8 +17,14 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "branch": "fix/335-openpete-fixes-60-fps-interpolation-of",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-335",
       "files": [
-        "src/platform/common/",
-        "docs/translation-log.md"
+        "src/game/present.c",
+        "src/game/present_border.h",
+        "src/game/pres/pres_snap.c",
+        "src/game/pres/pres_draw.h",
+        "tests/pres/CMakeLists.txt",
+        "tests/pres/test_border.c",
+        "docs/translation-log.md",
+        "docs/presentation.md"
       ],
       "started_at": "2026-12-22T13:33Z"
     },
@@ -920,3 +926,4 @@ continue.
 - 2026-12-20T19:20Z started #259 attempt 2 (prepare the hardware A/B of #225: base 3cbbb8a vs d561282; Files = its run folder) and #335 (OpenPete interpolation bugs; reproduce first, then narrow Files). Running: #259, #335.
 - 2026-12-20T19:30Z owner: stop. Stopped workers #259 (A/B prep: VPKs built in runs/vita/issue-259-2, script not finished) and #335 (stage 1 diagnostic uncommitted in its worktree); branches and worktrees kept; loop ended. Installed develop aeb666f's eboot on the Vita (read back identical).
 - 2026-12-22T13:33Z owner: resume for OpenPete's solutions. Filed #352 (audit of its older Spyro 1 fixes). #336 and #340 split into a first stage with no shared files. Running: #335 (continued), #336 (class the cases), #340 (design), #352. #259's worker entry dropped, branch and VPKs kept. tyscorp's comment on #336: OpenPete's sunken-moby fix is expensive; the worker prices it.
+- 2026-12-22T14:03Z #335 stage 1: letterbox bars are a port bug (bars step at 30 Hz in the in-between frames); moby colours, distant fog, HUD eggs absent here. Files narrowed, fix running. #336, #340, #352 running.
