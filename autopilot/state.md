@@ -59,7 +59,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "docs/openpete-audit.md"
       ],
-      "started_at": "2026-12-22T13:33Z"
+      "started_at": "2026-12-22T13:33Z",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -941,3 +942,4 @@ continue.
 - 2026-12-22T13:33Z owner: resume for OpenPete's solutions. Filed #352 (audit of its older Spyro 1 fixes). #336 and #340 split into a first stage with no shared files. Running: #335 (continued), #336 (class the cases), #340 (design), #352. #259's worker entry dropped, branch and VPKs kept. tyscorp's comment on #336: OpenPete's sunken-moby fix is expensive; the worker prices it.
 - 2026-12-22T14:03Z #335 stage 1: letterbox bars are a port bug (bars step at 30 Hz in the in-between frames); moby colours, distant fog, HUD eggs absent here. Files narrowed, fix running. #336, #340, #352 running.
 - 2026-12-22T14:12Z Vita unavailable (owner, relayed): continue on host, Vita3K and PCSX-Redux only; no job was waiting on it. Hardware queue corrected: #271 (D302), #315 (D303), #272 (D321) were already run; queued now: #288 sleep/wake (hw-suspend-288.sh, VPK cc95523a) and #259's A/B of #225 (script 9622a736). Waiting on the owner's hands or files too: #328, #341, #343.
+- 2026-12-22T14:40Z #352 reported: 17 older OpenPete fixes classed (4 shared, 1 original, 10 absent, 2 not seen) plus one bug of ours (line sparks). Filed #353 (four in-between-frame bugs, after #335) and #354 (low-poly-only faces, after #340). Gate running; D323 claimed. #335 in checks, #336 redoing GPU shots as window grabs, #340 design.
