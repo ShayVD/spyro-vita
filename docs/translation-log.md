@@ -789,3 +789,11 @@ No function translated and nothing taken from OpenPete; a trial switch, `terrain
 | Function | Method | Verified by | Known differences |
 |---|---|---|---|
 | `ot_slots_terrain_begin`, `ot_slots_terrain_end` (`src/game/native_draw.h`, called from `EnvDraw`), `slots_begin`, `slots_note`, `slots_hud`, `slots_end` (`src/game/order_table.c`, in `func_80016784`), `walk_keyed`, `keys_begin`, `keys_packet`, `key_verts` (`src/platform/common/gpu_walk.c`) | the port's own: `func_80016784` also notes each filled bucket's slot, and the walk gives each triangle a key from it | `tests/walk` `terrain_gpu`, `terrain_gpu_native` and the mutant: random lists drawn in the walk's order and by the keys. Pictures of mode 2 against 0: Vita3K window grabs on 8 routes and the PC's OpenGL renderer on 13 (`docs/terrain-gpu.md` 5a) | none with `terrain_gpu=0`: the tables are never allocated. Mode 3 differs by small patches where two terrain faces share a slot |
+
+## The land that exists only as a low-poly model (2026-12-23, issue #354)
+
+No function translated and nothing taken from OpenPete (the marks were only compared with its `terrain_fill_tags.h` at `1ceed99f`).
+
+| Function | Method | Verified by | Known differences |
+|---|---|---|---|
+| `func_800258F0` (`src/game/env_hand.c` `SectorLists`, `DrawLowSectors`), `src/game/terrain_fill.h`, `port_terrain_fill` and `fill_build` (`src/game/lod.c`) | Past 1x, a low-poly face marked in `terrain_fill.h` is listed and faded by the original `m_LodDistance`, other faces by the scaled one. A sector listed only for its marked faces draws just those. | `tests/lod` `terrain_fill_*` with 6 mutants; same answers at 1x on 8 routes, 0 of 103.4 million polygons changed; Vita3K at 1x identical; sweep 5 of 5 | None at 1x. Past 1x, more low-poly faces than before, never one that 1x wouldn't draw. |

@@ -9,28 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 354,
-      "attempt": 2,
-      "agent": "a2e84a69ee8ec9d8b",
-      "branch": "fix/354-longer-draw-distance-draw-the-terrain",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-354",
-      "files": [
-        "src/game/env_hand.c",
-        "src/game/lod.c",
-        "src/game/terrain_fill.h",
-        "docs/openpete-audit.md",
-        "docs/translation-log.md",
-        "THIRD_PARTY_NOTICES.md",
-        "tests/lod/CMakeLists.txt",
-        "tests/lod/test_terrain_fill.c",
-        "tests/lod/test_terrain_fill_env.c"
-      ],
-      "started_at": "2026-12-23T03:46Z",
-      "reported": true
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -398,6 +377,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-367-1/hw-session-367-1.sh (SHA-1 163ecda5), VPK drawpath-367-1.vpk (b363fba1), ~3 min; installs a second app SPYT00367, delete it afterwards; the program's readback has never been seen working"
+    },
+    {
+      "title": "Hardware A/B of #354 (the fill rule)",
+      "expected": "cost of building the marks in the 48 draws after a load, cost of the extra low-poly faces, and the scale dd_budget=auto holds",
+      "issue": 354,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-354-2/hw-session-354-2.sh (SHA-1 7d571adb), ~40 min; base-57c8c6d9.vpk (ead188b1) against spyro-vita-354-2.vpk (ba56cd0c)"
     }
   ],
   "owner_decisions": [
@@ -948,3 +936,4 @@ continue.
 - 2026-12-23T04:35+0100 merged #366 (gate ok). Only #355 runs.
 - 2026-12-23T04:46+0100 merged #355 with #340's design (D328): GO for the slot as depth, terrain_gpu 0 by default; hardware A/B queued. Filed #367 (glDrawElements draws wrong triangles in Vita3K; #357 waits for it). Started #354 stage 2 and #367.
 - 2026-12-23T05:38+0100 merged #367 (D329: Vita3K's 64 MB ring, step 3 keeps glDrawElements; hardware check queued). Kit candidate: kb vita3k-macos-indexed-draws-overrun-64mb-vertex-ring (text in reports/367-1.md). Vita3K window grabs can miss menu text; atlas_cpu=0 avoids it. Running: #354 stage 2.
+- 2026-12-23T07:03+0100 merged #354 (D330, the fill rule; hardware A/B queued; base-e603aaa is stale for longer-distance routes). Lesson: a worker entry's files must include the tests the brief asks for, the gate's scope check reads it. Starting #357.

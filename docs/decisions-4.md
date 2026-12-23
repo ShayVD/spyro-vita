@@ -585,3 +585,13 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Not chosen:** `glMultiDrawArrays` over sectors, at least one GXM draw per visible sector (66 on average, 114 at worst). It stays the way back.
 - **Checked:** 69 case runs in Vita3K; every repeat gave the same verdict. `src/` is unchanged. Gate: host tests ok, `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-367-1`.
 - **Not run on a real Vita.** By the code the SGX reads the vertices in place and has no such limit. A 3-minute check is queued.
+
+### D330. Past 1x, land without a high-poly model keeps the original's distance (#354, 2026-12-23)
+
+- **Why:** at 2x and 4x, land vanished and the backdrop showed: Stone Hill's valley from the hilltops, the sea's horizon at the Artisans dock. `DrawLowSectors` dropped every low-poly face nearer than the longer distance, but some land has no high-poly face to take its place.
+- **Chosen:** a low-poly face that no high-poly face lies over keeps the original's distance, whatever the scale. The marks are worked out from the level's data after each load (`src/game/terrain_fill.h`), in whole numbers, so every target and a GPU renderer mark the same faces: 7,178 of 83,401 on the disc. They are built over 48 draws, which a new level spends at 1x anyway.
+- **Not chosen:** a rule for sectors without high-poly faces only (it left up to 14,720 px missing in Stone Hill); OpenPete's hand-made table of 287 faces (258 of them are marked here too).
+- **Checked:** 1x unchanged (same answers `--strict` on 8 routes, 0 of 103.4 million polygons; Vita3K title, pause-ws, pause-ws-wobble and wobble60 identical). The worst placed view in Stone Hill went from 14,711 px (2x) and 15,963 px (4x) to 0. Sweep 5 of 5, 6 mutants caught. The coordinator looked at the pictures. Run folder: `runtime/autopilot/runs/vita/issue-354-2`.
+- **Left:** in level 15 (flight), 4% of the scanned cameras still miss 1,000 px or more at 4x, at worst 2.7% of the screen; before, 59%.
+- **Side effect:** `dd_free` (#271, the owner's rule) lets a draw over the budget keep a longer distance only while it writes no more than at 1x. The missing land made room for that, so some 60 Hz scenes now hold a shorter distance: toasty60 1.623 to 1.594 on average in Vita3K, one window 2.00 to 1.35; dark-hollow 2.014 to 1.940. The rule is unchanged.
+- **Not run on a real Vita.** The A/B (cost of the marks after a load, of the extra faces, and the scale held) is queued.
