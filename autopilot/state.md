@@ -11,24 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 335,
-      "attempt": 1,
-      "agent": "a7380a1ea92288fc1",
-      "branch": "fix/335-openpete-fixes-60-fps-interpolation-of",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-335",
-      "files": [
-        "src/game/present.c",
-        "src/game/present_border.h",
-        "src/game/pres/pres_snap.c",
-        "src/game/pres/pres_draw.h",
-        "tests/pres/CMakeLists.txt",
-        "tests/pres/test_border.c",
-        "docs/translation-log.md",
-        "docs/presentation.md"
-      ],
-      "started_at": "2026-12-22T13:33Z"
-    },
-    {
       "issue": 336,
       "attempt": 1,
       "agent": "a0284c122916bfe54",
@@ -43,18 +25,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "started_at": "2026-12-22T13:33Z"
-    },
-    {
-      "issue": 340,
-      "attempt": 1,
-      "agent": "a0f53e1bb260b4e56",
-      "branch": "feat/340-trial-draw-terrain-in-float-from-level",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-340",
-      "files": [
-        "docs/terrain-gpu.md"
-      ],
-      "started_at": "2026-12-22T13:33Z",
-      "reported": true
     },
     {
       "issue": 355,
@@ -90,7 +60,36 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/CMakeLists.txt",
         "CMakeLists.txt"
       ],
-      "started_at": "2026-12-22T15:23Z"
+      "started_at": "2026-12-22T15:23Z",
+      "reported": true
+    },
+    {
+      "issue": 363,
+      "attempt": 1,
+      "agent": "af5d86b65782d5ee0",
+      "branch": "fix/363-the-pc-build-doesn-t-link-on-develop-g",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-363",
+      "files": [
+        "src/platform/pc/vblank.c"
+      ],
+      "started_at": "2026-12-22T22:27Z",
+      "reported": true
+    },
+    {
+      "issue": 353,
+      "attempt": 1,
+      "agent": "acfe5c4609af9bb53",
+      "branch": "fix/353-in-between-frames-portal-entry-s-wrong",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-353",
+      "files": [
+        "src/game/present.c",
+        "src/game/credits_hand.c",
+        "src/game/pres/",
+        "tests/pres/",
+        "docs/presentation.md",
+        "docs/openpete-audit.md"
+      ],
+      "started_at": "2026-12-23T00:32Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -979,3 +978,8 @@ continue.
 - 2026-12-22T16:11Z stopped my own gate of #340's design (no attempt counted): it held build.lock 85 min while waiting for kh1's Docker job, with 7 builds behind it. Rerun it when the queue is short. Kit lesson: the gate should not hold the build lock while it waits for the test slot or Docker.
 - 2026-12-22T16:35Z Mac at 3% battery, discharging; told #335 and #355 to commit and stop their own heavy jobs. #336 (037edfe) and #356 (f64f3e1) are committed, their checks queued. On power: resume all four, then rerun #340's gate.
 - 2026-12-22T21:00Z on AC again after sleeping 17:40-22:00 local (no reboot); resumed #335 and #355; #336 and #356 have live jobs. #340's gate still to rerun when the queue is short.
+- 2026-12-22T21:19Z filed #363 (p1): the PC build doesn't link on develop since #342; fix it before the release PR, whose CI builds the PC. One line, src/platform/pc/vblank.c; start it when a worker slot is free.
+- 2026-12-22T22:28Z #335 reported, all checks pass (reports/335-1.md), gate waiting. #340's design is on #355's branch in full, so it lands and is gated with #355: worktree and worker entry removed, branch kept until then. Started #363 in the free slot.
+- 2026-12-23T00:13Z #363 reported (0aa0e09, reports/363-1.md): the PC links on macOS, Linux and Windows. Gate it after #335 merges, with develop merged in. #336: ctest 60 of 60, its other linux32 jobs queued. Follow-up to weigh: the local gate never links the PC build; the macOS one is native and takes under 10 min.
+- 2026-12-23T00:27Z #356 reported (1dbf7b6, reports/356-1.md): decoder and C vertex stage, all 35 levels, slot never more than one off. Gates one at a time, each after the last merge: #335 (running), #356, #363. #357 waits for #355's verdict; its brief takes 'What step 3 should know' from 356-1.md.
+- 2026-12-23T00:33Z merged #335 (D324; gate PASS, host tests 259 s at -j3 against 1,045 s serial). D325 is #356's (claimed twice by mistake: claim-decision prints the previous highest number too, read only its first line). Started #353. Gates: #356 then #363, back to back (no shared files).
