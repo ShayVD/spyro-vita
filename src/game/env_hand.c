@@ -409,8 +409,10 @@ enum { LOW_SECTORS = TF_SECTORS + 1 };
  * (psx_vcache.h); the in-between frames have no GPU terrain beside them */
 #if RENDER_PRES
 #define NOTES(gpu) ((VcNotes *)NULL)
+#define GPU_STAT(field) ((void)0)
 #else
 #define NOTES(gpu) ((gpu) ? g_vc_note : NULL)
+#define GPU_STAT(field) ((void)g_terrain_stats.field++)
 #endif
 #define HIGH_GPU 0x200u
 #define HIGH_FAR 0x400u /* no vertex nearer than the faces the game cuts up */
@@ -420,11 +422,11 @@ enum { HIGH_SECTORS = 0x200 / 4 };
 static int GpuSector(const TerrainPacket *gpu, u32 num, u32 depth) {
   const TerrainLevelMesh *const l = gpu->mesh;
   if (num >= l->n.sectors || l->cpu[num]) {
-    g_terrain_stats.cpu_level++;
+    GPU_STAT(cpu_level);
     return 0;
   }
   if ((s32)(depth - l->reach[num]) < 0x20) { /* a vertex near the camera or behind it */
-    g_terrain_stats.cpu_close++;
+    GPU_STAT(cpu_close);
     return 0;
   }
   return 1;
@@ -550,7 +552,7 @@ static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector, u16 *high
             if (at < HIGH_SECTORS) {
               high_sector[at] = (u16)num;
               if (entry & 2)
-                g_terrain_stats.cpu_close++;
+                GPU_STAT(cpu_close);
               else if (GpuSector(gpu, num, depth)) /* 8 units: the culling's depth is cut to whole ones */
                 high_sector[at] |= HIGH_GPU | ((s32)(depth - gpu->mesh->reach[num]) >= 0x208 ? HIGH_FAR : 0);
             }
@@ -659,7 +661,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
       gpu->lp_only[gpu->nlp] = only != 0;
       gpu->lp[gpu->nlp++] = (u8)s;
       if (!gpu->mesh->m.sec[s].lp_semi.count) {
-        g_terrain_stats.whole++;
+        GPU_STAT(whole);
         continue;
       }
       claimed = 1;
@@ -1073,7 +1075,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       if ((high_sector[at] & HIGH_FAR) && !gpu->mesh->m.sec[s].hp_semi.count) {
         gpu->hp[gpu->nhp++] = (u8)s;
         memset(P32_DEC(pf), 1, counts >> 16 & 0xFF); /* drawn whole: their neighbours' edges look here */
-        g_terrain_stats.whole++;
+        GPU_STAT(whole);
         continue;
       }
       claimed = 1;
@@ -1210,7 +1212,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
         /* draw it */
         if (claimed && GPU_FACE(zsum, w3p, poly)) {
           AT8(pf) = 1;
-          g_terrain_stats.faces++;
+          GPU_STAT(faces);
           continue;
         }
         w1 = AT32(poly + 4);
@@ -1323,7 +1325,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       }
       if (claimed && GPU_FACE(zsum, w3p, poly)) {
         AT8(pf) = 1;
-        g_terrain_stats.faces++;
+        GPU_STAT(faces);
         continue;
       }
       w1 = AT32(poly + 4);
@@ -2580,12 +2582,14 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   fp = AT32(ADDR(D_800757B0));
   ot = MIPS_KUSEG(AT32(ADDR(g_WorldOT)));
   ot_slots_terrain_begin(); /* terrain_gpu=1, 2, 3 (#355) */
+#if !RENDER_PRES /* the open set is the game thread's: a presenter's call would close it */
   if (packet) { /* without a claim too: the pool's last notes are of another list */
     const NdPool *const pool = &g_nd_pool[g_nd_cur];
     const int rows[9] = {s_proj.r11, s_proj.r12, s_proj.r13, s_proj.r21, s_proj.r22,
                          s_proj.r23, s_proj.r31, s_proj.r32, s_proj.r33};
     psx_vc_notes_begin(pool->w, pool->cap * sizeof *pool->w, g_nd.wp, rows, s_proj.ofx, s_proj.ofy, s_proj.h);
   }
+#endif
   if (!AT32(ADDR(g_SkipLowPolyWorld)))
     fp = DrawLowSectors(fp, ot, &pos, low_sector, gpu);
   fp = DrawHighSectors(fp, ot, &lists, high_sector, gpu);
@@ -2597,7 +2601,9 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   fp = Subdiv4x4Pass(fp, ot, 1);
   fp = SplitLast(fp, ot);
   PORT_LOD_ENV_END(fp);
+#if !RENDER_PRES
   psx_vc_notes_end(g_nd.wp);
+#endif
   ot_slots_terrain_end(AT32(ADDR(D_800757B0)), fp, packet ? GpuEnd(packet) : 0);
   AT32(ADDR(D_800757B0)) = fp;
   nd_end();

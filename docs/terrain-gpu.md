@@ -345,7 +345,7 @@ Ranges (`glMultiDrawArrays`) would also be right, but each range is a GXM draw: 
 
 **The seam** (`VcNotes` in `psx_vcache.h`). In a list with GPU terrain, each terrain face the CPU still draws leaves a note: where its record is and its corners as the GTE took them, 28 bytes. The walk uses it only for a corner that the vertex cache couldn't place, and works that one out exactly. Corners behind the eye or clamped stay as they were.
 - With `terrain_gpu` 0, 2 or 3 nothing is noted and the walk takes its old path.
-- The notes live in two sets, one per native-draw record pool, with the records' own rule: a pool isn't written while its list is walked. The presenter has no notes, so its walk never reads the game's.
+- The notes live in two sets, one per native-draw record pool, with the records' own rule: a pool isn't written while its list is walked. The presenter has no notes: its copy of `env_hand.c` compiles them out, and its walk never reads the game's. `tests/render_ctx` (`render_ctx_link`, linux32) holds the first half; it caught a presenter's call that could close the game's open set.
 - `tests/vcache/test_vcache_seam.c` holds two vertices on one pixel. Its mutant is the old behaviour, and it fails.
 
 **Counters.** Mode 0 against 1 on the headless host, 270 lists a level from each level's start (Artisans: 7,400), draw distance held at 4x. "Net" counts the seam notes as cost. No times.
