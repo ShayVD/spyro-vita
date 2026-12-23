@@ -276,15 +276,12 @@ static void use(const Prog *p, const TerrainView *v, int lp) {
       glUniform4f(p->u[k], u[k][0], u[k][1], u[k][2], u[k][3]);
 }
 
-/* the vertices' attributes, 0 to 5 (0 to 3 the LP's) */
+/* the vertices' attributes, 0 to 5 */
 static void attribs(GLuint vbo, int lp) {
   int i;
   glBindBuffer(GL_ARRAY_BUFFER, vbo);
   for (i = 0; i < TERRAIN_ATTRIBS; i++)
-    if (i < TERRAIN_LP_ATTRIBS || !lp)
-      glEnableVertexAttribArray(i);
-    else
-      glDisableVertexAttribArray(i);
+    glEnableVertexAttribArray(i);
 #define AT(i, n, type, norm, V, f)                                                                                     \
   glVertexAttribPointer(i, n, type, norm, sizeof(V), (const void *)offsetof(V, f))
   if (lp) {
@@ -292,6 +289,8 @@ static void attribs(GLuint vbo, int lp) {
     AT(TERRAIN_A_CENTRE, 3, GL_SHORT, GL_FALSE, TerrainLpVertex, centre);
     AT(TERRAIN_A_NEAR, 4, GL_UNSIGNED_BYTE, GL_TRUE, TerrainLpVertex, c);
     AT(TERRAIN_A_TILE, 2, GL_UNSIGNED_BYTE, GL_FALSE, TerrainLpVertex, near_bias);
+    AT(TERRAIN_A_FAR, 3, GL_SHORT, GL_FALSE, TerrainLpVertex, other[0]);
+    AT(TERRAIN_A_UV, 3, GL_SHORT, GL_FALSE, TerrainLpVertex, other[1]);
   } else {
     AT(TERRAIN_A_POS, 3, GL_FLOAT, GL_FALSE, TerrainHpVertex, pos);
     AT(TERRAIN_A_CENTRE, 3, GL_SHORT, GL_FALSE, TerrainHpVertex, centre);

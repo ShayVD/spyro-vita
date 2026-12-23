@@ -90,8 +90,14 @@ typedef struct {
   unsigned hidden; /* the game left out, for the way they face */
   unsigned shown;  /* ... of which the stage shows the front */
   unsigned half;   /* ... of which one half's */
-  unsigned inside; /* LP the game drops for the HP in front of it */
 } Other;
+/* The LP's near limit, by the game's own depths: faces up to 0x20 slots short
+ * of it, */
+static struct {
+  unsigned n, drop; /* ... of which it drops those with no corner past it */
+  unsigned wrong;   /* the stage says otherwise, */
+  unsigned edge;    /* ... with the face's mean on the limit itself */
+} s_near;
 static Drawn s_hp, s_lp, s_lp_float;
 static Other s_oh, s_ol;
 static unsigned s_sectors, s_close, s_calls;
@@ -320,6 +326,29 @@ static void hp_sector(const TerrainView *v, const TerrainMesh *m, const TerrainS
   }
 }
 
+/* The near limit of one LP face as DrawLowSectors takes it, from the depths
+ * it left in the scratchpad: z the four corners'. 1: the stage's answer is
+ * another */
+static int near_limit(const u32 z[4], int bias, const TerrainVsOut *o) {
+  const int near = (0x8000 >> 7) - 0x20, fade = bias + (int)((z[0] + z[1] + z[2] + z[3]) >> 5) - near;
+  const u32 d = (u32)(near - bias) * 8;
+  int drop = fade < 0 && fade + 0x20 <= 0;
+  if (z[0] == 0 || z[1] == 0 || z[2] == 0 || z[3] == 0)
+    return 0; /* (cut off at the camera) */
+  if (!drop && fade < 0) {
+    s_near.n++;
+    drop = z[0] < d && z[1] < d && z[2] < d && z[3] < d;
+    s_near.drop += (unsigned)drop;
+  }
+  if ((o->keep == 1) == !drop || o->zsum > 0x40000 - 512)
+    return 0;
+  if (fade + 0x20 == 0 || fade + 0x20 == 1)
+    s_near.edge++;
+  else
+    s_near.wrong++;
+  return 1;
+}
+
 /* The LP's faces have no table of what was drawn. The primitives are in the
  * faces' order, so each is the next face with its corners and colours. */
 static void lp_sector(const TerrainView *v, const TerrainView *vf, const TerrainMesh *m, const TerrainSector *s,
@@ -334,17 +363,22 @@ static void lp_sector(const TerrainView *v, const TerrainView *vf, const Terrain
   u32 p = start, end;
   int i, k;
   sec[5] |= 0x40; /* no HP this time (SEC_NO_HIGH) */
+  memset(g_render_work, 0xFF, sizeof g_render_work);
   end = draw(1);
   sec[5] = kind;
-  if (end == start)
+  if (s->flags & TERRAIN_SEC_NO_LP)
     return;
+  /* (a sector outside the picture leaves another's depths there) */
+  for (k = 0; k < (int)(lo & 0xFF); k++)
+    if (proj[k * 2 + 1] == ~0u)
+      return;
   for (i = 0; i < faces; i++, face += 8) {
     const u32 w0 = le32(face), w1 = le32(face + 4);
     const int n = (w0 >> 14 & 0x3F) != (w0 >> 8 & 0x3F) ? 4 : 3, semi = (w1 & 4) != 0;
     TerrainVsOut o[4], of;
     const float *at_v[4];
     const u32 *q;
-    int same, slot = 0;
+    int same, slot = 0, other = 0;
     float most, least;
     if (!semi) {
       terrain_vs_lp(vf, in, &of);
@@ -352,6 +386,14 @@ static void lp_sector(const TerrainView *v, const TerrainView *vf, const Terrain
         terrain_vs_lp(v, in + k, &o[k]);
       turns(m, &at_idx[w0 >> 7 & 1], (uint32_t)(in - m->lp), o, n, &most, &least);
       in += n;
+      {
+        u32 z[4];
+        for (k = 0; k < 4; k++)
+          z[k] = proj[(w0 >> (26 - 6 * k) & 0x3F) * 2 + 1];
+        other = near_limit(z, (int)(w0 & 0x1F) * 8, &o[0]);
+        for (k = 1; k < n; k++)
+          s_near.wrong += o[k].keep != o[0].keep; /* torn */
+      }
     }
     if (p < end && (*(u32 *)P32_DEC(p) >> 24) == 2 && semi)
       q = (const u32 *)P32_DEC(p + 12);
@@ -393,13 +435,8 @@ static void lp_sector(const TerrainView *v, const TerrainView *vf, const Terrain
       }
     } else if (!semi && o[0].keep == 1 && !(w0 & 0x80)) {
       float edge;
-      if (outside(o, n))
+      if (other || outside(o, n))
         continue;
-      /* the game's finer near limit (terrain_view_set) */
-      if (o[0].zsum / 128 + (float)in[-1].near_bias * 8 < 0x100 - 0x20 + 1) {
-        s_ol.inside++;
-        continue;
-      }
       edge = thin(o, n);
       s_ol.hidden++;
       s_ol.shown += least > edge;
@@ -510,8 +547,7 @@ static void report(const char *name, const Drawn *d, const Other *o) {
   printf("  facing: %u shown by the game are the stage's backs; %u quads have one half facing away\n", d->back, d->half);
   printf("  not drawn by the game, facing away or thin: %u; the stage shows %u, and half of %u\n", o->hidden, o->shown,
          o->half);
-  printf("  cut up by the game: %u, drawn twice %u, %u of them past the slack; inside the HP's range: %u\n", o->n,
-         o->twice, o->wrong, o->inside);
+  printf("  cut up by the game: %u, drawn twice %u, %u of them past the slack\n", o->n, o->twice, o->wrong);
 }
 
 int main(int argc, char **argv) {
@@ -539,6 +575,9 @@ int main(int argc, char **argv) {
   report("HP", &s_hp, &s_oh);
   report("LP", &s_lp, &s_ol);
   report("LP, the HP's camera", &s_lp_float, NULL);
+  printf("LP near limit: %u faces up to 0x20 slots short of it, %u of them dropped for their corners; the stage's answer "
+         "is another for %u, and for %u with their mean on the limit\n",
+         s_near.n, s_near.drop, s_near.wrong, s_near.edge);
   bad = 0;
 #define CHECK(ok, what)                                                        \
   do {                                                                         \
@@ -563,6 +602,8 @@ int main(int argc, char **argv) {
   CHECK(s_hp.place + s_lp.place == 0, "places");
   CHECK(s_hp.colour + s_lp.colour == 0, "colours");
   CHECK(s_hp.uv == 0, "texture places");
+  CHECK((s_near.drop > 100 || only) && s_near.wrong == 0 && s_near.edge * 100 <= s_near.n,
+        "near limit: other LP faces than the game's (#370)");
   printf("terrain env: %s\n", bad ? "FAILED" : "ok");
   return bad;
 }

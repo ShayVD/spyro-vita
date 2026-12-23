@@ -127,6 +127,8 @@ static void layout(GLuint vao, int lp) {
     attrib(TERRAIN_A_CENTRE, 3, GL_SHORT, 0, LP(centre));
     attrib(TERRAIN_A_NEAR, 4, GL_UNSIGNED_BYTE, 1, LP(c));
     attrib(TERRAIN_A_TILE, 2, GL_UNSIGNED_BYTE, 0, LP(near_bias));
+    attrib(TERRAIN_A_FAR, 3, GL_SHORT, 0, LP(other[0]));
+    attrib(TERRAIN_A_UV, 3, GL_SHORT, 0, LP(other[1]));
 #undef LP
   }
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_ibo);

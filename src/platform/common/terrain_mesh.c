@@ -14,7 +14,7 @@
 #include "../../game/terrain_fill.h"
 
 enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT, MUT_MARKS,
-       MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS };
+       MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS, MUT_CORNERS };
 #if TERRAIN_TEST
 extern int g_terrain_mutant;
 #define MUTANT(m) (g_terrain_mutant == (m))
@@ -23,7 +23,7 @@ extern int g_terrain_mutant;
 #endif
 
 _Static_assert(sizeof(TerrainHpVertex) == 32, "the HP vertex's layout");
-_Static_assert(sizeof(TerrainLpVertex) == 24, "the LP vertex's layout");
+_Static_assert(sizeof(TerrainLpVertex) == 36, "the LP vertex's layout");
 
 /* ---- the level's data ---- */
 
@@ -250,6 +250,10 @@ static void lp_vertices(const Sector *s, const Face *f, TerrainLpVertex *o) {
       o->centre[a] = (int16_t)(c[a] - p[k][a]);
     o->near_bias = (uint8_t)f->near_bias;
     o->mark = 0;
+    for (a = 0; a < 3; a++) {
+      o->other[0][a] = (int16_t)(p[k == 0][a] - p[k][a]);
+      o->other[1][a] = (int16_t)(p[k < 2 ? 2 : 1][a] - p[k][a]);
+    }
   }
 }
 
@@ -451,10 +455,8 @@ void terrain_view_set(TerrainView *v, const TerrainCamera *c) {
   v->hp_near = TERRAIN_CUT - TERRAIN_BAND_SLACK;
   v->hp_far = (float)c->lod;
   /* DrawLowSectors' limits, whole slots there: past (lod >> 7) - 0x40, short
-   * of cull >> 7. It also drops a face up to 0x20 slots further out when all
-   * its corners are too near, which one centroid can't tell: those are drawn
-   * here too, behind the HP that is there. The LP's outline can pass the HP's
-   * by a pixel or two (docs/terrain-gpu.md 5d). */
+   * of cull >> 7. A face up to 0x20 slots further out has to have a corner
+   * there as well (LP_CORNER). */
   v->lp_near = (float)((c->lod >> 7) - 0x3F) - 0.125f;
   v->lp_far = (float)(c->cull >> 7) + 0.125f;
   v->lp_near1 = (float)((c->lod1 >> 7) - 0x3F) - 0.125f;
@@ -533,8 +535,32 @@ void terrain_vs_hp(const TerrainView *v, const TerrainHpVertex *in, TerrainVsOut
   finish(v, o);
 }
 
+/* The near limit of a face's farthest corner, past its centroid's: 0x1F slots
+ * on, where the game compares whole depths (z >= near * 8 in LP units). */
+#define LP_CORNER 31.125f
+
+/* The farthest of an LP face's corners. Every vertex of the face has the same
+ * four, in another order: other[] and what they and the centroid leave. */
+static float lp_most(const TerrainView *v, const TerrainLpVertex *in) {
+  float most = 0;
+  int k, a;
+  for (k = 0; k < 4; k++) {
+    float d[3], z;
+    for (a = 0; a < 3; a++) {
+      const float p = (float)in->other[0][a], q = (float)in->other[1][a];
+      const float to = k == 0 ? 0.0f : k == 1 ? p : k == 2 ? q : (float)in->centre[a] * 4.0f - p - q;
+      d[a] = in->pos[a] + to - v->cam[a];
+    }
+    d[2] += step(0.5f, d[1]) * v->borrow;
+    z = dot3(v->rw, d);
+    most = k == 0 || z > most ? z : most;
+  }
+  return most;
+}
+
 void terrain_vs_lp(const TerrainView *v, const TerrainLpVertex *in, TerrainVsOut *o) {
   const float zc = place(v, in->pos, in->centre, o->pos);
+  const float near = v->lp_near + (v->lp_near1 - v->lp_near) * ((float)in->mark * UNORM);
   float slot;
   int a;
   /* the LP's own units are four times as coarse, so its cut corners lose four
@@ -542,8 +568,9 @@ void terrain_vs_lp(const TerrainView *v, const TerrainLpVertex *in, TerrainVsOut
   o->zsum = zc * 4.0f - 8.0f;
   slot = o->zsum * (1.0f / 128.0f);
   o->slot = slot + (float)in->bias * 8.0f + 64.0f;
-  o->keep = step(v->lp_near + (v->lp_near1 - v->lp_near) * ((float)in->mark * UNORM),
-                 slot + (float)in->near_bias * 8.0f) * (1.0f - step(v->lp_far, slot));
+  o->keep = step(near, slot + (float)in->near_bias * 8.0f) * (1.0f - step(v->lp_far, slot));
+  if (!MUTANT(MUT_CORNERS))
+    o->keep *= step(near + LP_CORNER, lp_most(v, in) * (1.0f / 32.0f) + (float)in->near_bias * 8.0f);
   o->row = 0.0f;
   for (a = 0; a < 3; a++) {
     o->rgb[a] = (float)in->c[a] * UNORM;
@@ -997,8 +1024,8 @@ static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_
   n = d->now[lp][i].n;
   if (!n)
     return TERRAIN_CLAIMED; /* only what no opaque face names */
-  /* its pool has room for the picture's vertices, and 8 to round up by */
-  if ((lp ? p->moved_lp : p->moved_hp) + n + 8 > (lp ? TERRAIN_POOL_LP : TERRAIN_POOL_HP)) {
+  /* its pool has room for the picture's vertices, and 16 to round up by */
+  if ((lp ? p->moved_lp : p->moved_hp) + n + 16 > (lp ? TERRAIN_POOL_LP : TERRAIN_POOL_HP)) {
     d->st->cpu_room++;
     return TERRAIN_CPU;
   }
@@ -1250,7 +1277,7 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
   TerrainPool *o = &g_terrain_pool[s_in.k];
   uint32_t i, sent = 0;
   if (p->nmoved && !terrain_placed(p)) {
-    uint32_t hp = 7, lp = 7; /* what is to go in, and the rounding up */
+    uint32_t hp = 15, lp = 15; /* what is to go in, and the rounding up */
     for (i = 0; i < p->nmoved; i++)
       if (!pool_has(&p->moved[i]))
         *(p->moved[i].lp ? &lp : &hp) += p->moved[i].n;
@@ -1261,7 +1288,7 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
     /* a whole number of 64-byte lines: no line a picture on its way reads
      * is written again */
     o->nhp = (o->nhp + 1) & ~1u;
-    o->nlp = (o->nlp + 7) & ~7u;
+    o->nlp = (o->nlp + 15) & ~15u;
     for (i = 0; i < p->nmoved; i++) {
       TerrainMoved *const m = &p->moved[i];
       if (!pool_has(m)) {
@@ -1481,8 +1508,8 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
       if (cls[moved][k].count) {
         draws++;
         indices += cls[moved][k].count;
-        copies += (top[moved][k] + 1) * (uint32_t)(TERRAIN_CLASS_IS_LP(k) ? sizeof(TerrainLpVertex) * TERRAIN_LP_ATTRIBS
-                                                                         : sizeof(TerrainHpVertex) * TERRAIN_ATTRIBS);
+        copies += (top[moved][k] + 1) * TERRAIN_ATTRIBS *
+                  (uint32_t)(TERRAIN_CLASS_IS_LP(k) ? sizeof(TerrainLpVertex) : sizeof(TerrainHpVertex));
       }
   for (i = 0; i < p->nhp; i++)
     verts += sec[p->hp[i]].hp.count;

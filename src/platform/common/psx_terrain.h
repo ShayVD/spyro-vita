@@ -54,7 +54,7 @@ typedef struct {
                          renderer adds the tile's place in its atlas */
 } TerrainHpVertex;
 
-/* An LP vertex, 24 bytes: untextured, one colour, fog already in it. */
+/* An LP vertex, 36 bytes: untextured, one colour, fog already in it. */
 typedef struct {
   float pos[3];
   uint8_t c[3];
@@ -65,6 +65,10 @@ typedef struct {
   uint8_t mark;       /* 0, or 255: no HP lies over it, so it keeps the near
                          limit of the game's own distance (#354,
                          terrain_fill.h). 0 from the decoder. */
+  int16_t other[2][3]; /* from pos to two more of the face's corners. The
+                          fourth is 4 * centre less both: the game drops a
+                          face at the near limit when all four are too near
+                          (#370) */
 } TerrainLpVertex;
 
 /* The draws: one program and one cull setting each. */
@@ -501,11 +505,16 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "  v_b = qc * (255.0 / 128.0) * qr * u_rw.w;\n"                              \
   "#endif\n"
 
-/* a_near: colour, OT bias. a_tile: the near limit's shift, marked. */
+/* a_near: colour, OT bias. a_tile: the near limit's shift, marked. a_far and
+ * a_uv: the two other corners (the HP's names, for their locations). qx, qy,
+ * qv: the four corners' places, qw their depths; every vertex of a face has
+ * the same four in another order, through the same sums. */
 #define TERRAIN_VS_LP                                                          \
   TERRAIN_VS_PLACE                                                             \
   "attribute vec4 a_near;\n"                                                   \
   "attribute vec2 a_tile;\n"                                                   \
+  "attribute vec3 a_far;\n"                                                    \
+  "attribute vec3 a_uv;\n"                                                     \
   "varying vec3 v_a;\n"                                                        \
   "void main() {\n"                                                            \
   "  vec3 qd = a_pos - u_cam.xyz;\n"                                           \
@@ -513,6 +522,14 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "  float qs = (dot(u_rw.xyz, a_pos + a_centre - u_cam.xyz) * 4.0 - 8.0) * (1.0 / 128.0);\n" \
   "  float qnear = u_lim.x + (u_lim.z - u_lim.x) * (a_tile.y * (1.0 / 255.0));\n" \
   "  float qkeep = step(qnear, qs + a_tile.x * 8.0) * (1.0 - step(u_lim.y, qs));\n" \
+  "  vec3 qo = a_centre * 4.0 - a_far - a_uv;\n"                              \
+  "  vec4 qx = a_pos.x + vec4(0.0, a_far.x, a_uv.x, qo.x) - u_cam.x;\n"       \
+  "  vec4 qy = a_pos.y + vec4(0.0, a_far.y, a_uv.y, qo.y) - u_cam.y;\n"       \
+  "  vec4 qv = a_pos.z + vec4(0.0, a_far.z, a_uv.z, qo.z) - u_cam.z;\n"       \
+  "  qv += step(vec4(0.5, 0.5, 0.5, 0.5), qy) * u_lim.w;\n"                   \
+  "  vec4 qw = u_rw.x * qx + u_rw.y * qy + u_rw.z * qv;\n"                    \
+  "  float qmost = max(max(qw.x, qw.y), max(qw.z, qw.w));\n"                  \
+  "  qkeep *= step(qnear + 31.125, qmost * (1.0 / 32.0) + a_tile.x * 8.0);\n" \
   "  v_a = a_near.xyz;\n"                                                      \
   "  gl_Position = finish(qd, qs + floor(a_near.w * 255.0 + 0.5) * 8.0 + 64.0, qkeep);\n" \
   "}\n"
@@ -532,9 +549,8 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "}\n"
 
 /* The attributes, in the order of their locations: what terrain_gl.c points
- * at the buffers' starts. LP has no a_far and no a_uv. */
+ * at the buffers' starts. The LP's last two are its other corners. */
 enum { TERRAIN_A_POS, TERRAIN_A_CENTRE, TERRAIN_A_NEAR, TERRAIN_A_TILE, TERRAIN_A_FAR, TERRAIN_A_UV, TERRAIN_ATTRIBS };
-#define TERRAIN_LP_ATTRIBS 4
 
 /* The stage's constants as the shader's five vec4s: u_cam, u_rx, u_ry, u_rw,
  * u_lim */

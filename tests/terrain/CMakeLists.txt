@@ -30,8 +30,9 @@ set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
 # move (#358): 9 a stale one kept, 10 a buffer a picture on its way reads
 # written over, 11 the same of what the renderer hasn't placed yet, 12 the
 # stored radius trusted, 13 a texture's changed record missed, 14 a moved
-# face's place in its pool forgets the faces before it
-foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14)
+# face's place in its pool forgets the faces before it; 15 the LP's near limit
+# on the face's mean depth alone (#370)
+foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14 15)
   add_test(NAME terrain_synth_mutant${m} COMMAND test_terrain synth -m ${m})
 endforeach()
 spyro_mutant_test(terrain_synth_mutant1 "terrain FAIL: winding: .*terrain synth: [0-9]+ checks, [1-9]")
@@ -48,6 +49,7 @@ spyro_mutant_test(terrain_synth_mutant11 "terrain FAIL: moving: late: .*terrain 
 spyro_mutant_test(terrain_synth_mutant12 "terrain FAIL: moving: near: .*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant13 "terrain FAIL: textures: a record that changed .*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant14 "terrain FAIL: parts: .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant15 "terrain FAIL: stage: LP keep .*terrain synth: [0-9]+ checks, [1-9]")
 
 # As tests/m2c_diff: the game's libraries, which refer to each other
 add_executable(test_terrain_env test_terrain_env.c "${TERRAIN_C}")
@@ -61,7 +63,7 @@ target_link_options(test_terrain_env PRIVATE -m32 -no-pie)
 add_test(NAME terrain_env COMMAND test_terrain_env "${TERRAIN_WAD}")
 set_tests_properties(terrain_env PROPERTIES SKIP_RETURN_CODE 77)
 # (7: the half units the GTE cuts from each corner's depth left out)
-foreach(m 1 2 3 4 5 7)
+foreach(m 1 2 3 4 5 7 15)
   add_test(NAME terrain_env_mutant${m} COMMAND test_terrain_env "${TERRAIN_WAD}" -c 10 -m ${m})
   set_tests_properties(terrain_env_mutant${m} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
@@ -71,3 +73,4 @@ spyro_mutant_test(terrain_env_mutant3 "terrain env FAIL: colours.*terrain env: F
 spyro_mutant_test(terrain_env_mutant4 "terrain env FAIL: slot: .*terrain env: FAILED")
 spyro_mutant_test(terrain_env_mutant5 "terrain env FAIL: texture places.*terrain env: FAILED")
 spyro_mutant_test(terrain_env_mutant7 "terrain env FAIL: slot: too many HP faces.*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant15 "terrain env FAIL: near limit: .*terrain env: FAILED")

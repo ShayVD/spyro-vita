@@ -56,6 +56,12 @@ static void set32(uint32_t at, uint32_t v) {
 }
 static uint32_t vert(int x, int y, int z) { return (uint32_t)x << 21 | (uint32_t)y << 10 | (uint32_t)z; }
 
+static int rnd(int n) { /* 0..n-1 */
+  static uint32_t seed = 358;
+  seed = seed * 1103515245u + 12345u;
+  return (int)((seed >> 8) % (uint32_t)n);
+}
+
 /* The sector's parts, as words */
 typedef struct {
   uint32_t lv[4], lc[4], lp[8][2], hv[5], hn[5], hf[5], hp[255][4];
@@ -363,7 +369,7 @@ static void check_stage(void) {
     terrain_vs_lp(&v, &b.m.lp[0], &o);
     if (zs % 128 >= 16 && zs % 128 < 112) {
       CHECK(floorf(o.slot) == (float)(zs / 128 + 16 + 64), "stage: LP slot %g at %d", o.slot, zs);
-      CHECK(o.keep == (zs / 128 > 0x100 - 0x40), "stage: LP keep %g at %d", o.keep, zs);
+      CHECK(o.keep == (zs / 128 >= 0x100 - 0x20), "stage: LP keep %g at %d", o.keep, zs); /* no corner farther */
     }
   }
   /* the corners' places on the screen */
@@ -378,6 +384,64 @@ static void check_stage(void) {
     }
   }
   drop(&b);
+}
+
+/* The LP's near limit (DrawLowSectors): a face goes in when its mean depth is
+ * at the limit, or up to 0x20 slots short of it with a corner past it. Faces
+ * put at random around it, some with a bias of their own, some marked; every
+ * vertex has to say what the game's whole numbers say. */
+static void check_lp_near(void) {
+  int i, k, in = 0, out = 0, mean_only = 0;
+  for (i = 0; i < 4000; i++) {
+    Parts p = parts();
+    const int n = 3 + rnd(2), nb = rnd(3) ? 0 : rnd(6), mark = rnd(4) == 0;
+    const int near = (mark ? 0x100 : 0x180) - 0x20;
+    int z[4], y[4], h[4], mean, d, most = 0, want;
+    TerrainLevel lv;
+    TerrainVsOut o;
+    TerrainView v;
+    TerrainCamera c;
+    Built b;
+    for (k = 0; k < 4; k++) { /* the sector's own places: along the view, across, up */
+      z[k] = rnd(500), y[k] = rnd(400), h[k] = rnd(240);
+      if (n == 3 && k == 3)
+        z[k] = z[2], y[k] = y[2], h[k] = h[2];
+      p.lv[k] = vert(z[k], y[k], h[k]);
+    }
+    p.nlv = 4;
+    add_lp(&p, n == 4 ? lp_v(0, 1, 2, 3) | (uint32_t)nb : lp_v(0, 1, 2, 2) | (uint32_t)nb, lp_v(0, 1, 2, 3));
+    lv = one(&p);
+    b = build(&lv);
+    CHECK(b.r == TERRAIN_OK && b.n.lp_verts == (uint32_t)n, "LP near: build");
+    d = (near - nb * 8 - 0x10) * 8 + rnd(0x40 * 8) - 0x20 * 8 - (z[0] + z[1] + z[2] + z[3]) / 4; /* the camera's distance */
+    memset(&c, 0, sizeof c);
+    c.r[0][0] = 4096, c.r[1][1] = 4096 * 320 / 512, c.r[2][2] = 4096;
+    c.pos[0] = (float)((1000 - d) * 4), c.pos[1] = 2200 * 4, c.pos[2] = 3120 * 4;
+    c.ofx = c.cx = c.hw = 256, c.ofy = c.cy = c.hh = 120, c.h = 341;
+    c.lod = 0xC000, c.lod1 = 0x8000, c.cull = 0x40000;
+    terrain_view_set(&v, &c);
+    v.borrow = 0;
+    for (mean = k = 0; k < 4; k++) {
+      mean += z[k] + d;
+      if (z[k] + d > most) most = z[k] + d;
+    }
+    if ((mean >> 5) + nb * 8 - near == -0x20 && mean % 32 > 20)
+      goto next; /* on the edge itself, where the stage has the mean finer */
+    if ((mean >> 5) + nb * 8 - near == -0x1F && mean % 32 < 12)
+      goto next;
+    want = (mean >> 5) + nb * 8 - near > -0x20 && most >= (near - nb * 8) * 8;
+    in += want, out += !want, mean_only += !want && (mean >> 5) + nb * 8 - near > -0x20;
+    for (k = 0; k < n; k++) {
+      b.m.lp[k].mark = mark ? 255 : 0;
+      terrain_vs_lp(&v, &b.m.lp[k], &o);
+      CHECK(o.keep == (float)want, "LP near: corner %d of %d: keep %g, the game's %d (mean %d, most %d, limit %d)", k, n,
+            o.keep, want, mean >> 5, most, near - nb * 8);
+    }
+  next:
+    drop(&b);
+  }
+  CHECK(in > 300 && mean_only > 300 && out > mean_only + 100, "LP near: %d in, %d out, %d for their corners", in, out,
+        mean_only);
 }
 
 /* An animated sector: new vertices and colours in the same places */
@@ -709,12 +773,6 @@ static void check_moving(void) {
   take(p);
 }
 
-static int rnd(int n) { /* 0..n-1 */
-  static uint32_t seed = 358;
-  seed = seed * 1103515245u + 12345u;
-  return (int)((seed >> 8) % (uint32_t)n);
-}
-
 /* Every few faces of a sector moved or recoloured, at random: what the packet
  * draws, from the mesh and from the pool, is what a mesh built of the data as
  * it is now would draw, triangle by triangle */
@@ -992,7 +1050,7 @@ static int levels(const char *path) {
           "level %d: %u sectors, HP %u %u %u, LP %u %u %u", wad_level_id(i), b.n.sectors, hq, ht, b.n.hp_semi, lq, lt,
           b.n.lp_semi);
     corners = b.n.hp_verts + b.n.lp_verts;
-    vb = b.n.hp_verts * 32 + b.n.lp_verts * 24, ib = b.n.indices * 2;
+    vb = b.n.hp_verts * 32 + b.n.lp_verts * 36, ib = b.n.indices * 2;
     total[0] += b.n.sectors, total[1] += corners, vb_sum += vb / 1024, ib_sum += ib / 1024;
     faces[0] += hq + ht, faces[1] += b.n.hp_semi, faces[2] += lq + lt, faces[3] += b.n.lp_semi;
     for (k = 0; k < TERRAIN_CLASSES; k++)
@@ -1040,9 +1098,9 @@ static int levels(const char *path) {
   for (k = 0; k < TERRAIN_CLASSES; k++)
     printf(" %u", total[2 + k]);
   printf("\n");
-  /* section 2's table (its means are of whole KB a level) */
+  /* section 2's table (its means are of whole KB a level), with 36 bytes an LP vertex since #370 */
   CHECK(total[0] / WAD_LEVELS == 183 && total[1] / WAD_LEVELS == 29867 && worst_v == 40516, "section 2: corners");
-  CHECK(vb_sum / WAD_LEVELS == 864 && worst_vb / 1024 == 1160 && ib_sum / WAD_LEVELS == 82 &&
+  CHECK(vb_sum / WAD_LEVELS == 967 && worst_vb / 1024 == 1319 && ib_sum / WAD_LEVELS == 82 &&
             worst_ib / 1024 == 112, "section 2: buffers");
   CHECK(faces[0] == 192606 && faces[1] == 2327 && faces[2] == 81809 && faces[3] == 1592, "section 2: faces");
   return 0;
@@ -1060,6 +1118,7 @@ int main(int argc, char **argv) {
     check_marks();
     check_moving();
     check_parts();
+    check_lp_near();
     check_malformed();
   } else if (argc > 2 && strcmp(argv[1], "levels") == 0) {
     r = levels(argv[2]);
