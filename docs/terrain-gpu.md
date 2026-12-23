@@ -175,13 +175,13 @@ A sector's opaque faces are drawn by the GPU or by the CPU walk. The unit is a s
 
 ### Buffers and shader
 - **Built at level load** from the level's data in RAM, on the game thread, uploaded by the render thread. Freed at the next load.
-- **HP vertex, 32 bytes:** position in level coordinates, the offset to the face's centroid (the shader's one input for key, band and fog row), near and far colours, atlas position, flags. **LP, 24 bytes.**
+- **HP vertex, 32 bytes:** position in level coordinates, the offset to the face's centroid (the shader's one input for key, band and fog row), near and far colours, atlas position, flags. **LP, 24 bytes; 36 since #370,** with the offsets to two more of the face's corners (5e).
 - **No per-sector constants.** Level coordinates are whole numbers of at most 18 bits, so a 32-bit float holds them and the camera's exactly, and `position - camera` loses nothing.
 - **Vertex shader:** transform; key from the centroid; collapse the face when it is outside its band or past the distance limit; fog into A and B.
 - **Fragment shader:** one texture read, `texel * A + B`. A second, untextured program for LP and plain faces.
 - **One merged draw per class.** A draw per visible sector would add up to 114 to today's 104 a picture, and on the SGX the draw count drove GPU time (D74). So the visible sectors' indices are copied into one small index buffer per frame: at most 32 KB in the worst level measured. Every level has under 65,536 buffer vertices, so 16-bit indices are enough. `glDrawElements` with the indices in client memory (section 5b).
 - **Winding** is fixed when the buffer is built. Double-sided faces get their own range with culling off.
-- **LP** may be drawn a little inside the HP's range. It sits at least 0x40 slots behind, so the HP covers it, except where the LP's outline is the wider one (5d).
+- **LP** was drawn a little inside the HP's range until #370: the HP covers it, except where the LP's outline is the wider one (5d). Now the shader drops the faces the game drops (5e).
 
 ### Near plane
 In steps 3 and 4 no GPU face can reach the camera: close sectors stay on the CPU, so `w` is always positive. Step 5 removes that and relies on the hardware's clipping. vitaGL's W-clamp setting must be tested then.
@@ -463,9 +463,17 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
 - Measured with a diagnostic build: wobble removed, Blowhard's corners, and the LP's outline (gone when the LP isn't drawn). The others are read from the pictures.
 - Vita3K shows the same classes in Tree Tops, Metalhead and Gnasty Gnorc, real and in-between frames. Nothing is missing.
 
-**A difference that step 3 has too** (the same at 20a98ba4): far, small things such as Metalhead's towers get a strip up to two PS1 pixels wide beside them. It is the LP model. The game drops an LP face when all its corners are too near; the shader knows only the centroid, so it draws faces up to 0x20 slots inside the HP's range. 5c took them to be covered by the HP, but the LP's outline can be the wider one.
+**A difference that step 3 has too** (the same at 20a98ba4): far, small things such as Metalhead's towers get a strip up to two PS1 pixels wide beside them. It is the LP model. The game drops an LP face when all its corners are too near; the shader knows only the centroid, so it draws faces up to 0x20 slots inside the HP's range. 5c took them to be covered by the HP, but the LP's outline can be the wider one. **Fixed in step 5 (#370, 5e).**
 
 **Checks for stale terrain.** A diagnostic build compared every sector taken as unmoved with the game's data, in the tour of all levels, over a level change, two deaths and three loaded states: 1.6 million comparisons in the tour, 0 stale. `tests/terrain` (`check_moving`, `check_parts`) moves random words and compares every triangle with a fresh mesh's. Mutants 9 to 14 cover a stale version, the fence, the ring, the near test, a texture record and the runs of moved faces.
+
+### 5e. Step 5 as built (#359)
+
+**The low-poly strip beside far towers is gone (#370).** An LP vertex now also holds the offsets to two more corners of its face. The fourth is four times the centroid's offset less both, so the shader has every corner's depth and applies `DrawLowSectors`' own rule: past the near limit by the centroid, or up to 0x20 slots short of it with one corner past it.
+- **Cost:** 12 bytes an LP vertex and two attributes. Vertex buffers are 967 KB on average and 1,319 KB at worst (864 and 1,160 before). No draw is added.
+- **Checked** in `tests/terrain` against `env_hand.c`: of 39,020 LP faces in that range the game drops 24,272 for their corners. The stage gives another answer for none of them, and for 5 whose centroid is on the limit itself. Mutant 15 leaves the rule out.
+- Metalhead 8580, in-between, on the PC: 12,521 / 2,173 / 1,036 pixels over 0 / 8 / 32 (14,553 / 2,522 / 1,238 before). The strip is gone there and in Vita3K.
+- **What is left there is a line on the horizon,** one to three pixels high, that develop has too. It is far ground that mode 0 loses: the game drops an LP face whose area is 0 after its corners are cut to whole pixels, and the GPU doesn't cut them. With such faces drawn in a diagnostic build of the CPU path, the horizon's pixels over 32 fall from 630 to 3.
 
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
