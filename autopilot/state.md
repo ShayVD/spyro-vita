@@ -90,7 +90,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "src/platform/pc/vblank.c"
       ],
-      "started_at": "2026-12-22T22:27Z"
+      "started_at": "2026-12-22T22:27Z",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -981,3 +982,4 @@ continue.
 - 2026-12-22T21:00Z on AC again after sleeping 17:40-22:00 local (no reboot); resumed #335 and #355; #336 and #356 have live jobs. #340's gate still to rerun when the queue is short.
 - 2026-12-22T21:19Z filed #363 (p1): the PC build doesn't link on develop since #342; fix it before the release PR, whose CI builds the PC. One line, src/platform/pc/vblank.c; start it when a worker slot is free.
 - 2026-12-22T22:28Z #335 reported, all checks pass (reports/335-1.md), gate waiting. #340's design is on #355's branch in full, so it lands and is gated with #355: worktree and worker entry removed, branch kept until then. Started #363 in the free slot.
+- 2026-12-23T00:13Z #363 reported (0aa0e09, reports/363-1.md): the PC links on macOS, Linux and Windows. Gate it after #335 merges, with develop merged in. #336: ctest 60 of 60, its other linux32 jobs queued. Follow-up to weigh: the local gate never links the PC build; the macOS one is native and takes under 10 min.
