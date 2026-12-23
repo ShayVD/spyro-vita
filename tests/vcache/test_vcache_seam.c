@@ -73,18 +73,16 @@ static void frame(const Face *f, int nf, int notes, int walk, GrVertex *vb, VCac
   if (notes)
     psx_vc_notes_begin(s_pool, sizeof s_pool, r, rows, p.ofx, p.ofy, p.h);
   for (i = 0; i < nf; i++, r += REC) {
-    const uint32_t first = notes ? g_vc_note->nv : 0;
+    struct VcNote *const note = notes && f[i].noted ? psx_vc_note_face(g_vc_note, r + 3) : NULL;
     for (k = 0; k < f[i].n; k++) {
       const uint32_t vxy = (uint32_t)(f[i].v[k][0] & 0xFFFF) | (uint32_t)f[i].v[k][1] << 16;
       const uint32_t vz = (uint32_t)(f[i].v[k][2] & 0xFFFF);
       const NgteRtp t = ngte_rtps_w(&p, vxy, vz);
       r[3 + 3 * k] = t.sxy;
       key[i][k][0] = (short)t.sxy, key[i][k][1] = (short)(t.sxy >> 16);
-      if (notes)
-        psx_vc_note_vertex(g_vc_note, vxy, vz);
+      if (note)
+        note->vxy[k] = vxy, note->vz[k] = (int16_t)vz;
     }
-    if (notes && f[i].noted)
-      psx_vc_note_face(g_vc_note, r + 3, first, 0, 1, 2, f[i].n == 4 ? 3 : 2);
   }
   if (notes)
     psx_vc_notes_end(r);
@@ -200,11 +198,8 @@ int main(void) {
     psx_vc_notes_begin(s_pool, sizeof s_pool, rec, rows, p.ofx, p.ofy, p.h);
     s = g_vc_note;
     for (i = 0; i < VC_NOTE_FACES + 8; i++)
-      psx_vc_note_face(s, rec + i * REC, 0, 0, 1, 2, 2);
+      CHECK((psx_vc_note_face(s, rec + i * REC) != NULL) == (i < VC_NOTE_FACES), "face %d", i);
     CHECK(s->nf == VC_NOTE_FACES && s->full == 8, "%u faces noted, %u past the room", s->nf, s->full);
-    for (i = 0; i < VC_NOTE_VERTS + 9; i++)
-      psx_vc_note_vertex(s, 0, 0);
-    CHECK(s->nv == VC_NOTE_VERTS, "%u vertices noted", s->nv);
     psx_vc_notes_end(rec);
   }
   printf("test_vcache_seam: %s (%d checks, %d failed)\n", s_fail ? "FAILED" : "passed", s_checks, s_fail);

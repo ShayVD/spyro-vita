@@ -7098,7 +7098,7 @@ void psx_vc_notes_begin(const void *base, size_t bytes, const void *from, const 
     return; /* a third pool: native_draw has two */
   s->base = (uintptr_t)base, s->bytes = bytes;
   s->lo = s->hi = (uint32_t)((uintptr_t)from - s->base);
-  s->nv = s->nf = s->full = 0;
+  s->nf = s->full = 0;
   memcpy(s->r, rows, sizeof s->r);
   s->ofx = ofx, s->ofy = ofy, s->h = h;
   g_vc_note = s;
@@ -7112,7 +7112,6 @@ void psx_vc_notes_end(const void *to) {
   s->hi = (uint32_t)((uintptr_t)to - s->base);
   g_vc_note_stats.lists++;
   g_vc_note_stats.faces += s->nf;
-  g_vc_note_stats.verts += s->nv;
   g_vc_note_stats.full += s->full;
   g_vc_note = NULL;
 }
@@ -7121,19 +7120,17 @@ void psx_vc_notes_line(char *out, size_t len) {
   VcNoteStats *const s = &g_vc_note_stats;
   const unsigned n = s->lists ? s->lists : 1;
   snprintf(out, len,
-           "terrain1 seam: a list: %u faces and %u vertices noted (%u bytes), %u faces past the room; corners with no "
-           "place of their own: %u given it, %u left on the whole pixel",
-           s->faces / n, s->verts / n,
-           (unsigned)((s->faces * sizeof g_vc_notes[0].f[0] + s->verts * sizeof g_vc_notes[0].v[0]) / n), s->full,
-           s->fixed / n, s->left / n);
+           "terrain1 seam: a list: %u faces noted (%u bytes), %u past the room; corners with no place of their own: "
+           "%u given it, %u left on the whole pixel",
+           s->faces / n, (unsigned)(s->faces * sizeof g_vc_notes[0].f[0] / n), s->full, s->fixed / n, s->left / n);
   memset(s, 0, sizeof *s);
 }
 
 /* Vertex v's place less the middle of pixel key, as rtp_apply_in works it out
  * from the same registers; 0: it has none (at the eye or behind it, or the
  * GTE clamped it), or key isn't its pixel */
-static int note_place(const VcNotes *s, const uint32_t v[2], const short *key, float *dx, float *dy) {
-  const int x = (short)v[0], y = (short)(v[0] >> 16), z = (short)v[1];
+static int note_place(const VcNotes *s, const struct VcNote *f, int c, const short *key, float *dx, float *dy) {
+  const int x = (short)f->vxy[c], y = (short)(f->vxy[c] >> 16), z = f->vz[c];
   const float mx = (float)((int64_t)s->r[0] * x + (int64_t)s->r[1] * y + (int64_t)s->r[2] * z) * (1.0f / 4096);
   const float my = (float)((int64_t)s->r[3] * x + (int64_t)s->r[4] * y + (int64_t)s->r[5] * z) * (1.0f / 4096);
   const float mz = (float)((int64_t)s->r[6] * x + (int64_t)s->r[7] * y + (int64_t)s->r[8] * z) * (1.0f / 4096);
@@ -7185,7 +7182,7 @@ static __attribute__((noinline)) void poly_noted(GrVertex *vertex, short *const 
       continue;
     for (k = 0; k < n; k++) /* which of the record's corners: they lie in order */
       c += (uintptr_t)xy[k] < (uintptr_t)xy[i];
-    if (lo == s->nf || s->f[lo].at != at || !note_place(s, s->v[s->f[lo].v[c]], xy[i], &dx, &dy)) {
+    if (lo == s->nf || s->f[lo].at != at || !note_place(s, &s->f[lo], c, xy[i], &dx, &dy)) {
       g_vc_note_stats.left++;
       continue;
     }

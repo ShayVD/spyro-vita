@@ -598,6 +598,18 @@ static inline u32 LowVXY(u32 w, u32 ox, u32 oy) {
   return ox - ((w >> 10) & 0x7FF) + ((oy - (w & 0x3FF)) << 16);
 }
 
+/* A face the CPU draws whole beside the GPU's (NOTES): its corners in its
+ * record's order */
+static void NoteLow(VcNotes *note, const u32 *r, u32 sec, u32 w0, int n, u32 ox, u32 oy, u32 oz) {
+  struct VcNote *const f = psx_vc_note_face(note, r + 3);
+  int k;
+  for (k = 0; f && k < n; k++) {
+    const u32 w = AT32(sec + SEC_DATA + ((w0 >> (24 - 6 * k)) & 0xFC));
+    f->vxy[k] = LowVXY(w, ox, oy);
+    f->vz[k] = (s16)LowVZ(w, oz);
+  }
+}
+
 /* The 3-word primitive that sets a semi-transparent polygon's blend mode
  * (the tpage bits from the polygon's colour word), before the polygon. */
 static inline u32 EmitBlendMode(u32 fp, u32 slot, u32 w1) {
@@ -620,7 +632,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
   const u32 lod1 = (AT32(env + 0x24) >> 7) - 0x20; /* the original's */
   const TerrainFill *const fill = port_terrain_fill();
   VcNotes *const note = NOTES(gpu);
-  u32 list = LIST_LOW, first = 0; /* first: the sector's first vertex noted */
+  u32 list = LIST_LOW;
   const NgteProj P = s_proj;
   NgteSync sync;
   ngte_sync_init(&sync);
@@ -692,11 +704,6 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
       vend = v0 + nv * 4 + 8;
       if (clip && (all & 0xF))
         continue;
-      if (note)
-        for (first = note->nv, k = 0; k < nv; k++) {
-          const u32 wk = AT32(v0 + k * 4);
-          psx_vc_note_vertex(note, LowVXY(wk, ox, oy), LowVZ(wk, oz));
-        }
     }
 
     cols = vend - 8;
@@ -774,7 +781,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
             u32 *r = nd_open(4);
             if (r) { /* D86: the record from the values, the stores skipped */
               if (note)
-                psx_vc_note_face(note, r + 3, first, w0 >> 26, w0 >> 20 & 63, i2 >> 3, i3 >> 3);
+                NoteLow(note, r, sec, w0, 4, ox, oy, oz);
               nd_mk_g4(r, c0 + code, xy0, c1, xy1, c2, xy2, c3, xy3);
               nd_put(r, slot, fp);
               fp += 0x24;
@@ -836,7 +843,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
             u32 *r = nd_open(3);
             if (r) {
               if (note)
-                psx_vc_note_face(note, r + 3, first, w0 >> 26, w0 >> 20 & 63, i2 >> 3, i2 >> 3);
+                NoteLow(note, r, sec, w0, 3, ox, oy, oz);
               nd_mk_g3(r, c0 + code, xy0, c1, xy1, c2, xy2);
               nd_put(r, slot, fp);
               fp += 0x1C;
@@ -871,6 +878,18 @@ static inline u32 HighVertexXY(u32 w, u32 oy, u32 oz) {
   u32 x = oy - ((w >> 8) & 0x1FFC);
   u32 y = oz - ((w << 2) & 0xFFC);
   return x + (y << 16);
+}
+/* NoteLow's for a high-poly face: a quad's record has corners 0, 1, 3, 2 */
+static void NoteHigh(VcNotes *note, const u32 *r, u32 sec, u32 counts, u32 w0, int n, u32 ox, u32 oy, u32 oz) {
+  const u32 vbase = sec + SEC_DATA + ((counts >> 22) & 0x3FC);
+  struct VcNote *const f = psx_vc_note_face(note, r + 3);
+  int k;
+  for (k = 0; f && k < n; k++) {
+    const int c = n == 4 && k > 1 ? 5 - k : k;
+    const u32 w = AT32(vbase + (w0 >> (24 - 8 * c) & 0xFF) * 4);
+    f->vxy[k] = HighVertexXY(w, oy, oz);
+    f->vz[k] = (s16)HighVertexZ(w, ox);
+  }
 }
 
 /* A vertex's colour faded from its near colour to its far one: F is 0x1000
@@ -1017,7 +1036,6 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
   u32 list = LIST_HIGH, l2x2 = LIST_LOW, l4x4 = LIST_4X4;
   const NgteProj P = s_proj;
   VcNotes *const note = NOTES(gpu);
-  u32 first = 0; /* the sector's first vertex noted */
   NgteSync sync;
   ngte_sync_init(&sync);
   {
@@ -1130,11 +1148,6 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       } else {
         clip_tests = 0;
       }
-      if (note)
-        for (first = note->nv, k = 0; k < nv; k++) {
-          const u32 wk = AT32(vbase + k * 4);
-          psx_vc_note_vertex(note, HighVertexXY(wk, oy, oz), HighVertexZ(wk, ox));
-        }
     }
     if (claimed)
       gpu->hp[gpu->nhp++] = (u8)high_sector[at];
@@ -1207,7 +1220,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
           /* native_draw (D86): the record from the values below, in the
            * primitive's vertex order (0, 1, 3, 2); its stores skipped */
           if (note)
-            psx_vc_note_face(note, r + 3, first, i0 >> 2, i1 >> 2, i3 >> 2, i2 >> 2);
+            NoteHigh(note, r, sec, counts, w0, 4, ox, oy, oz);
           fp = HighQuadRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                               far_t, xy0, xy1, xy2, xy3, z0, z1, z2, z3);
           continue;
@@ -1318,7 +1331,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       slot = ((zavg + ((w3p & 0x38) >> 1)) << 3);
       if ((r = nd_open(3)) != NULL) {
         if (note)
-          psx_vc_note_face(note, r + 3, first, i0 >> 2, i1 >> 2, i2 >> 2, i2 >> 2);
+          NoteHigh(note, r, sec, counts, w0, 3, ox, oy, oz);
         fp = HighTriRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                            far_t, xy0, xy1, xy2, z0, z1, z2);
         continue;

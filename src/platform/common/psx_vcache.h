@@ -325,9 +325,8 @@ void psx_vc_derive(int how, unsigned int sxy, unsigned int a, unsigned int b, in
  * pixel (VREF_NOPOS), as the face beside it is. The GPU's terrain is always at
  * its exact place, so beside it such a corner left a gap. The terrain the CPU
  * still draws in a list with a packet for the GPU therefore says where its
- * corners come from: per sector the vertices as the GTE took them, per face
- * its record and four of those; the walk works a place out only for a corner
- * that has none.
+ * corners come from: per face its record and the vertices as the GTE took
+ * them; the walk works a place out only for a corner that has none.
  *
  * Its own storage, one set for each of native_draw's record pools, found by
  * the record's address: the game writes a set only while it writes that
@@ -335,23 +334,23 @@ void psx_vc_derive(int how, unsigned int sxy, unsigned int a, unsigned int b, in
  * walk needs no other rule than the records' own. The presenter has neither
  * (its lists carry no packet): env_hand.c's copy for it compiles this out,
  * and its walk, which has another vertex buffer, never looks. */
-enum { VC_NOTE_SETS = 2, VC_NOTE_VERTS = 4096, VC_NOTE_FACES = 2048 };
+enum { VC_NOTE_SETS = 2, VC_NOTE_FACES = 2048 };
 typedef struct VcNotes {
   uintptr_t base;    /* the pool's first word */
   size_t bytes;
   uint32_t lo, hi;   /* the terrain's records, as offsets */
-  uint32_t nv, nf, full;
+  uint32_t nf, full;
   int r[9], ofx, ofy, h; /* the projection (no translation) */
-  uint32_t v[VC_NOTE_VERTS][2]; /* VXY0, VZ0 */
-  struct {
+  struct VcNote {
     uint32_t at;     /* its first corner's xy, as an offset; ascending */
-    uint16_t v[4];   /* in the record's order */
+    uint32_t vxy[4]; /* VXY0 and VZ0 of its corners, in the record's order */
+    int16_t vz[4];
   } f[VC_NOTE_FACES];
 } VcNotes;
 extern VcNotes g_vc_notes[VC_NOTE_SETS];
 extern VcNotes *g_vc_note; /* the set being written, or NULL */
 typedef struct {
-  uint32_t lists, faces, verts, full; /* noted (the game thread's), and faces past the room */
+  uint32_t lists, faces, full; /* noted (the game thread's), and past the room */
   uint32_t fixed, left; /* corners given their place; still on the whole pixel, or a cut piece's */
 } VcNoteStats;
 extern VcNoteStats g_vc_note_stats;
@@ -360,22 +359,17 @@ void psx_vc_notes_line(char *out, size_t len); /* them, for a log, and back to 0
  * record `to` */
 void psx_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h);
 void psx_vc_notes_end(const void *to);
-/* The face whose record has its first xy at xy0, corners a, b, c, d (d again
- * c for a triangle), numbers of vertices noted since base */
-static inline void psx_vc_note_face(VcNotes *s, const void *xy0, uint32_t base, uint32_t a, uint32_t b, uint32_t c,
-                                    uint32_t d) {
-  if (s->nf == VC_NOTE_FACES || base + 256 > VC_NOTE_VERTS) {
+/* Room for the face whose record has its first xy at xy0, or NULL: the
+ * caller fills in the corners (a triangle's three) */
+static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
+  struct VcNote *const f = &s->f[s->nf];
+  if (s->nf == VC_NOTE_FACES) {
     s->full++;
-    return;
+    return NULL;
   }
-  s->f[s->nf].at = (uint32_t)((uintptr_t)xy0 - s->base);
-  s->f[s->nf].v[0] = (uint16_t)(base + a), s->f[s->nf].v[1] = (uint16_t)(base + b);
-  s->f[s->nf].v[2] = (uint16_t)(base + c), s->f[s->nf].v[3] = (uint16_t)(base + d);
   s->nf++;
-}
-static inline void psx_vc_note_vertex(VcNotes *s, uint32_t vxy, uint32_t vz) {
-  if (s->nv < VC_NOTE_VERTS)
-    s->v[s->nv][0] = vxy, s->v[s->nv][1] = vz, s->nv++;
+  f->at = (uint32_t)((uintptr_t)xy0 - s->base);
+  return f;
 }
 
 extern int psx_vcache_polys;
