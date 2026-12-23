@@ -668,6 +668,38 @@ static inline u32 EmitBlendMode(u32 fp, u32 slot, u32 w1) {
   return fp + 0xC;
 }
 
+/* A sector listed for its marked faces alone (#368): those faces' numbers,
+ * and the vertices they name (used, a bit each), so that nothing else in it
+ * is transformed or looked at. Not the GPU's (claimed: its opaque ones).
+ * Returns how many. */
+static u32 MarkedFaces(const u32 mark[8], u32 face0, int claimed, u8 pick[255], u32 used[2]) {
+  u32 n = 0, k, m;
+  used[0] = used[1] = 0;
+  for (k = 0; k < 8; k++)
+    for (m = mark[k]; m; m &= m - 1) {
+      const u32 f = k * 32 + (u32)__builtin_ctz(m), w0 = AT32(face0 + f * 8);
+      int c;
+      if (claimed && !(AT32(face0 + f * 8 + 4) & 4))
+        continue;
+      for (c = 8 + 6 * TF_MUTANT(TF_MUT_VERTEX); c <= 26; c += 6)
+        used[w0 >> (c + 5) & 1] |= 1u << (w0 >> c & 31);
+      pick[n++] = (u8)f;
+    }
+  if (TF_MUTANT(TF_MUT_ALL))
+    used[0] = used[1] = ~0u;
+  return n;
+}
+
+/* Vertex w into the scratchpad at scr: SXY, or clipping SXY << 5 | flags, and
+ * SZ. Returns the flags, or ~0 without. */
+static inline u32 LowVertex(const NgteProj *P, u32 w, u32 ox, u32 oy, u32 oz, u32 clip, u32 scr) {
+  const NgteRtp t = ngte_rtps_w(P, LowVXY(w, ox, oy), LowVZ(w, oz));
+  const u32 f = clip ? ClipLowFlags(t.sxy, 4) : t.sxy;
+  AT32(scr + 4) = t.sz3;
+  AT32(scr) = f;
+  return f;
+}
+
 /* Low-poly polygon (8 bytes): word 0 the four vertices (6 bits each, x8 in
  * the scratchpad), double-sided (0x80) and a depth bias (0x1F); word 1 the
  * four colours (6 bits each, x4), an OT bias (0xF8), semi-transparent (4)
@@ -686,8 +718,10 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
   TF_ADD(draws, 1);
 
   for (;;) {
-    u32 entry, clip, sec, w, oz, ox, oy, counts, vp, vend, next, scr, all, cols, poly, pend;
-    u32 num = 0, face0; /* the sector's number, when it has faces that stay (#354) */
+    u32 entry, clip, sec, w, oz, ox, oy, counts, nv, all, cols, face0, faces, k;
+    u32 num = 0; /* the sector's number, when it has faces that stay (#354) */
+    u32 mark[8], used[2]; /* and its marks; only: the vertices they name, */
+    u8 pick[255];         /* and their faces */
     int filled = 0, only = 0, claimed = 0; /* claimed: its opaque faces are the GPU's */
     const u32 at = (list - LIST_LOW) >> 2;
     entry = AT32(list);
@@ -720,60 +754,48 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
     oy = (u32)cam->z - AT16(sec + SEC_ORIGIN_Z + 2);
     counts = AT32(sec + SEC_LOW);
 
-    /* Transform the vertices into the scratchpad, 8 bytes each: SXY (or,
-     * clipping, SXY << 5 | flags) and SZ. The asm loads two vertices ahead,
-     * so V0 ends up holding the word after the last (the first colour). */
-    vp = sec + SEC_DATA;
-    scr = SCRATCH_BASE;
-    all = ~0u;
-    {
-      /* vertex k is the word at SEC_DATA + 4k; counts & 0xFF of them, and
-       * V0 is left holding the next word */
-      const u32 nv = counts & 0xFF, v0 = sec + SEC_DATA;
-      u32 k;
-      TF_ADD(sectors, 1), TF_ADD(verts, nv);
-      TF_ADD(only_sectors, only), TF_ADD(only_verts, only ? nv : 0);
-      ngte_rtps_run(&sync, nv);
-      for (k = 0; k < nv; k++) {
-        const u32 wk = AT32(v0 + k * 4), vz = LowVZ(wk, oz), vxy = LowVXY(wk, ox, oy);
-        const NgteRtp t = ngte_rtps_w(&P, vxy, vz);
-        if (k + 4 >= nv)
-          ngte_rtps_rec(&sync, vxy, vz, NGTE_RD_SZ3);
-        AT32(scr + 4) = t.sz3;
-        if (!clip) {
-          AT32(scr) = t.sxy;
-        } else {
-          const u32 f = ClipLowFlags(t.sxy, 4);
-          all &= f;
-          AT32(scr) = f;
-        }
-        scr += 8;
-      }
-      w = AT32(v0 + nv * 4);
-      ngte_v0(&sync, LowVXY(w, ox, oy), LowVZ(w, oz));
-      vend = v0 + nv * 4 + 8;
-      if (clip && (all & 0xF))
-        continue;
-    }
+    nv = counts & 0xFF;
+    faces = counts >> 16 & 0xFF;
+    cols = sec + SEC_DATA + nv * 4;
+    face0 = cols + ((counts >> 6) & 0x3FC);
+    if (filled)
+      tf_row(fill, num, faces, mark);
 
-    cols = vend - 8;
-    poly = cols + ((counts >> 6) & 0x3FC);
-    pend = poly + ((counts >> 13) & 0x7F8);
-    face0 = poly;
-    for (; poly != pend; poly += 8) {
+    /* Transform the vertices into the scratchpad, 8 bytes each: SXY (or,
+     * clipping, SXY << 5 | flags) and SZ. Vertex k is the word at
+     * SEC_DATA + 4k. */
+    all = ~0u;
+    TF_ADD(sectors, 1), TF_ADD(only_sectors, only);
+    if (only) {
+      faces = MarkedFaces(mark, face0, claimed, pick, used);
+      TF_ADD(faces, faces), TF_ADD(only_faces, faces);
+      for (k = 0; k < 2; k++)
+        for (w = used[k]; w; w &= w - 1) {
+          const u32 v = k * 32 + (u32)__builtin_ctz(w);
+          all &= LowVertex(&P, AT32(sec + SEC_DATA + v * 4), ox, oy, oz, clip, SCRATCH_BASE + v * 8);
+          TF_ADD(verts, 1), TF_ADD(only_verts, 1);
+        }
+    } else {
+      for (k = 0; k < nv; k++)
+        all &= LowVertex(&P, AT32(sec + SEC_DATA + k * 4), ox, oy, oz, clip, SCRATCH_BASE + k * 8);
+      TF_ADD(verts, nv);
+    }
+    if (clip && (all & 0xF))
+      continue;
+
+    for (k = 0; k < faces; k++) {
+      const u32 poly = face0 + (only ? pick[k] : k) * 8;
       const u32 w0 = AT32(poly), w1 = AT32(poly + 4);
       const u32 p0 = SC((w0 >> 23) & 0x1F8), p1 = SC((w0 >> 17) & 0x1F8);
       const u32 i2 = (w0 >> 11) & 0x1F8, i3 = (w0 >> 5) & 0x1F8;
       const u32 two_sided = w0 & 0x80, bias8 = (w0 & 0x1F) << 3;
       u32 xy0, xy1, xy2, z0, z1, z2, depth, fade, c0, slot, code;
       u32 near = lod;
-      TF_ADD(faces, 1), TF_ADD(only_faces, only), TF_ADD(tests, filled);
+      TF_ADD(faces, !only);
       if (claimed && !(w1 & 4))
         continue;
-      if (filled && tf_face(fill, num, (poly - face0) >> 3))
+      if (only ? !TF_MUTANT(TF_MUT_NEAR) : filled && (mark[k >> 5] >> (k & 31) & 1) && !TF_MUTANT(TF_MUT_BOTH))
         near = lod1; /* nothing stands in for this face */
-      else if (only)
-        continue;
       xy0 = AT32(p0);
       xy1 = AT32(p1);
       xy2 = AT32(SC(i2));

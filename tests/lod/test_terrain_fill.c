@@ -103,6 +103,35 @@ static int alone(Quad lp, Quad hp) {
   return marked();
 }
 
+/* tf_row against tf_face: sectors of every length at every place in a byte,
+ * the bits after each one set */
+static void rows(void) {
+  static TerrainFill t;
+  uint32_t seed = 368, s, k, row[8];
+  int bad = 0, past = 0;
+  memset(&t, 0, sizeof t);
+  for (k = 0; k < sizeof t.keep; k++)
+    seed = seed * 1103515245u + 12345u, t.keep[k] = (uint8_t)(seed >> 16 | seed >> 24);
+  memset(t.any, 0xFF, sizeof t.any);
+  for (s = 0; s < 60; s++)
+    t.first[s + 1] = (uint16_t)(t.first[s] + (s < 4 ? 255 - s * 31 : s * 37 % 131)), t.n++;
+  for (s = 0; s < t.n; s++) {
+    const uint32_t n = (uint32_t)(t.first[s + 1] - t.first[s]);
+    tf_row(&t, s, 255, row);
+    for (k = 0; k < 256; k++)
+      if (k < n)
+        bad += (int)(row[k >> 5] >> (k & 31) & 1) != tf_face(&t, s, k);
+      else
+        past += (int)(row[k >> 5] >> (k & 31) & 1);
+    tf_row(&t, s, n / 2, row); /* the sector says it has fewer */
+    for (k = n / 2; k < 256; k++)
+      past += (int)(row[k >> 5] >> (k & 31) & 1);
+  }
+  CHECK(t.first[t.n] > 4000, "row: the test has too few faces");
+  CHECK(!bad, "row: %d marks other than tf_face's", bad);
+  CHECK(!past, "row: %d marks past a sector's faces", past);
+}
+
 static void synth(void) {
   const Quad g = quad(2, 300, 200, 200, 400, 400);
   int a, k;
@@ -155,6 +184,7 @@ static void synth(void) {
   sector(3000, 0, g, g);
   s_words[s_len - 4] |= 200u << 24; /* an HP corner the sector doesn't have */
   CHECK(marked(), "malformed: a face with a missing corner covers");
+  rows();
   printf("terrain fill synth: %d checks, %d failed\n", s_checks, s_fail);
 }
 
