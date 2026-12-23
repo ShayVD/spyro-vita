@@ -14,6 +14,11 @@
  *   test_terrain_fill_env WAD.WAD [-m MUTANT]
  * Exit 77 without the file. Mutants: 1 the marks thrown away, 2 every face
  * marked. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "mips2c_rt.h"
 #include "buffers.h"
 #include "graphics.h"
@@ -23,8 +28,7 @@
 #include "terrain_fill.h"
 #include "../terrain/wad.h"
 
-extern char g_Camera[], g_Environment[], g_SkipLowPolyWorld[], g_WorldOT[];
-extern char D_800757B0[];
+extern char g_Camera[], g_Environment[];
 extern int g_native_draw, g_fast_render, g_LevelId, g_LoadStage;
 extern P32F(uint32_t *) s1_scratch_relocs[];
 void CameraUpdateMatrices(void);
@@ -34,6 +38,7 @@ u32 func_800258F0(u32, u32, u32, u32, u32, u32, u32, u32);
 
 #define W(p, off) (*(u32 *)((char *)(p) + (off)))
 #define ADDR(p) ((u32)(uintptr_t)P32_ENC(p))
+#define AT(a) ((void *)P32_DEC(a))
 
 /* overlay space, all of it free here */
 enum { AT_LEVEL = 0x80090000u, AT_PRIMS = 0x80180000u, AT_OT = 0x801F0000u, SLOTS = 2048 };
@@ -91,14 +96,14 @@ static void draw(Faces *o, int scale) {
   u32 end, p;
   int i, k;
   g_lod_k = scale;
-  W(D_800757B0, 0) = base;
+  W(&D_800757B0, 0) = base;
   func_800258F0((u32)-1, 0, 0, 0, 0, 0, 0, 0);
   g_lod_k = LOD_ONE;
-  end = W(D_800757B0, 0);
+  end = W(&D_800757B0, 0);
   memset(s_slot, 0xFF, sizeof s_slot);
   for (i = 0; i < SLOTS; i++) {
     const u32 last = ot[i * 2];
-    for (p = ot[i * 2 + 1]; last; p = ADDR((void *)MEM_OT_NEXT(*(u32 *)P32_DEC(p)))) {
+    for (p = ot[i * 2 + 1]; last; p = ADDR((void *)MEM_OT_NEXT(*(u32 *)AT(p)))) {
       s_slot[(p - base) / 4] = (short)i;
       if (p == last)
         break;
@@ -107,7 +112,7 @@ static void draw(Faces *o, int scale) {
   }
   o->n = 0;
   for (p = base; p != end; p += (u32)(k + 1) * 4) {
-    const u32 *const q = P32_DEC(p);
+    const u32 *const q = AT(p);
     Face *const f = &o->f[o->n++];
     k = (int)(q[0] >> 24);
     if (p > end || k > 9 || !k || o->n == MOST) {
@@ -169,8 +174,8 @@ static void level(FILE *f, int li, int cameras) {
   W(g_Environment, 0x20) = l.tiles;
   W(g_Environment, 0x24) = 0x8000; /* initialization.c */
   W(g_Environment, 0x28) = 0x28000;
-  W(g_WorldOT, 0) = ADDR(PSX_ARENA(AT_OT));
-  W(g_SkipLowPolyWorld, 0) = 0;
+  W(&g_WorldOT, 0) = ADDR(PSX_ARENA(AT_OT));
+  W(&g_SkipLowPolyWorld, 0) = 0;
   g_LevelId = id;
   g_LoadStage = -1;
 
@@ -196,13 +201,13 @@ static void level(FILE *f, int li, int cameras) {
     memset(fill->any, 0xFF, sizeof fill->any), memset(fill->keep, 0xFF, sizeof fill->keep);
   keep = *fill;
   for (i = 0; i < l.count; i++) { /* the low-poly pass alone; no animation */
-    uint8_t *const sec = P32_DEC(table[i]);
+    uint8_t *const sec = AT(table[i]);
     W(sec, 4) |= 0x4000;
     W(sec, 0x18) = 0xFFFFFFFFu;
   }
 
   for (c = 0; c < cameras; c++) {
-    const uint8_t *const sec = P32_DEC(table[rnd((int)l.count)]);
+    const uint8_t *const sec = AT(table[rnd((int)l.count)]);
     const u32 xy = W(sec, 8), z = W(sec, 12) >> 16;
     W(g_Camera, 0x28) = (xy >> 16) * 16 + (u32)rnd(8000);
     W(g_Camera, 0x2C) = (xy & 0xFFFF) * 16 + (u32)rnd(8000);

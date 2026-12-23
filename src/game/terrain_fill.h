@@ -32,7 +32,7 @@
 
 /* A level has at most 255 sectors (the occlusion lists name them in a byte,
  * 0xFF ending the list), a sector 255 faces. The most LP faces on the disc
- * are about 3,900 a level (tests/lod terrain_fill_levels prints them); a
+ * are 4,113 at most in a level (tests/lod terrain_fill_levels prints them); a
  * level over TF_FACES gets no marks past them. */
 enum { TF_SECTORS = 255, TF_FACES = 8192 };
 enum { TF_GAP = 32 }; /* in the LP vertices' units of 16: 512 in the world */
