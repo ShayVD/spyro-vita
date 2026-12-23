@@ -9,7 +9,39 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 357,
+      "attempt": 1,
+      "agent": "a70158e483b4f1494",
+      "branch": "feat/357-gpu-terrain-step-3-far-and-middle-opaque",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-357",
+      "files": [
+        "src/game/env_hand.c",
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/common/psx_terrain.h",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/pc/terrain_gl.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/linux32/gpu_soft.c",
+        "CMakeLists.txt",
+        "src/platform/common/gpu_walk.c",
+        "src/platform/common/psx_gpu.h",
+        "src/game/order_table.c",
+        "src/game/native_draw.h",
+        "src/platform/vita/main.c",
+        "src/platform/vita/CMakeLists.txt",
+        "src/platform/pc/CMakeLists.txt",
+        "src/platform/linux32/CMakeLists.txt",
+        "tests/walk/",
+        "tests/terrain/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-23T06:06Z"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
