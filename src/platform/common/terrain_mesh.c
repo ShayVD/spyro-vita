@@ -15,7 +15,7 @@
 
 enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT, MUT_MARKS,
        MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS, MUT_CORNERS,
-       MUT_CUT4, MUT_ORIENT, MUT_PIECE, MUT_PLACE, MUT_EDGE, MUT_NOSUB, MUT_BACK, MUT_ROOM };
+       MUT_CUT4, MUT_ORIENT, MUT_PIECE, MUT_PLACE, MUT_EDGE, MUT_NOSUB, MUT_BACK, MUT_ROOM, MUT_SLIVER, MUT_KEY };
 #if TERRAIN_TEST
 extern int g_terrain_mutant;
 #define MUTANT(m) (g_terrain_mutant == (m))
@@ -1121,11 +1121,17 @@ static int faces_eye(const int32_t *a, const int32_t *b, const int32_t *c) {
 }
 
 /* How the game cuts the face: 0 not at all, since none of it shows, 1 2x2,
- * 2 4x4 */
-static int cut_kind(const Eye *eye, const float cam[3], const TerrainHpVertex *v, int flags) {
+ * 2 4x4. *edges: along which of its edges the eye is on the front of it
+ * somewhere. The triangles there are drawn both ways round, so those of a part
+ * that faces away would show without it: beside the camera, where they aren't
+ * thin, as a line across the picture. Along an edge of a cut quad the side the
+ * eye is on changes evenly from the triangle at one corner to that at the
+ * other, so if neither faces the eye nothing between them does. */
+static int cut_kind(const Eye *eye, const float cam[3], const TerrainHpVertex *v, int flags, uint8_t *edges) {
   const int n = flags & TERRAIN_FACE_TRI ? 3 : 4, rev = (flags & TERRAIN_FACE_REV) != 0;
   int32_t e[4][3];
   int k, a, ahead = 0, close = 0, out = 15;
+  *edges = 15;
   for (k = 0; k < n; k++) {
     float w;
     for (a = 0; a < 3; a++)
@@ -1141,9 +1147,18 @@ static int cut_kind(const Eye *eye, const float cam[3], const TerrainHpVertex *v
   if (!ahead || out)
     return 0;
   if (!(flags & TERRAIN_FACE_2S) && !MUTANT(MUT_BACK)) {
-    if (n == 3 ? !faces_eye(e[0], e[1 + rev], e[2 - rev])
-               : !faces_eye(e[0], e[rev ? 3 : 1], e[rev ? 1 : 3]) && !faces_eye(e[1], e[2 + rev], e[3 - rev]))
-      return 0;
+    if (n == 3) {
+      if (!faces_eye(e[0], e[1 + rev], e[2 - rev]))
+        return 0;
+    } else {
+      int at[4]; /* the triangle at each corner; the halves are 0's and 2's */
+      for (k = 0; k < 4; k++)
+        at[k] = faces_eye(e[k], e[(k + (rev ? 3 : 1)) & 3], e[(k + (rev ? 1 : 3)) & 3]);
+      if (!at[0] && !at[2])
+        return 0;
+      if (!MUTANT(MUT_SLIVER))
+        *edges = (uint8_t)((at[0] | at[1]) | (at[0] | at[3]) << 1 | (at[1] | at[2]) << 2 | (at[3] | at[2]) << 3);
+    }
   }
   return close && !MUTANT(MUT_CUT4) ? 2 : 1;
 }
@@ -1202,6 +1217,7 @@ static int side_cut(Side *d, TerrainPacket *p, uint32_t i) {
     const TerrainHpVertex *v = mesh + q->at;
     uint32_t at = l->m.sec[i].hp.first + q->at, n;
     int in = 0, kind, cut, a;
+    uint8_t edges;
     float e[3];
     TerrainCut *c;
     while (run < end && q->at >= (uint32_t)run->at + run->n)
@@ -1212,7 +1228,7 @@ static int side_cut(Side *d, TerrainPacket *p, uint32_t i) {
       e[a] = v->pos[a] + (float)v->centre[a] - p->cam.pos[a];
     if (dot3(d->eye.rw, e) * 4.0f - 2.0f >= TERRAIN_CUT)
       continue;
-    kind = cut_kind(&d->eye, p->cam.pos, v, q->flags);
+    kind = cut_kind(&d->eye, p->cam.pos, v, q->flags, &edges);
     if (!kind)
       continue;
     if (!d->hq)
@@ -1228,6 +1244,7 @@ static int side_cut(Side *d, TerrainPacket *p, uint32_t i) {
     c->face = (uint16_t)f, c->first = 0, c->at = (uint16_t)at;
     c->moved = in ? p->at[0][i] : 0;
     c->flags = (uint8_t)cut;
+    c->edges = edges;
     p->cut_verts += n;
   }
   return 1;
@@ -1703,27 +1720,34 @@ static void pieces(const TerrainPacket *p, const TerrainCut *c, const TerrainHpV
   }
 }
 
-/* What a near face's pieces are made from: its corners, and its texture's
- * places. Sets TERRAIN_CUT_SOFT. */
-static uint32_t cut_key(const TerrainPacket *p, TerrainCut *c) {
+/* What a near face's pieces are made from: its texture's places (each filling
+ * of one has a number of its own) and its corners. The sector's version stays
+ * whole: a vertex that moves along x changes only the top bits of both its
+ * halves, and folded together they take one place for another (#359). Sets
+ * TERRAIN_CUT_SOFT. */
+static TerrainCutAt cut_key(const TerrainPacket *p, TerrainCut *c) {
   const int own = (c->flags & TERRAIN_CUT_OWN) != 0;
   const uint32_t b = p->block_of[p->mesh->face[c->face].tile][own];
-  uint32_t h = 0x811C9DC5u, k;
+  const uint64_t ver = c->moved ? p->moved[c->moved - 1].ver : 0;
+  TerrainCutAt o = {{(uint32_t)ver, (uint32_t)(ver >> 32)}, 0x811C9DC5u, 0, (uint16_t)s_in.fill};
+  uint32_t k;
   c->flags &= (uint8_t)~TERRAIN_CUT_SOFT;
   for (k = 0; k < (own ? 4u : 1u); k++) {
     if (!b || !p->place[b - 1 + k]) {
       c->flags |= TERRAIN_CUT_SOFT;
-      h = 1;
+      o.tex = 1;
       break;
     }
-    h = (h ^ p->place_serial[b - 1 + k]) * 0x01000193u;
+    o.tex = (o.tex ^ p->place_serial[b - 1 + k]) * 0x01000193u;
   }
-  if (c->moved) {
-    const uint64_t ver = p->moved[c->moved - 1].ver;
-    h = (h ^ (uint32_t)ver) * 0x01000193u;
-    h = (h ^ (uint32_t)(ver >> 32)) * 0x01000193u;
-  }
-  return h | 1;
+  if (!o.tex)
+    o.tex = 1;
+  if (MUTANT(MUT_KEY))
+    o.ver[0] &= 0x01FFFFFFu, o.ver[1] &= 0x01FFFFFFu;
+  return o;
+}
+static int cut_there(const TerrainCutAt *at, const TerrainCutAt *key) {
+  return at->tex == key->tex && at->ver[0] == key->ver[0] && at->ver[1] == key->ver[1] && at->gen == key->gen;
 }
 static TerrainCutAt *cut_at(const TerrainPacket *p, const TerrainCut *c) {
   return &p->mesh->cut_at[c->face * 2u + (c->flags & TERRAIN_CUT_4 ? 1 : 0)];
@@ -1754,8 +1778,9 @@ static int cut_indices(const TerrainPacket *p, int soft, uint16_t *out, uint32_t
         out[used + 1] = (uint16_t)(c->first + s->idx[k + 1 + (rev ^ m)]);
         out[used + 2] = (uint16_t)(c->first + s->idx[k + 2 - (rev ^ m)]);
       }
-    for (k = s->ntri; k < s->ntri + s->nedge && !MUTANT(MUT_EDGE); k++)
-      out[used++] = (uint16_t)(c->first + s->idx[k]);
+    for (k = 0; k < s->nedge && !MUTANT(MUT_EDGE); k++)
+      if (c->edges >> k / (s->nedge / s->corners) & 1)
+        out[used++] = (uint16_t)(c->first + s->idx[s->ntri + k]);
     if (*top < c->first + s->n - 1u)
       *top = c->first + s->n - 1u;
   }
@@ -1777,10 +1802,9 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
       p->place_serial[i] = p->place[i] ? g_terrain_places[p->place[i] - 1].serial : 0;
     }
     for (i = 0; i < p->ncut; i++) {
-      const uint32_t key = cut_key(p, &p->cut[i]);
-      const TerrainCutAt *const at = cut_at(p, &p->cut[i]);
+      const TerrainCutAt key = cut_key(p, &p->cut[i]);
       st->soft += (p->cut[i].flags & TERRAIN_CUT_SOFT) != 0;
-      if (at->key != key || at->gen != (uint16_t)s_in.fill)
+      if (!cut_there(cut_at(p, &p->cut[i]), &key))
         hp += cut_verts(p, &p->cut[i]);
     }
     for (i = 0; i < p->nmoved; i++)
@@ -1806,11 +1830,11 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
     }
     for (i = 0, from = o->nhp; i < p->ncut; i++) {
       TerrainCut *const c = &p->cut[i];
-      const uint32_t key = cut_key(p, c);
+      const TerrainCutAt key = cut_key(p, c);
       TerrainCutAt *const at = cut_at(p, c);
-      if (at->key != key || at->gen != (uint16_t)s_in.fill) {
+      if (!cut_there(at, &key)) {
         pieces(p, c, (c->moved ? (const TerrainHpVertex *)p->moved[c->moved - 1].from : l->m.hp) + c->at, o->hp + o->nhp);
-        at->key = key, at->gen = (uint16_t)s_in.fill, at->first = (uint16_t)o->nhp;
+        *at = key, at->first = (uint16_t)o->nhp;
         o->nhp += cut_verts(p, c);
         st->cut_new++;
       }

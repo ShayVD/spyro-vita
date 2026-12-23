@@ -34,8 +34,9 @@ set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
 # on the face's mean depth alone (#370). Near faces (#359): 16 never 4x4, 19 a
 # texture's place taken from a picture on its way, 20 the edges left open, 21 a
 # piece behind the camera dropped, 22 those facing away cut too, 23 room asked
-# for that the pieces don't need
-foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14 15 16 19 20 21 22 23)
+# for that the pieces don't need, 24 the triangles along the edges of a part
+# that faces away, 25 a moved sector's version without its top bits
+foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14 15 16 19 20 21 22 23 24 25)
   add_test(NAME terrain_synth_mutant${m} COMMAND test_terrain synth -m ${m})
 endforeach()
 spyro_mutant_test(terrain_synth_mutant1 "terrain FAIL: winding: .*terrain synth: [0-9]+ checks, [1-9]")
@@ -59,6 +60,8 @@ spyro_mutant_test(terrain_synth_mutant20 "terrain FAIL: near: 2x2: face 0: an op
 spyro_mutant_test(terrain_synth_mutant21 "terrain FAIL: near: a piece behind the camera.*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant22 "terrain FAIL: near: 5 backs cut.*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant23 "terrain FAIL: room: the whole level and a full atlas: no room.*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant24 "terrain FAIL: near: bent: face .: a line where it faces away.*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant25 "terrain FAIL: near: bent: face .: an open edge.*terrain synth: [0-9]+ checks, [1-9]")
 
 # As tests/m2c_diff: the game's libraries, which refer to each other
 add_executable(test_terrain_env test_terrain_env.c "${TERRAIN_C}")

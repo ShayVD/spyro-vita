@@ -285,7 +285,8 @@ typedef struct TerrainFace {
 } TerrainFace;
 enum { TERRAIN_FACE_ROT = 3, TERRAIN_FACE_TRI = 4, TERRAIN_FACE_REV = 8, TERRAIN_FACE_2S = 16 };
 typedef struct TerrainCutAt {
-  uint32_t key; /* what they were made from */
+  uint32_t ver[2]; /* what they were made from: the moved sector's version, whole, */
+  uint32_t tex;    /* ... and the texture's places; 0: nothing made yet */
   uint16_t first, gen; /* the pool's filling */
 } TerrainCutAt;
 
@@ -296,6 +297,8 @@ typedef struct {
   uint16_t at;    /* its first vertex: the mesh's, or from the sector's moved ones on */
   uint8_t moved;  /* 0 the mesh's, or 1 + its sector's place in moved */
   uint8_t flags;
+  uint8_t edges;  /* which of its edges get their triangles, in Shape4's order
+                     (terrain_mesh.c) */
 } TerrainCut;
 enum { TERRAIN_CUT_4 = 1,    /* 4x4 pieces */
        TERRAIN_CUT_OWN = 2,  /* ... with pictures of their own, sixteen of 32x32 */

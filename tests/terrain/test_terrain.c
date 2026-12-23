@@ -864,6 +864,31 @@ static int same_place(const TerrainHpVertex *a, const TerrainHpVertex *b) { retu
 /* Every near face of p: its pieces cover it, none twice and none the wrong way
  * round, and each edge is closed against a neighbour that isn't cut, or in
  * halves. soft: how many must be drawn with the 32x32 texture */
+/* Whose edges the eye sees the front of, somewhere along them: bit e that from
+ * corner e to the next. The cut quad is bilinear, so at a corner its plane is
+ * that of the corner and the two beside it. */
+static unsigned front_edges(const TerrainPacket *p, const TerrainHpVertex *v, int nc, int flags) {
+  int at[4], k, a;
+  unsigned out = 0;
+  double e[4][3];
+  if (flags & TERRAIN_FACE_2S)
+    return (1u << nc) - 1;
+  for (k = 0; k < nc; k++) {
+    for (a = 0; a < 3; a++)
+      e[k][a] = (double)v[k].pos[a] - p->cam.pos[a];
+    e[k][2] += e[k][1] > 0;
+  }
+  for (k = 0; k < nc; k++) {
+    const double *const x = e[k], *const y = e[(k + 1) % nc], *const z = e[(k + nc - 1) % nc];
+    const double d = x[0] * (y[1] * z[2] - y[2] * z[1]) + x[1] * (y[2] * z[0] - y[0] * z[2]) + x[2] * (y[0] * z[1] - y[1] * z[0]);
+    at[k] = flags & TERRAIN_FACE_REV ? d < 0 : d > 0;
+  }
+  for (k = 0; k < nc; k++)
+    out |= (unsigned)(at[k] | at[(k + 1) % nc]) << k;
+  return out;
+}
+static unsigned s_edges_seen; /* bit n: a face with n edges shown */
+
 static void near_covers(const TerrainPacket *p, int soft, const char *what) {
   const uint32_t cap = TERRAIN_INDICES(p->mesh); /* (the renderers' room, no more) */
   uint16_t *const idx = malloc(cap * sizeof *idx);
@@ -915,7 +940,14 @@ static void near_covers(const TerrainPacket *p, int soft, const char *what) {
     }
     CHECK(flags & TERRAIN_FACE_2S ? area == 0 && all == 2 * want : area == want && all == want,
           "%s: face %u's pieces cover %g of %g", what, (unsigned)i, (double)area, (double)want);
-    CHECK(closed == (unsigned)((1 << nc) - 1) * 17, "%s: face %u: an open edge (%x)", what, (unsigned)i, closed);
+    {
+      const unsigned front = front_edges(p, v, nc, flags) * 17;
+      CHECK((closed & front) == front, "%s: face %u: an open edge (%x of %x)", what, (unsigned)i, closed, front);
+      CHECK(!(closed & ~front), "%s: face %u: a line where it faces away (%x of %x)", what, (unsigned)i, closed, front);
+      for (e = m = 0; e < nc; e++)
+        m += closed >> e & 1;
+      s_edges_seen |= 1u << m;
+    }
   }
   CHECK(nsoft == soft, "%s: %d faces with the 32x32 texture, not %d", what, nsoft, soft);
   free(idx);
@@ -1100,6 +1132,19 @@ static void check_near(void) {
     CHECK(g_terrain_stats.cut_new - first == (k ? 0 : NEAR_FACES), "near: moved: %u faces made",
           (unsigned)(g_terrain_stats.cut_new - first));
   }
+  /* a quad bent so far that part of it faces away: no triangles along the
+   * edges that do */
+  s_edges_seen = 0;
+  for (k = 0; k < 15 * 40; k++) {
+    cam = camera(0, 0x300);
+    cam.pos[1] += (float)(k / 40 % 5 - 2) * 0xC0, cam.pos[2] += (float)(k / 40 % 3 - 1) * 0xC0;
+    move(1, 0, vert(k % 40 < 20 ? 400 + (k % 40 - 10) * 16 : 40 + (k % 40 - 20) * 48, 300, 200));
+    terrain_sector_moved(1, 0x0001FFFFu);
+    p = near_frame(&lv, 20, ++tick, &cam, 2, &got);
+    place(p, ++swap);
+    near_covers(p, 0, "near: bent");
+  }
+  CHECK((s_edges_seen & 0x18) == 0x18 && s_edges_seen & 6, "near: bent: the test tests nothing (%x)", s_edges_seen);
   /* pool after pool of them */
   before = g_terrain_stats;
   for (k = 0; k < 200; k++) {
