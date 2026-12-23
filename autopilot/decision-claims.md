@@ -69,3 +69,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D329 #367 terrain draw path (2026-12-23T04:38:22Z)
 - D330 #354 fill rule (2026-12-23T06:02:35Z)
 - D331 #357 GPU terrain step 3 (2026-12-23T13:49:39Z)
+- D332 the Vita session of 2026-12-23 (2026-12-23T14:43:25Z)
