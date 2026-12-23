@@ -25,7 +25,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     {
       "issue": 368,
       "attempt": 1,
-      "agent": "pending",
+      "agent": "a0d9d89deab3f3ae9",
       "branch": "fix/368-the-fill-rule-costs-0-5-ms-a-vblank-in",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-368",
       "files": [
