@@ -499,3 +499,63 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - The time saved on hardware is not measured (#259: an Artisans A/B, needing the owner's yes).
   - `same_depth` on the record path (`add_cand`, `hk_pair`) could take the same integer form, after the same check of its x87 sites.
   - `res_several`, `derive`'s #217 branch, `sev_depths` and `own_point` still use the float `near8`.
+
+### D323. The port was checked against OpenPete's older Spyro 1 fixes (v0.1.3 to v0.5.0); the black row under the pause menu is the original's and stays (#352, 2026-12-22)
+
+- **Why:** the owner asked for OpenPete's solutions in full. #334, #335, #336 and #340 cover its v0.5.0 fixes and its float terrain; its earlier fixes had never been compared with our port.
+- **Result** (`docs/openpete-audit.md`, 17 entries, OpenPete read at f5ec9f6f): 4 shared, 1 the original's own look, 10 absent, 2 not seen. No crash or memory overrun is shared.
+  - **Shared:** the credits' letters at 30 fps, Town Square's bulls (30 Hz logic with interpolation only), the portal's sky on entry (#353); terrain faces that exist only in the low-poly model at a longer draw distance, seen only from free-camera poses (#354).
+  - **Ours alone, found on the way:** line sparks stretch for one frame in dragon rescues (#353).
+- **Chosen:** the black row under the pause menu stays. PCSX-Redux shows it too.
+- **Not seen is not absent:** big mobys culled at the 16:9 edges, and mobys at the edges in dragon cutscenes (two rescues compared, not every dragon).
+- **Checked:** the macOS host build; linux32 for the locked chests; PCSX-Redux for the pause menu. Nothing ran on a Vita. Gate: host tests ok (57/57, 1,045 s), `noassets` ok. Run folder `runtime/autopilot/runs/vita/issue-352-1`.
+
+### D324. The letterbox bars move at 60 fps in the in-between frames (#335, 2026-12-23, after D306)
+
+- **Why:** the game's draw steps the bars' height itself (`func_80018F30`), so the presenter showed the next tick's height a vblank early, and the bars moved at 30 Hz over a 60 fps picture. All 22 in-between frames with moving bars on route H did so, and all 22 on the tour.
+- **Chosen:** the presenter's copy starts from the height whose step gives the one between the two ticks (`src/game/present_border.h`). With interpolation off nothing changes. The method is OpenPete's (865d192c, `core/renderer/native_render.c`); no code copied.
+- **OpenPete's other three interpolation bugs are absent here:** no colour crossfade between keyframes, fog worked out from the blended depth, 2D sprites not blended.
+- **Checked:**
+  - Route H's bar heights per vblank: 4, 4, 9, 9, 13, 13 before; 1, 4, 6, 9, 11, 13 after. Dark Hollow in Vita3K (`gpu=0`): one line every vblank, was two every second one. Only the bars' edge changes, only while they move.
+  - Same answers, strict, 8/8 routes: 0 changed. `--pres-check` on D and D60 identical. Sweep 5/5. Vita3K 796/796 shots identical (they read back the game's own frame, so they can't show in-between ones).
+  - Unit test `pres_border` and its mutant. Gate: host tests ok (59/59, 259 s), `noassets` ok.
+  - Run folder: `runtime/autopilot/runs/vita/issue-335-1`. Nothing ran on a Vita.
+- **Left:** on PAL (50 Hz ticks on a 60 Hz display) every fifth step holds and then moves two lines, because the height is a whole PS1 line; the cause wasn't tested.
+
+### D325. The GPU terrain's buffers hold whole faces in level coordinates, and the vertex stage exists in C first (#356, step 2 of #340's trial, 2026-12-23)
+
+- **Chosen:** Each face has its own vertices, carrying its centroid, because the centroid decides the slot, the depth band and the fog row. One draw per class then needs no per-sector constants. The buffers average 864 KB a level (worst 1,160 KB) plus 82 KB of indices, and u16 indices are enough in every level. The C stage (`terrain_vs_hp`, `terrain_vs_lp`) is the reference the shader must follow. Against `func_800258F0`'s integers the slot is never more than one off (HP 0.61%, LP 2.51% of faces), and the tests hold it there. The bands overlap by 4 units of zsum, so a face at the cut-up edge is drawn twice rather than missed. Semi-transparent faces, faces the game cuts up and malformed sectors stay with the CPU. Nothing calls the module until #357.
+- **Checked:**
+  - All 35 levels from the user's disc: 497,001 checks, 0 failed; counts equal to the design's. Synthetic sectors: 14,991 checks. 12 mutants, all caught.
+  - 30 random cameras a level against the real `func_800258F0`: 0 faces in a wrong place, colour or texture corner; 2 HP faces at the far limit not drawn. Not compared on recorded play.
+  - The Vita program is byte-identical with and without the module, since nothing calls it.
+  - Gate: host tests ok (74/74, 258 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-356-1`.
+- **Not shown:** no frame has been drawn from these buffers, and nothing is known about speed.
+
+### D326. The in-between frame's four wrong blends (#353, 2026-12-23, after D306)
+
+- **Why:** the first in-between frame after a portal looked the wrong way, line sparks stretched across the screen in dragon rescues, the credits' letters moved at 30 fps, and Town Square's bulls were seen from behind for a frame.
+- **Chosen:** rules that follow from the data, in `src/game/pres/pres_blend.h`, on the presenter's own copies. No in-between frame is dropped and no game state is written.
+  - After an undrawn update, blend from the angles of the camera's sphere. This also fixes the first frame after arriving in a level and after both ways home. The audit had blamed the sky's pitch (`D_80075910`); that was wrong.
+  - A line particle moves both ends, and only if it is the same spark: a dying spark's slot can be taken in the same tick.
+  - Letters blend by record. A turn of a quarter or more made with a new pose isn't blended. Both methods are OpenPete's (a352fbde, acf96909); no code copied.
+- **Not chosen:** leaving out the portal's in-between frame (the right angles are known); blending the transition sky's pitch as OpenPete 70ed6554 does (the frames sat less evenly between their neighbours; not looked into why).
+- **Checked:**
+  - Same answers, strict, interpolation off, 7/7 routes: 0 changed (the eighth, Si, is S without interpolation). `--pres-check` on D and D60: records identical; 2 shots of each differ, both sparks. Sweep 5/5.
+  - Vita3K 796/796 shots identical (they read back the game's own frame); with `gpu=0`, only in-between frames of N, X and E differ. The bulls' fix was seen on the macOS host only.
+  - Unit test `pres_blend` and four mutants. Gate: host tests ok (1,407 s), `noassets` ok.
+  - Run folder: `runtime/autopilot/runs/vita/issue-353-1`. Nothing ran on a Vita, and speed is unmeasured.
+- **Left:** the transition sky's pitch, the flame and the HUD counters' spin still move once a tick. Particle types other than lines 1 and 4 weren't checked for reused slots.
+
+### D327. With the wobble fix, a near model is drawn at the GTE's capped place (#336, 2026-12-23, after D195 and D296)
+
+- **Why:** nearer than H / 2 the PS1's divide stays at its cap, and the game culls and sorts a model's faces on those points. The cache drew the exact place instead (D195), so it showed faces chosen for another shape: gems without their backs, torn enemies and statues.
+- **Chosen:** a vertex nearer than H / 2 of a MobyDraw, LitDraw, SpecDraw or SpyroDraw polygon is drawn at the capped place, unrounded, at depth H / (0x1FFFF / 65536). Place and depth are continuous at the threshold. Only the polygon's finished answer changes, after its lookup (`near_model`, `src/platform/common/vcache.c`).
+  - Only the divide's overflow counts. A vertex clamped in X, Y or Z alone stays exact (D195, D296), and so do the world, shadows, effects and sprites.
+- **OpenPete's other cases** (sunk mobys, double-sided walls, neighbouring textures, Sparx and gems behind Spyro) are absent here, so nothing changed for them. No OpenPete code used.
+- **Checked:**
+  - Same answers on 8 routes: 3,337 of 114.2 million polygons changed, all near models, no scenery. The strict comparison fails on that count, as it must.
+  - Vita3K window grabs (`CAPTURE=1`): gems and sheep match the PS1-style picture; in normal play 6 of 32 (Artisans) and 2 of 31 (Dark Hollow) changed. Two of the Artisans grabs were held against the CPU's replay of the same frames: the same shape.
+  - Unit test `vcache_near` and two mutants. Vita3K 796/796 usual shots identical; those replay the primitives on the CPU, so they can neither show this bug nor prove the fix.
+  - Gate: host tests ok (1,206 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-336-1`. Nothing ran on a Vita, and speed is unmeasured.
+- **Left:** a very near model is flattened as on the PS1 while the ground under it stays exact. A renderer's range that crosses a 16 MB boundary was lost, and then the rule didn't apply; fixed in #366 the same day.

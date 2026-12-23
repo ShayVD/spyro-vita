@@ -38,9 +38,11 @@
 #define PARTICLE_END_WORD 4
 #define OT_BYTES 0x4000
 /* the area's first 2 MB (render_ctx.h PRES_SECTORS_AT): the buffers'
- * mirror from its start, the mobys and the particles above it */
+ * mirror from its start, the mobys, the particles and the credits' letters
+ * (#353) above it */
 #define AREA_MOBYS 0x100000u
 #define AREA_PARTICLES 0x180000u
+#define AREA_LETTERS 0x190000u
 
 int g_pres_audit;
 int g_pres_particles_full;
@@ -63,6 +65,8 @@ static_assert(offsetof(__typeof__(g_DragonCutscene), m_CutsceneSpyro) == 0x88 &&
                   offsetof(__typeof__(g_DragonCutscene), m_RescuedDragonMoby) == 0x90,
               "g_DragonCutscene's mobys");
 extern Spyro g_pres_snap_g_Spyro;
+extern int g_pres_snap_g_ScreenBorderEnabled, g_pres_snap_D_800756C0, g_pres_snap_g_DeltaTime; /* #335 */
+extern P32F(CreditsLetter *) g_pres_snap_D_8007589C; /* #353 */
 extern P32F(Moby *) g_pres_snap_g_LevelMobys; /* PS1 labels: P32 on a 64-bit host (D245) */
 extern P32F(DB *) g_pres_snap_g_CurDB;
 extern DB g_pres_snap_g_DB[2];
@@ -337,8 +341,19 @@ int pres_snap_take(int blend) {
     p = pres_snap_rebase(p);
     memcpy(g_pres_particles, &p, 4);
   }
+  port_present_blend_border(&g_pres_snap_D_800756C0, g_pres_snap_g_ScreenBorderEnabled, g_pres_snap_g_DeltaTime, blend);
   if (!blend)
     return 1;
+  /* the credits' letters: the draw reads them through a pointer, so a blended
+   * copy of their own (the game's records stay its own, #353) */
+  if (g_Gamestate == GS_Credits) {
+    CreditsLetter *const l = (CreditsLetter *)(area + AREA_LETTERS);
+    const int n = port_present_letters(l);
+    if (n) {
+      port_present_blend_letters(l, n);
+      P32_SET(g_pres_snap_D_8007589C, l);
+    }
+  }
   return port_present_blend_to(&g_pres_snap_g_Camera, &g_pres_snap_g_Spyro, P32_GET(g_pres_snap_g_LevelMobys),
                                g_pres_regions[PRES_REGION_PARTICLES].len
                                    ? (void *)P32_DEC((uintptr_t)pres_snap_rebase((uint32_t)(uintptr_t)P32_ENC(P32_GET(g_Particles))))

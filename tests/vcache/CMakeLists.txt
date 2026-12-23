@@ -74,3 +74,22 @@ if(SPYRO_HAVE_TSAN)
 else()
   message(STATUS "test_vcache_helper: no ThreadSanitizer in this toolchain, its TSan run skipped")
 endif()
+
+# #336: a near model's vertices at the GTE's capped divide (vcache.c
+# near_model), the real code again; its mutants (no cap; the capped place at
+# the real depth) must fail.
+add_executable(test_vcache_near test_vcache_near.c
+  "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
+  "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
+target_link_libraries(test_vcache_near PRIVATE spyro_platform_common m pthread)
+target_include_directories(test_vcache_near PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_vcache_near PRIVATE VH_TEST=1)
+target_compile_options(test_vcache_near PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_vcache_near PRIVATE -m32 -no-pie)
+add_test(NAME vcache_near COMMAND test_vcache_near)
+foreach(m 4 5)
+  add_test(NAME vcache_near_mutant${m} COMMAND test_vcache_near)
+  set_tests_properties(vcache_near_mutant${m} PROPERTIES ENVIRONMENT VC_NEAR_MUTANT=${m})
+  spyro_mutant_test(vcache_near_mutant${m} "test_vcache_near: FAILED")
+endforeach()

@@ -124,13 +124,19 @@ It reads:
 | Moby animation: animation, next animation, frame, next frame, progress (`+0x3C`–`+0x40`) | advanced by `func_800522C0` in the update (64 progress units per frame); `r_moby` blends frame to next frame by progress | yes (`--interp`): halfway along the track, across at most one frame step |
 | Spyro's body, head and tail tracks (`+0x18`–`+0x26`) | advanced in `pete.c` (`func_8003CB24` and kin, 16 units per frame); read by `r_pete` | yes (`--interp`), as for mobys |
 | Particle positions (`Particle.m_Data.m_Position`) | `particle_update.c` moves them; `r_particles` draws | yes (`--interp`): by slot, when class, render type and a forward-moving timer match |
-| Line-particle end points, shadows, flame, HUD counters, texture animation | `r_particles`, `r_shadows`, `r_flame`, `draw.c`, `r_environment` | no (30 Hz). Shadows follow their moby's blended position. |
+| Line particles (render types 1 and 4): `m_Position` and `m_Line.m_End` | `particle_update.c` classes 65, 70–72, 77, 79, 80; `r_particles` draws a line between them | yes (`--interp`, #353): both ends or neither. A dying spark's slot can be taken by another in the same tick, with a random timer, so a slot is only the same spark if the timer moved by 0 or 1 and the start by no more than the line's length (and 2) on each axis (`pres_blend.h` `pres_line_same`) |
+| The credits' letters: the records at `D_8007589C` (`credits_hand.c`) | outside the snapshot's regions; the draw builds HUD mobys from them | yes (`--interp`, #353): place and angles, on the presenter's own copy of the records, by record while it holds the same letter |
+| Cutscene letterbox bars: their height `D_800756C0` | stepped by the draw itself (`draw.c` `func_80018F30`), not the update | yes (`--interp`, #335): the presenter's copy starts from the height whose step gives the one between the two ticks' (`src/game/present_border.h`) |
+| Shadows, flame, HUD counters, texture animation | `r_particles`, `r_shadows`, `r_flame`, `draw.c`, `r_environment` | no (30 Hz). Shadows follow their moby's blended position. |
 
 Saved per tick for blending (`PortPresentBeforeUpdate`, before `GamestateUpdate`): the camera position and rotation; Spyro's position, three rotations and three animation tracks; every moby's class, state, position, rotation and animation track (≤1024 slots); and the 8 KB particle space. The blend is halfway, measured from the current tick, so values stay in the game's own ranges. The 12-bit camera and 8-bit moby angles take the short way round. An animation track that started a new animation (anything but "same frames" or "one frame on") keeps this tick's pose. There is no blend when:
 
 - the gamestate or level changed (pause entry, level load: the frame is skipped);
 - the camera moved more than 0x2000 in one axis (a cut: the frame is skipped);
 - a moby changed class or died, or jumped more than 0x2000 (that moby uses its current value).
+- a moby turned a quarter or more on one axis in the tick its new pose started (Town Square's bull turns half round as its mirrored animation starts, #353): it keeps this tick's turn with this tick's pose, and only its position is blended (`pres_blend.h` `pres_reversal`).
+
+**After an update that drew nothing (#353).** The updates that take Spyro through a portal, set him down in the level and bring him home end with `g_StateSwitch`, and `main.c` skips the draw. They leave the camera's position on its sphere (`func_80034204`) but not its angles: these come from `m_Simulation`, whose azimuth has Spyro's old angle added by then, or are 0 (`func_80037714`). The next update puts them right before the first picture. So the blend for that picture starts from the sphere's angles (`present.c` `camera_angles`, `pres_blend.h` `pres_sphere_angles`), not from ones no picture showed. The rules of this section that a plain blend got wrong are in `src/game/pres/pres_blend.h`; `tests/pres/test_blend.c` runs each alone, with a mutant for each.
 
 ### Keeping the game out of it
 
@@ -180,7 +186,7 @@ What a pass writes beyond that is scratch the next real draw rewrites before any
   - With `--interp`, Spyro's wings and legs and Sparx take an intermediate pose in the in-between frame. With `--interp-no-anim`, the in-between frame shows the next tick's pose at a halfway position.
   - Over 31 in-between frames, a pixel-distance score (each in-between frame against the average of its neighbours) separates camera-only from object blending more than it separates the animation modes. The difference animation blending makes is a few limb pixels per frame.
   - Counts over the demos: 342,494 animation tracks blended, 95 kept as they were (a new animation started); 64,530 particle blends.
-- Still at 30 Hz: the flame, line-particle end points and the HUD counters' spin.
+- Still at 30 Hz: the flame and the HUD counters' spin.
 
 ## CPU cost
 
@@ -455,6 +461,6 @@ Only drawn pictures use the longer distances. The hidden 4:3 logic draw of attra
 ## Follow-ups
 
 1. Second hardware test after the fixes above (`docs/vita-testing.md`): no snapping, no red/green after pausing, 30 fps held with widescreen, how often the in-between frame fits, and a tuned `interp_budget` default.
-3. Flame, line-particle end points and the HUD counters' spin at 60 fps.
+3. Flame and the HUD counters' spin at 60 fps.
 4. Optional: anchor HUD items to the 16:9 edges instead of the 4:3 safe area.
 5. If a tick takes 3–4 vblanks (`g_DeltaTime` 3–4), blend at ⅓ and ⅔ instead of ½.

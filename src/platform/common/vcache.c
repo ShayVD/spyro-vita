@@ -357,10 +357,10 @@ typedef struct {
 #define HK_NOPROJ(h) (!(h)->placed && (h)->low && !(h)->dead)
 
 /* A renderer context's primitives in a frame (#211, psx_vcache.h VCX_*):
- * [lo, hi), when w24 the primitive buffer's offsets in the game's memory
- * (cx_ofs, #222: the walk may read them from walk.c's copy, whose
- * addresses map to the same offsets; usable only if ok, both ends in one
- * block), else a record pool's whole addresses (native_draw). #244: the
+ * [lo, hi), when pb the primitive buffer's by cx_ofs (#222: the walk may
+ * read them from walk.c's copy, whose addresses map to the same offsets;
+ * usable only if ok, all in one block: #366, wherever its 16 MB boundaries
+ * are), else a record pool's whole addresses (native_draw). #244: the
  * counters and the placement's gates alike; until #244 the gates compared
  * the low 24 bits, which in the native build (the Vita's, neither block
  * 16 MB-aligned) never matched a primitive read from the copy */
@@ -372,7 +372,7 @@ typedef struct {
 #define FR_ALT(key) VCD_CORNER(key, 15u)
 typedef struct {
   uintptr_t lo, hi;
-  uint8_t cx, w24, ok;
+  uint8_t cx, pb, ok;
 } Cx;
 
 /* #216: a glow's or moby shadow's own point (psx_vcache.h VCD_OWN,
@@ -475,6 +475,16 @@ enum {
   OP_SPR_MOBY,
   OP_SPR_MOVED,
   OP_SPR_MOVED_V,
+  /* #336: a near model's polygons drawn at the GTE's capped divide
+   * (near_model), by renderer, their vertices capped, and the polygons left
+   * as they were since a vertex's capped place isn't its key's */
+  OP_NR_MOBY,
+  OP_NR_LIT,
+  OP_NR_SPEC,
+  OP_NR_SPYRO,
+  OP_NR_V,
+  OP_NR_MIXED, /* ... those with a vertex past the cap too */
+  OP_NR_OFF,
   OP_N
 };
 static unsigned s_op[2][OP_N];
@@ -589,6 +599,10 @@ typedef struct {
   /* #310 (last, as above): the saturated projections their renderers named,
    * and the drawn vertices kept at them (VCD_NAMED, above) */
   Ow nm[VC_NM];
+  /* #336 (last, as above): H, OFX and OFY of a projection of this table's
+   * whose divide overflowed (near_note; H 0: none yet), relaxed: the owner
+   * and the core-2 helper both write them, every renderer's the same */
+  int nr_h, nr_ofx, nr_ofy;
 } Table;
 
 /* #237: the frame's order, the places past the log too: how many, and
@@ -1047,6 +1061,12 @@ static void op_line(void) {
            "the grid moved onto another point's key, at their own projection) (#312)",
            s_opv[OP_SPR_MOBY] + s_opv[OP_SPR_MOVED], s_opv[OP_SPR_MOBY], s_opv[OP_SPR_MOVED],
            s_opv[OP_SPR_MOVED_V]);
+  PsyX_Log("vcache near models: %u polygons with a vertex nearer than H / 2 drawn at the GTE's "
+           "capped divide: MobyDraw %u, LitDraw %u, SpecDraw %u, SpyroDraw %u (%u vertices capped, "
+           "%u polygons with others past the cap); %u left at their exact places (#336)",
+           s_opv[OP_NR_MOBY] + s_opv[OP_NR_LIT] + s_opv[OP_NR_SPEC] + s_opv[OP_NR_SPYRO],
+           s_opv[OP_NR_MOBY], s_opv[OP_NR_LIT], s_opv[OP_NR_SPEC], s_opv[OP_NR_SPYRO],
+           s_opv[OP_NR_V], s_opv[OP_NR_MIXED], s_opv[OP_NR_OFF]);
 }
 
 /* (the host's, on the game thread with no other: the counts of the frame
@@ -1433,6 +1453,13 @@ typedef struct {
   int ofx, ofy, h;
 } Pt;
 
+/* #336: the registers of a projection whose divide overflowed, for near_model */
+static __attribute__((noinline)) void near_note(Table *tb, const Pt *a) {
+  __atomic_store_n(&tb->nr_ofx, a->ofx, __ATOMIC_RELAXED);
+  __atomic_store_n(&tb->nr_ofy, a->ofy, __ATOMIC_RELAXED);
+  __atomic_store_n(&tb->nr_h, a->h, __ATOMIC_RELAXED);
+}
+
 static inline void pt_words(Pt *a, const int *proj, int vx, int vy, int vz) {
   const int *rm = proj, *tr = proj + PROJ_TR;
   a->mx = ((int64_t)tr[0] << 12) + (int64_t)(rm[0] * vx) + (rm[1] * vy) + (rm[2] * vz);
@@ -1550,6 +1577,8 @@ static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const S
     st->inv_key += !amb;
     goto done;
   }
+  if (__builtin_expect(h >= 2 * sz, 0))
+    near_note(tb, a); /* #336 */
   /* Maybe r_environment's x16 precision path: no translation, every
    * coordinate times 16 within +-4096. The grids' (env_hand.c GridVertex)
    * put x << 4 and y << 20 in one word, so a negative x borrows 1 from y:
@@ -4276,27 +4305,28 @@ unsigned psx_vcache_gen_stale(int kind, int cx) {
  * primitive at a: its offset in the
  * game's memory (psx_arena.h), whether the walk reads it there or in
  * walk.c's copy (copy, the game walk's; 0: none); anything else (present.c's
- * narrowed HUD copies, a buffer of the presenter's own) by its low 24 bits,
- * apart from those (CX_FAR). In the arena build both blocks are 16 MB-
- * aligned, so an offset is the low 24 bits, as before; in the native build
- * (the Vita's) neither is, so only the offset finds a primitive the walk
- * reads from the copy (the PS1 primitives: the portals' sky and faces). */
-#define CX_FAR ((uintptr_t)1 << 31)
+ * narrowed HUD copies, a buffer of the presenter's own) by its whole
+ * address, which is above every offset. In the arena build both
+ * blocks are 16 MB-aligned, so an offset is the low 24 bits; in the native
+ * build (the Vita's) neither is, so only the offset finds a primitive the
+ * walk reads from the copy (the PS1 primitives: the portals' sky and faces).
+ * #366: until then anything else went by its low 24 bits, which start again
+ * at a 16 MB boundary, so a range over one could not be kept. */
 static uintptr_t cx_ofs(uintptr_t a, uintptr_t copy) {
   if (a - g_psx_arena_base < PSX_MEM_SIZE)
     return a - g_psx_arena_base;
   if (copy && a - copy < PSX_MEM_SIZE)
     return a - copy;
-  return (a & 0xFFFFFFu) | CX_FAR;
+  return a;
 }
 
-static void cx_add(Table *t, int cx, uintptr_t lo, uintptr_t hi, int w24, int ok) {
+static void cx_add(Table *t, int cx, uintptr_t lo, uintptr_t hi, int pb, int ok) {
   if (t->ncx < VC_CX) {
     Cx *const c = &t->cx[t->ncx++];
     c->lo = lo;
     c->hi = hi;
     c->cx = (uint8_t)cx;
-    c->w24 = (uint8_t)w24;
+    c->pb = (uint8_t)pb;
     c->ok = (uint8_t)ok;
   }
 }
@@ -4318,9 +4348,10 @@ static void vc_ctx(int kind, const char *name, uintptr_t p0, uintptr_t p1, uintp
   }
   cx = cx_of_name(kind, name);
   /* the primitive buffer, by its offsets in the game's memory (#222), if
-   * both ends are in one block (cx_ofs; the HUD's mobys are drawn from the
-   * buffer's top: no forward move) */
-  if (p1 > p0 && p1 - p0 < 0x100000u && (p0 >> 24) == ((p1 - 1) >> 24)) {
+   * both ends are in it or both outside (cx_ofs; #366: a 16 MB boundary
+   * between them doesn't matter). The HUD's mobys are drawn from the
+   * buffer's top: no forward move */
+  if (p1 > p0 && p1 - p0 < 0x100000u) {
     const uintptr_t o0 = cx_ofs(p0, 0);
     cx_add(t, cx, o0, o0 + (p1 - p0), 1, cx_ofs(p1 - 1, 0) - o0 == p1 - 1 - p0);
   }
@@ -4435,21 +4466,21 @@ static int hud_poly(const Table *tab, uint32_t gen, const void *p) {
 static int cx_find(const Table *tab, uint32_t gen, const void *p) {
   const uintptr_t a = (uintptr_t)p;
   uintptr_t ao, best = ~(uintptr_t)0;
-  int cx = VCX_OUTSIDE, rank = 2; /* the best hit's w24 (a pool's, 0, first) */
+  int cx = VCX_OUTSIDE, rank = 2; /* the best hit's pb (a pool's, 0, first) */
   unsigned i;
   if (!tab || tab->cx_gen != gen || !tab->ncx)
     return VCX_UNMARKED;
   ao = cx_ofs(a, psx_gpu_game_walk()->copy);
   for (i = 0; i < tab->ncx; i++) {
     const Cx *const c = &tab->cx[i];
-    const uintptr_t x = c->w24 ? ao : a;
+    const uintptr_t x = c->pb ? ao : a;
     if (!c->ok)
       continue;
     if (x >= c->lo && x < c->hi &&
-        (c->w24 < rank || (c->w24 == rank && c->hi - c->lo < best))) {
+        (c->pb < rank || (c->pb == rank && c->hi - c->lo < best))) {
       best = c->hi - c->lo;
       cx = c->cx;
-      rank = c->w24;
+      rank = c->pb;
     }
   }
   return cx;
@@ -5810,6 +5841,95 @@ static __attribute__((noinline)) unsigned spread_fix(int pres, const Table *tab,
   return 0;
 }
 
+/* #336: a near model at the GTE's capped divide.
+ *
+ * Nearer than H / 2 the GTE's quotient H / SZ3 stays at 0x1FFFF / 65536
+ * (just under 2; FLAG bit 17), so on the PS1 whatever is nearer is drawn
+ * with no more perspective: a vertex at x lands at OFX + x * 2. The moby
+ * and Spyro renderers cull their faces (NCLIP) and sort them on those
+ * points. The cache draws a clamped vertex at its exact place (#178, D195:
+ * the world's big ground quads, which the capped points tear), and for a
+ * model that shows faces the game culled for the other places: a gem's
+ * front shell without its back, over the ground, and torn mobys.
+ *
+ * So a model's polygon (MobyDraw, LitDraw, SpecDraw, SpyroDraw) has each
+ * vertex nearer than the cap drawn where the GTE put it, before its
+ * rounding: with k = z * QD / H (under 1), the exact place P moves to
+ * OF + (P - OF) * k, at the depth where H / z is the cap, H / QD. That is
+ * the exact projection's with z held at H / QD, so
+ *  - place and depth are continuous there (k = 1): nothing jumps as a model
+ *    comes nearer;
+ *  - a vertex past the cap keeps its exact place and depth, the same in
+ *    each of the model's polygons: no cracks between them;
+ *  - a vertex with no projection (behind the eye) is drawn at its key, the
+ *    capped place too.
+ * A vertex clamped in X, Y or Z alone keeps its exact place (D195, D296);
+ * so do the world, the shadows and a moby's sprites (sized by their real
+ * depth). H, OFX and OFY are the table's (near_note); a polygon with a
+ * vertex whose capped place isn't its key's is left alone (OP_NR_OFF: other
+ * registers).
+ *
+ * Only the polygon's answers change, after its lookup: nothing the table
+ * holds, no choice and no count. c: the vertices' answers; zd: the depth of
+ * each one's place (0: none), own 0 where the place is the key itself (only
+ * the depth changes); r: their references, VREF_CLAMP dropped where the key
+ * is the capped place's pixel. Returns whether anything changed. */
+#define NEAR_QD ((float)0x1FFFF * (1.0f / 65536))
+#define NEAR_TOL 4.0f /* pixels from the key's centre (the GTE's x and y truncated, times 2; D289's box) */
+static __attribute__((noinline)) int near_model(int pres, const Table *tab, uint32_t gen,
+                                                short *const *xy, int n, VCacheVert *c,
+                                                const float *zd, const int *own, int persp,
+                                                uint32_t *r) {
+  const int hi = __atomic_load_n(&tab->nr_h, __ATOMIC_RELAXED);
+  const float h = (float)hi, ox = (float)__atomic_load_n(&tab->nr_ofx, __ATOMIC_RELAXED) * (1.0f / 65536),
+              oy = (float)__atomic_load_n(&tab->nr_ofy, __ATOMIC_RELAXED) * (1.0f / 65536);
+  VCacheVert v[4];
+  int i, cx, m = 0, past = 0;
+  for (i = 0; i < n; i++)
+    m += zd[i] > 0 && zd[i] * NEAR_QD < h;
+  if (!m || VH_MUTANT(4))
+    return 0;
+  cx = cx_find(tab, gen, xy[0]);
+  if (cx != VCX_MOBY && cx != VCX_LIT && cx != VCX_SPEC && cx != VCX_SPYRO)
+    return 0;
+  for (i = 0; i < n; i++) {
+    const float k = zd[i] * NEAR_QD / h;
+    const int sx = xy[i][0], sy = xy[i][1];
+    v[i] = c[i];
+    if (!(zd[i] > 0) || !(k < 1.0f)) {
+      past += zd[i] > 0;
+      continue;
+    }
+    if (own[i]) {
+      const float x0 = (float)sx + 0.5f - ox, y0 = (float)sy + 0.5f - oy;
+      const float dx = (x0 + c[i].dx) * k - x0, dy = (y0 + c[i].dy) * k - y0;
+      if ((dx > NEAR_TOL && sx < 1023) || (dx < -NEAR_TOL && sx > -1024) ||
+          (dy > NEAR_TOL && sy < 1023) || (dy < -NEAR_TOL && sy > -1024)) {
+        OP_ADD(pres, OP_NR_OFF, 1);
+        return 0;
+      }
+      v[i].dx = flt(dx);
+      v[i].dy = flt(dy);
+    }
+    if (persp && !VH_MUTANT(5))
+      v[i].w = flt(h * (1.0f / NEAR_QD));
+  }
+  for (i = 0; i < n; i++) {
+    if (zd[i] > 0 && zd[i] * NEAR_QD < h && xy[i][0] > -1024 && xy[i][0] < 1023 &&
+        xy[i][1] > -1024 && xy[i][1] < 1023)
+      r[i] &= ~VREF_CLAMP;
+    c[i] = v[i];
+  }
+  OP_ADD(pres, cx == VCX_MOBY  ? OP_NR_MOBY
+               : cx == VCX_LIT  ? OP_NR_LIT
+               : cx == VCX_SPEC ? OP_NR_SPEC
+                                : OP_NR_SPYRO, 1);
+  OP_ADD(pres, OP_NR_V, m);
+  if (past)
+    OP_ADD(pres, OP_NR_MIXED, 1);
+  return 1;
+}
+
 int psx_vcache_polys;
 
 /* The whole lookup (psx_vcache_poly's counts of the polygon already made):
@@ -5851,6 +5971,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
   int noent[4] = {0, 0, 0, 0}, ow[4] = {0, 0, 0, 0}, nnp = 0, npv[4] = {0, 0, 0, 0};
   float owp[4][2];
   Cand oc[4][VC_CANDS];
+  int spown = 0; /* #336: a moby sprite's, found at its own points */
   /* Whose polygon: the presenter's inline (s_pres), the presenter's on its
    * own thread (a vertex outside the game's walk's buffer while one of its
    * frames is open, #162; the logic draw's walk never reads s_pres_async),
@@ -6386,6 +6507,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
             st->sp_found += (unsigned)spv[i];
             st->own_centre += (unsigned)(i == 0 && cen); /* #226 */
           }
+        spown = cx == VCX_MOBY || cx == VCX_SPEC; /* #336: (a moby's quad here is a sprite) */
         persp = ok == 2 ? 0 : VREF_PERSP; /* (#229: spread, drawn affine) */
         st->spread += ok == 2;
         st->sp_spread += ok == 2;
@@ -6707,17 +6829,23 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
    * draw's walk fills g_vcache_side beside it. */
   if (side && async)
     side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
-  if (side) {
+  {
     /* the walk splits a quad 0 1 2 3 into 0 1 3 / 1 3 2 (TriangulateQuad) */
     static const int k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
     const int *order = n == 4 ? k_quad : k_tri;
     VCacheVert c[4];
+    float zd[4]; /* #336: near_model's */
+    int own[4], sprite = spown;
     for (i = 0; i < n; i++) {
       c[i].dx = c[i].dy = 0;
       c[i].w = 1;
+      zd[i] = e[i] ? e[i][persp ? pick[i] : 0].w : 0;
+      own[i] = 1;
       if (rx[i]) { /* #192 */
         c[i].dx = rp[i][0];
         c[i].dy = rp[i][1];
+        if (!e[i]) /* (left ambiguous: its projections' depth, its place's own) */
+          zd[i] = rc[i][0].w;
       }
       if (e[i]) {
         if (ow[i]) { /* #216 */
@@ -6726,8 +6854,11 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         } else if (hk[i]) { /* #189 */
           c[i].dx = hk[i]->dx;
           c[i].dy = hk[i]->dy;
+          sprite |= hk[i]->who == VCD_MOBY_SPRITE;
         } else if (!(et[i] & T_MULTI) && !rx[i])
           cand_pos(ptab, &e[i][0], &c[i].dx, &c[i].dy);
+        else if (!rx[i])
+          own[i] = 0; /* drawn at its key */
         if (persp)
           c[i].w = e[i][pick[i]].w;
       } else if (hk[i]) { /* #189: a place only */
@@ -6737,13 +6868,23 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         c[i].dx = dv.dx;
         c[i].dy = dv.dy;
         if (der)
-          c[i].w = dv.w;
+          zd[i] = c[i].w = dv.w;
       }
     }
-    for (i = 0; i < (n == 4 ? 6 : 3); i++)
-      side[i] = c[order[i]];
-  } else if (async) {
-    st->side_lost += n;
+    if (!sprite) { /* #336 */
+      uint32_t r[4];
+      for (i = 0; i < n; i++)
+        memcpy(&r[i], &vertex[i].tcx, sizeof r[i]);
+      if (near_model(pres, ptab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen,
+                     xy, n, c, zd, own, persp != 0, r))
+        for (i = 0; i < n; i++)
+          memcpy(&vertex[i].tcx, &r[i], sizeof r[i]);
+    }
+    if (side)
+      for (i = 0; i < (n == 4 ? 6 : 3); i++)
+        side[i] = c[order[i]];
+    else if (async)
+      st->side_lost += n;
   }
 }
 
@@ -6904,7 +7045,7 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   }
   if (side && async)
     side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
-  if (side) {
+  if (side || clamp) {
     static const int k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
     const int *order = n == 4 ? k_quad : k_tri;
     VCacheVert c[4];
@@ -6920,11 +7061,26 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
       if (persp)
         c[i].w = e[i][pick[i]].w;
     }
-    for (i = 0; i < (n == 4 ? 6 : 3); i++)
-      side[i] = c[order[i]];
-  } else if (async) {
-    st->side_lost += n;
+    if (clamp) { /* #336: a near model's (a projection past the cap is a clamped one) */
+      float zd[4];
+      uint32_t r[4];
+      int own[4];
+      for (i = 0; i < n; i++) {
+        zd[i] = mv & 1u << i ? 0 : e[i][persp ? pick[i] : 0].w;
+        own[i] = !(et[i] & T_MULTI);
+        memcpy(&r[i], &vertex[i].tcx, sizeof r[i]);
+      }
+      if (near_model(pres, tab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen, xy,
+                     n, c, zd, own, persp != 0, r))
+        for (i = 0; i < n; i++)
+          memcpy(&vertex[i].tcx, &r[i], sizeof r[i]);
+    }
+    if (side)
+      for (i = 0; i < (n == 4 ? 6 : 3); i++)
+        side[i] = c[order[i]];
   }
+  if (!side && async)
+    st->side_lost += n;
 }
 
 void psx_vcache_poly_ref(void *vertex, short *const *xy, int n) {

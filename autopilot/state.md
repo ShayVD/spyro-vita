@@ -11,56 +11,25 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 335,
+      "issue": 355,
       "attempt": 1,
-      "agent": "a7380a1ea92288fc1",
-      "branch": "fix/335-openpete-fixes-60-fps-interpolation-of",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-335",
+      "agent": "a71a94ee05eff4413",
+      "branch": "feat/355-gpu-terrain-step-1-draw-today-s-terrain",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-355",
       "files": [
-        "src/game/present.c",
-        "src/game/present_border.h",
-        "src/game/pres/pres_snap.c",
-        "src/game/pres/pres_draw.h",
-        "tests/pres/CMakeLists.txt",
-        "tests/pres/test_border.c",
-        "docs/translation-log.md",
-        "docs/presentation.md"
+        "src/game/order_table.c",
+        "src/game/env_hand.c",
+        "src/game/native_draw.h",
+        "src/platform/common/gpu_walk.c",
+        "src/platform/common/psx_gpu.h",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/vita/main.c",
+        "src/platform/pc/gpu_gl.c",
+        "tests/walk/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md"
       ],
-      "started_at": "2026-12-22T13:33Z"
-    },
-    {
-      "issue": 336,
-      "attempt": 1,
-      "agent": "a0284c122916bfe54",
-      "branch": "fix/336-openpete-fixes-moby-depth-and-sinking",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-336",
-      "files": [
-        "runtime/autopilot/runs/vita/issue-336-1/"
-      ],
-      "started_at": "2026-12-22T13:33Z"
-    },
-    {
-      "issue": 340,
-      "attempt": 1,
-      "agent": "a0f53e1bb260b4e56",
-      "branch": "feat/340-trial-draw-terrain-in-float-from-level",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-340",
-      "files": [
-        "docs/terrain-gpu.md"
-      ],
-      "started_at": "2026-12-22T13:33Z"
-    },
-    {
-      "issue": 352,
-      "attempt": 1,
-      "agent": "a2f79c948433881a0",
-      "branch": "docs/352-audit-check-our-port-against-openpete-s",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-352",
-      "files": [
-        "docs/openpete-audit.md"
-      ],
-      "started_at": "2026-12-22T13:33Z",
-      "reported": true
+      "started_at": "2026-12-22T14:45Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -943,3 +912,20 @@ continue.
 - 2026-12-22T14:03Z #335 stage 1: letterbox bars are a port bug (bars step at 30 Hz in the in-between frames); moby colours, distant fog, HUD eggs absent here. Files narrowed, fix running. #336, #340, #352 running.
 - 2026-12-22T14:12Z Vita unavailable (owner, relayed): continue on host, Vita3K and PCSX-Redux only; no job was waiting on it. Hardware queue corrected: #271 (D302), #315 (D303), #272 (D321) were already run; queued now: #288 sleep/wake (hw-suspend-288.sh, VPK cc95523a) and #259's A/B of #225 (script 9622a736). Waiting on the owner's hands or files too: #328, #341, #343.
 - 2026-12-22T14:40Z #352 reported: 17 older OpenPete fixes classed (4 shared, 1 original, 10 absent, 2 not seen) plus one bug of ours (line sparks). Filed #353 (four in-between-frame bugs, after #335) and #354 (low-poly-only faces, after #340). Gate running; D323 claimed. #335 in checks, #336 redoing GPU shots as window grabs, #340 design.
+- 2026-12-22T14:45Z #340 design reported (docs/terrain-gpu.md: the OT slot as depth; trial recommended), gate queued behind #352's. Filed the trial as #355-#360; #340 keeps the verdict; #329, #347, #348, #351 now depend on #340; #259 labelled needs-owner. Started #355; #356 when a slot frees.
+- 2026-12-22T15:20Z #336 stage 1: one port bug (mobys very close to the camera, wobble fix on: faces picked at the GTE's capped place, drawn at the exact one); sunk mobys, double-sided walls, atlas bleed, Sparx order absent. Files widened, fix running. Filed #361 (tex_filter seams), #362 (wrong textures for one frame after a camera jump), both p3. Finding: the Vita3K picture gate compares the CPU replay, not the GPU's picture; GPU-side changes need CAPTURE=1 window grabs. #352's gate is in its test run, #340's behind it.
+- 2026-12-22T15:23Z merged #352 (D323, audit), closed. Host tests now run -j3 (57 tests, each with its own folder). Started #356. Running: #335, #336, #355, #356; #340's design in its gate.
+- 2026-12-22T16:11Z stopped my own gate of #340's design (no attempt counted): it held build.lock 85 min while waiting for kh1's Docker job, with 7 builds behind it. Rerun it when the queue is short. Kit lesson: the gate should not hold the build lock while it waits for the test slot or Docker.
+- 2026-12-22T16:35Z Mac at 3% battery, discharging; told #335 and #355 to commit and stop their own heavy jobs. #336 (037edfe) and #356 (f64f3e1) are committed, their checks queued. On power: resume all four, then rerun #340's gate.
+- 2026-12-22T21:00Z on AC again after sleeping 17:40-22:00 local (no reboot); resumed #335 and #355; #336 and #356 have live jobs. #340's gate still to rerun when the queue is short.
+- 2026-12-22T21:19Z filed #363 (p1): the PC build doesn't link on develop since #342; fix it before the release PR, whose CI builds the PC. One line, src/platform/pc/vblank.c; start it when a worker slot is free.
+- 2026-12-22T22:28Z #335 reported, all checks pass (reports/335-1.md), gate waiting. #340's design is on #355's branch in full, so it lands and is gated with #355: worktree and worker entry removed, branch kept until then. Started #363 in the free slot.
+- 2026-12-23T00:13Z #363 reported (0aa0e09, reports/363-1.md): the PC links on macOS, Linux and Windows. Gate it after #335 merges, with develop merged in. #336: ctest 60 of 60, its other linux32 jobs queued. Follow-up to weigh: the local gate never links the PC build; the macOS one is native and takes under 10 min.
+- 2026-12-23T00:27Z #356 reported (1dbf7b6, reports/356-1.md): decoder and C vertex stage, all 35 levels, slot never more than one off. Gates one at a time, each after the last merge: #335 (running), #356, #363. #357 waits for #355's verdict; its brief takes 'What step 3 should know' from 356-1.md.
+- 2026-12-23T00:33Z merged #335 (D324; gate PASS, host tests 259 s at -j3 against 1,045 s serial). D325 is #356's (claimed twice by mistake: claim-decision prints the previous highest number too, read only its first line). Started #353. Gates: #356 then #363, back to back (no shared files).
+- 2026-12-23T00:49Z merged #356 (D325) and #363; both gates PASS (74/74, 59/59).
+- 2026-12-23T00:50Z started #354 stage 1 (search only, no code: is the hole reachable in play?); it doesn't need #340's verdict. The fix, if any, does.
+- 2026-12-23T03:32+01:00 #354 stage 1: YES, the missing land shows in normal play (Stone Hill hilltops, 2x and 4x; reports/354-1.md). Stage 2 (brief-354-2.md) goes after #355 and before #357. Filed #364 (sweep step 62 with fewer options; out of scope, held). #353 reported, diff reviewed, gate running. brief-357.md written.
+- 2026-12-23T03:31+01:00 merged #353 (D326; gate 59+ tests ok, 1,407 s). Filed the particle-slot check as its own issue (held, out of scope). Running: #336, #355.
+- 2026-12-23T03:56+0100 merged #336 (D327; gate ok, tests 1,206 s). Filed #366 (near-model rule lost across a 16 MB boundary; taken into scope since #336 depends on it) and started it. #355's Vita3K grabs so far: mode 2 differs as rarely as mode 0 against itself (2 and 3 of 193); mode 3 has small slot-tie differences.
+- 2026-12-23T04:35+0100 merged #366 (gate ok). Only #355 runs.
