@@ -357,9 +357,18 @@ Ranges (`glMultiDrawArrays`) would also be right, but each range is a GXM draw: 
 | All 35 levels | 62% | 59% | 54% |
 | The three lowest: Tree Tops, Twilight Harbor, Metalhead | 5, 15, 20% | -7, 5, 7% | 3, 8, 19% |
 
-- Those three keep most of their terrain on the CPU at the start (near or changed sectors, steps 4 and 5). In Tree Tops the notes cost more bytes than the claim saves.
+- **These are views from where a level starts.** The Vita3K routes move about, at up to 2x and the same distance in both modes:
+
+| Route | Bytes gone | Net of the notes | Records gone |
+|---|---|---|---|
+| Artisans | 52% | 47% | **36%** |
+| Toasty (with Artisans before it) | 64% | 62% | 52% |
+| Stone Hill (with Artisans before it) | 65% | 62% | 58% |
+| Dark Hollow | 59% | 55% | 44% |
+
+- The three lowest keep most of their terrain on the CPU at the start (near or changed sectors, steps 4 and 5). In Tree Tops the notes cost more bytes than the claim saves.
 - At 2x the shares are nearly the same (Artisans 54%, Toasty 67% net).
-- **GPU work a picture:** 2 draws in Vita3K, at most 3 for a short while in Stone Hill. Vertices, the most in any picture: Artisans 4,985, Toasty 6,282, Stone Hill 9,327 on the routes. In the tour of all levels (host) 31 of 35 stay under 12,000 at every distance. Four go over it in some pictures: Gnasty's Loot at 1x (12,145), Sunny Flight at 2x (13,469) and 4x (14,236), Ice Cavern at 2x (12,288) and 4x (15,049), and Crystal Flight at 4x (12,956). Indices: at most 17,652 (35 KB).
+- **GPU work a picture:** 2 draws in Vita3K, at most 3 for a short while in Stone Hill. Vertices, the most in any picture on the Vita3K routes: 4,985 in Artisans, 9,327 in Stone Hill. In the tour of all levels (host) 31 of 35 stay under 12,000 at every distance. Four go over it in some pictures: Gnasty's Loot at 1x (12,145), Sunny Flight at 2x (13,469) and 4x (14,236), Ice Cavern at 2x (12,288) and 4x (15,049), and Crystal Flight at 4x (12,956). Indices: at most 17,652 (35 KB).
 - **The picture's draws in all fall**, for example from 251 to 183 in Toasty and from 244 to 120 in Stone Hill, because the batches between terrain faces join.
 - **Pixels shaded** (`gpu_fill=1`, Vita3K at 2x): within 2.2% of mode 0 on the Artisans and Toasty routes, never more than 0.6% above it. The meter doesn't model the depth test.
 - **Memory:** at most 1,309 KB of vertices and indices in a level, plus the 512 KB atlas. No level was refused.
@@ -407,7 +416,7 @@ Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps
 |---|---|---|
 | Step 1, pictures: **passed** (5a) | Mode 2 is identical to mode 0, and mode 3 differs only in terrain ties | Differences remain that need a key image or a second pass |
 | Step 3, pictures: **passed** (5c) | Every difference is wobble removed, or a bug with a known fix | Order or crack errors remain that only the CPU walk can avoid |
-| Step 3, CPU work: **passed**, 54% and 67% net of the notes, records 50% and 58% (5c) | At least 45% of the terrain's primitive bytes and wobble-fix records gone in Artisans and Toasty at maximum distance (section 3 predicts 52% and 58% of the bytes) | Under 25% |
+| Step 3, CPU work: **passed except for Artisans' records**. Bytes net of the notes: 47 to 54% and 62 to 67%. Records: 36% (route, 2x) to 50% (start, 4x) and 52 to 58% (5c) | At least 45% of the terrain's primitive bytes and wobble-fix records gone in Artisans and Toasty at maximum distance (section 3 predicts 52% and 58% of the bytes) | Under 25% |
 | Step 3, GPU work: **vertices missed in 4 of 35 levels** (at most 15,049, 5c), draws and pixels **passed** | At most 12,000 terrain vertices and 6 added draws a picture; pixels shaded (`gpu_fill=1`'s model) within 5% of today | Over 20,000 vertices, or a draw per sector is needed |
 | Step 3, Vita3K's copies (5b): **passed**, 10.6 MB (Icy Flight) | Under 21 MB a picture in every level | They can't be kept under 64 MB: then Vita3K can't judge it |
 | Step 3, memory: **passed**, 1.8 MB with the atlas | At most 6 MB of video memory in the worst level | Over 10 MB |
