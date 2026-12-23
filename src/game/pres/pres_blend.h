@@ -14,6 +14,8 @@
 #ifndef PRES_BLEND_H
 #define PRES_BLEND_H
 
+#include "credits_letter.h"
+
 static inline int pres_back(int d, int wn, int wd) { return d * wn / wd; }
 static inline int pres_abs(int v) { return v < 0 ? -v : v; }
 /* the short way round, for the game's 8-bit angles */
@@ -73,6 +75,25 @@ static inline void pres_blend_line(short *c, const short *p, int wn, int wd) {
   int k;
   for (k = 0; k < 6; k++)
     c[k] = (short)(c[k] - pres_back(c[k] - p[k], wn, wd));
+}
+
+/* ---- the credits' letters ----
+ *
+ * A record is one letter from the tick it is taken (LETTER_FREE to
+ * LETTER_IN, SpellLine) until it is free again; its state only goes up in
+ * between. The first tick has no last place: the record holds the letter
+ * before. */
+static inline int pres_letter_same(const CreditsLetter *c, const CreditsLetter *p) {
+  return p->m_State != LETTER_FREE && c->m_State >= p->m_State && c->m_Line == p->m_Line && c->m_Model == p->m_Model;
+}
+static inline void pres_blend_letter(CreditsLetter *c, const CreditsLetter *p, int wn, int wd) {
+  int k;
+  if (!pres_letter_same(c, p))
+    return;
+  for (k = 0; k < 3; k++) {
+    c->m_Pos[k] = (short)(c->m_Pos[k] - pres_back(c->m_Pos[k] - p->m_Pos[k], wn, wd));
+    c->m_Angle[k] = (unsigned char)(c->m_Angle[k] - pres_back(pres_step8(p->m_Angle[k], c->m_Angle[k]), wn, wd));
+  }
 }
 
 #endif

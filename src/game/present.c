@@ -743,6 +743,8 @@ static struct {
   MobyXf mobys[MAX_MOBYS];
   int have_particles;
   Particle particles[MAX_PARTICLES];
+  int nletters; /* the credits' letters (#353) */
+  CreditsLetter letters[LETTER_SLOTS];
   int border; /* the letterbox bars' height the last tick's draw left (#335) */
   int cut_t6; /* PAL at US timing: the cutscene's time at that tick, or -1 (D156) */
 } s_prev;
@@ -876,6 +878,20 @@ static Vector3D16 camera_angles(void) {
   return rot;
 }
 
+/* The credits' letters in use, copied to out (LETTER_SLOTS of them); 0 when
+ * there are none, or before the first part sets them up (#353) */
+extern P32F(CreditsLetter *) D_8007589C;
+extern int D_800756E4;
+int port_present_letters(CreditsLetter *out) {
+  const CreditsLetter *l = P32_GET(D_8007589C);
+  const int n = D_800756E4;
+  if (g_Gamestate != GS_Credits || g_CreditsStage < 0 || n <= 0 || n > LETTER_SLOTS ||
+      !in_arena(l, (uint32_t)n * sizeof *l))
+    return 0;
+  memcpy(out, l, (size_t)n * sizeof *l);
+  return n;
+}
+
 static long long s_t_update;
 
 void PortPresentBeforeUpdate(void) {
@@ -913,6 +929,7 @@ void PortPresentBeforeUpdate(void) {
     s_prev.mobys[i].rot = m->m_Rotation;
     s_prev.mobys[i].track = moby_track(m);
   }
+  s_prev.nletters = port_present_letters(s_prev.letters);
   s_prev.have_particles = g_present.interp_anim &&
                           in_arena(P32_GET(g_Particles), sizeof s_prev.particles);
   if (s_prev.have_particles)
@@ -1072,6 +1089,15 @@ int port_present_blend_to(void *camera, void *spyro, void *mobys, void *particle
  * presenter's copy, given the border's switch and the tick's vblanks */
 void port_present_blend_border(int *h, int on, int dt, int blend) {
   *h = present_border_from(*h, blend, s_time_frame, s_prev.border, on, dt, s_wn, s_wd);
+}
+
+/* The credits' letters, the presenter's copy (pres_blend.h, #353) */
+void port_present_blend_letters(CreditsLetter *l, int n) {
+  int i;
+  if (!g_present.interp_mobys)
+    return;
+  for (i = 0; i < n && i < s_prev.nletters; i++)
+    pres_blend_letter(&l[i], &s_prev.letters[i], s_wn, s_wd);
 }
 #endif
 
