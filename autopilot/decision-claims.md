@@ -67,3 +67,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D327 #336 near models (2026-12-23T02:55:51Z)
 - D328 #355 terrain slot as depth (2026-12-23T03:45:38Z)
 - D329 #367 terrain draw path (2026-12-23T04:38:22Z)
+- D330 #354 fill rule (2026-12-23T06:02:35Z)
