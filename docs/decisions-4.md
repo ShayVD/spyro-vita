@@ -606,3 +606,18 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Checked:** mode 0 is the default and pixel-identical on 9 Vita3K routes, same answers `--strict` on 8 routes; traces and saves the same in modes 0 and 1 in all 35 levels; sweep 5 of 5; the coordinator compared window grabs of four levels. Gate PASS. Run folder: `runtime/autopilot/runs/vita/issue-357-1`.
 - **Left:** Tree Tops, Twilight Harbor and Metalhead save almost nothing yet (steps 4 and 5). The draw-distance limiter sees less work in mode 1 and may hold a longer distance, so comparisons need `dd_budget=0`.
 - **Not run on a real Vita.** Default 0 until the hardware A/B, which is queued.
+
+### D332. The Vita session of 2026-12-23: the depth order is cheap, the fill rule costs time, #225 gains nothing (#355, #354, #259, after D328, D330 and D322)
+
+- **Run:** the owner's words in the coordinator's conversation: "Test on vita 192.168.2.20". `runtime/autopilot/runs/vita/hw-1223/session.sh` ran the three queued scripts unchanged after kh1's session, 13:35 to 15:43: 34 runs, all ended at `frames=`. The eboot installed before (SHA-1 ee6917ac) was put back, READBACK IDENTICAL. Logs: `logs/hw-vh355*`, `logs/hw-vh354*`, `logs/hw-vh259*`.
+- **#355, terrain ordered by depth: passes, the GPU even gains.** Limit: at most 1.0 ms a picture more.
+  - Artisans, virtual vblanks, three runs a mode (within 0.01 ms): GPU 6.88 ms a picture with mode 0, 6.61 with 2, 6.60 with 3; worst window 8.40, 7.88, 7.89.
+  - Toasty, real time, one run a mode: GPU 6.37, 6.09, 6.09 ms, late vblanks in Toasty itself 45, 54, 64. Over the whole route, late vblanks per 300 21.5, 21.9, 22.1 and the walk 4.71, 5.09, 4.86 ms. One run a side can't tell a small loss from chance; #357's A/B has two.
+  - Captures were not compared: this session took no pictures.
+- **#354, the fill rule: stays, but costs time on every draw past 1x.** Three runs a side, within 0.1 ms.
+  - Artisans at 4x: game thread 12.81 to 13.33 ms a vblank, all of it the environment (4.42 to 4.91). It still fits the 60 Hz frame there.
+  - Title screen at 2x: the environment takes 1.4 ms more a draw, and the slowest window falls from 50.4 to 45.9 pictures a second.
+  - The primitives barely grow (0.3 to 0.5 KB), so the time goes into deciding. #368 makes it cheaper after #358 (same file).
+  - Not chosen: taking the rule out. Without it land is missing.
+- **#225 (D322), the walk's lookups without divisions: no gain.** Artisans game + OT 9.74 to 9.79 ms a vblank, three runs a side with a spread of 0.00. Toasty in real time, two a side: 1,477 and 1,503 late against 1,530 and 1,501. Vita3K's counters had shown less work: a counter is not a time. The change stays for now, since #358 is editing `vcache.c`; taking it out again is on #259.
+- **No default changed.** Not run: #357's A/B, #367's draw test and #288's sleep check, which wait for the owner's yes.
