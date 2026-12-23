@@ -357,10 +357,10 @@ typedef struct {
 #define HK_NOPROJ(h) (!(h)->placed && (h)->low && !(h)->dead)
 
 /* A renderer context's primitives in a frame (#211, psx_vcache.h VCX_*):
- * [lo, hi), when w24 the primitive buffer's offsets in the game's memory
- * (cx_ofs, #222: the walk may read them from walk.c's copy, whose
- * addresses map to the same offsets; usable only if ok, both ends in one
- * block), else a record pool's whole addresses (native_draw). #244: the
+ * [lo, hi), when pb the primitive buffer's by cx_ofs (#222: the walk may
+ * read them from walk.c's copy, whose addresses map to the same offsets;
+ * usable only if ok, all in one block: #366, wherever its 16 MB boundaries
+ * are), else a record pool's whole addresses (native_draw). #244: the
  * counters and the placement's gates alike; until #244 the gates compared
  * the low 24 bits, which in the native build (the Vita's, neither block
  * 16 MB-aligned) never matched a primitive read from the copy */
@@ -372,7 +372,7 @@ typedef struct {
 #define FR_ALT(key) VCD_CORNER(key, 15u)
 typedef struct {
   uintptr_t lo, hi;
-  uint8_t cx, w24, ok;
+  uint8_t cx, pb, ok;
 } Cx;
 
 /* #216: a glow's or moby shadow's own point (psx_vcache.h VCD_OWN,
@@ -4305,27 +4305,29 @@ unsigned psx_vcache_gen_stale(int kind, int cx) {
  * primitive at a: its offset in the
  * game's memory (psx_arena.h), whether the walk reads it there or in
  * walk.c's copy (copy, the game walk's; 0: none); anything else (present.c's
- * narrowed HUD copies, a buffer of the presenter's own) by its low 24 bits,
- * apart from those (CX_FAR). In the arena build both blocks are 16 MB-
- * aligned, so an offset is the low 24 bits, as before; in the native build
- * (the Vita's) neither is, so only the offset finds a primitive the walk
- * reads from the copy (the PS1 primitives: the portals' sky and faces). */
-#define CX_FAR ((uintptr_t)1 << 31)
+ * narrowed HUD copies, the presenter's buffers after the game's memory) by
+ * its whole address, which is above every offset. In the arena build both
+ * blocks are 16 MB-aligned, so an offset is the low 24 bits; in the native
+ * build (the Vita's) neither is, so only the offset finds a primitive the
+ * walk reads from the copy (the PS1 primitives: the portals' sky and faces).
+ * #366: until then anything else went by its low 24 bits, which start again
+ * at a 16 MB boundary; one inside the presenter's buffers lost a renderer's
+ * primitives there. */
 static uintptr_t cx_ofs(uintptr_t a, uintptr_t copy) {
   if (a - g_psx_arena_base < PSX_MEM_SIZE)
     return a - g_psx_arena_base;
   if (copy && a - copy < PSX_MEM_SIZE)
     return a - copy;
-  return (a & 0xFFFFFFu) | CX_FAR;
+  return a;
 }
 
-static void cx_add(Table *t, int cx, uintptr_t lo, uintptr_t hi, int w24, int ok) {
+static void cx_add(Table *t, int cx, uintptr_t lo, uintptr_t hi, int pb, int ok) {
   if (t->ncx < VC_CX) {
     Cx *const c = &t->cx[t->ncx++];
     c->lo = lo;
     c->hi = hi;
     c->cx = (uint8_t)cx;
-    c->w24 = (uint8_t)w24;
+    c->pb = (uint8_t)pb;
     c->ok = (uint8_t)ok;
   }
 }
@@ -4347,9 +4349,10 @@ static void vc_ctx(int kind, const char *name, uintptr_t p0, uintptr_t p1, uintp
   }
   cx = cx_of_name(kind, name);
   /* the primitive buffer, by its offsets in the game's memory (#222), if
-   * both ends are in one block (cx_ofs; the HUD's mobys are drawn from the
-   * buffer's top: no forward move) */
-  if (p1 > p0 && p1 - p0 < 0x100000u && (p0 >> 24) == ((p1 - 1) >> 24)) {
+   * both ends are in it or both outside (cx_ofs; #366: a 16 MB boundary
+   * between them doesn't matter). The HUD's mobys are drawn from the
+   * buffer's top: no forward move */
+  if (p1 > p0 && p1 - p0 < 0x100000u) {
     const uintptr_t o0 = cx_ofs(p0, 0);
     cx_add(t, cx, o0, o0 + (p1 - p0), 1, cx_ofs(p1 - 1, 0) - o0 == p1 - 1 - p0);
   }
@@ -4464,21 +4467,21 @@ static int hud_poly(const Table *tab, uint32_t gen, const void *p) {
 static int cx_find(const Table *tab, uint32_t gen, const void *p) {
   const uintptr_t a = (uintptr_t)p;
   uintptr_t ao, best = ~(uintptr_t)0;
-  int cx = VCX_OUTSIDE, rank = 2; /* the best hit's w24 (a pool's, 0, first) */
+  int cx = VCX_OUTSIDE, rank = 2; /* the best hit's pb (a pool's, 0, first) */
   unsigned i;
   if (!tab || tab->cx_gen != gen || !tab->ncx)
     return VCX_UNMARKED;
   ao = cx_ofs(a, psx_gpu_game_walk()->copy);
   for (i = 0; i < tab->ncx; i++) {
     const Cx *const c = &tab->cx[i];
-    const uintptr_t x = c->w24 ? ao : a;
+    const uintptr_t x = c->pb ? ao : a;
     if (!c->ok)
       continue;
     if (x >= c->lo && x < c->hi &&
-        (c->w24 < rank || (c->w24 == rank && c->hi - c->lo < best))) {
+        (c->pb < rank || (c->pb == rank && c->hi - c->lo < best))) {
       best = c->hi - c->lo;
       cx = c->cx;
-      rank = c->w24;
+      rank = c->pb;
     }
   }
   return cx;
