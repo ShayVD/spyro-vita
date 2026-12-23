@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** step 1 is built (#355; section 5a). The switch is `terrain_gpu` (default 0).
+**Status:** step 1 is built, and its pictures pass on the PC and in Vita3K (#355; section 5a). Its cost on the Vita isn't measured. The switch is `terrain_gpu` (default 0).
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -178,7 +178,7 @@ A sector's opaque faces are drawn by the GPU or by the CPU walk. The unit is a s
 - **No per-sector constants.** Level coordinates are whole numbers of at most 18 bits, so a 32-bit float holds them and the camera's exactly, and `position - camera` loses nothing.
 - **Vertex shader:** transform; key from the centroid; collapse the face when it is outside its band or past the distance limit; fog into A and B.
 - **Fragment shader:** one texture read, `texel * A + B`. A second, untextured program for LP and plain faces.
-- **One merged draw per class.** A draw per visible sector would add up to 114 to today's 104 a picture, and on the SGX the draw count drove GPU time (D74). So the visible sectors' indices are copied into one small index buffer per frame: at most 32 KB in the worst level measured. Every level has under 65,536 buffer vertices, so 16-bit indices are enough.
+- **One merged draw per class.** A draw per visible sector would add up to 114 to today's 104 a picture, and on the SGX the draw count drove GPU time (D74). So the visible sectors' indices are copied into one small index buffer per frame: at most 32 KB in the worst level measured. Every level has under 65,536 buffer vertices, so 16-bit indices are enough. **Open since step 1:** `glDrawElements` drew wrong triangles in Vita3K (section 5a).
 - **Winding** is fixed when the buffer is built. Double-sided faces get their own range with culling off.
 - **LP** may be drawn a little inside the HP's range. It sits at least 0x40 slots behind, so the HP covers it.
 
@@ -225,7 +225,21 @@ Each is its own merge. With `terrain_gpu=0` every step must give the same answer
 
 ### 5a. Step 1 as built (#355)
 
-**Result:** not tested yet. Nothing below has been run.
+**Result: the order works, so go on.** Mode 2 draws what mode 0 draws, and mode 3 differs only by small patches of terrain. Nothing has run on a real Vita, and speed isn't measured.
+
+| Check | Mode 2 against 0 | Mode 3 against 0 |
+|---|---|---|
+| Vita3K, window grabs, 8 routes (270 grabs) | 269 the same; the other was missing its text, and two reruns were the same | 135 differ. With `persp=0` (`pause-ws`) none, after a rerun of 2. With it, at most 1,296 of 2,088,960 pixels, usually under 700 |
+| PC, OpenGL on a Mac's GPU, 13 routes | the same | 7 pictures differ, by 1 to 189 pixels (and one of a rerun's, by 6) |
+
+- **How pictures were judged.** Two runs of mode 0 don't always give the same picture either: the PC's window can show a frame from a vblank or more away. Each odd PC picture in mode 2 was matched, bit for bit, to one of mode 0's own frames.
+- **Mode 3's differences** come from two terrain faces in one slot. The depth is `key * w` and the GPU divides by `w` again, so two equal keys can differ in the last bit where `w` differs per vertex (`persp=1`). On the PC, a trial build that wrote the depth flat over the triangle gave mode 0's picture at all 7. A Vita fragment shader that writes depth would cost the SGX its hidden-surface removal, so that isn't a fix.
+- **If same-slot terrain is drawn in reverse order** (the PC trial build), most pictures change, usually by a few hundred to a few thousand pixels. That is about what step 3 will see if its buffers keep no order inside a slot.
+- **Mode 0 is unchanged.** Nine Vita3K routes are pixel-identical to the baseline, the GPU counters equal those of a build without the switch, and the host gives the same answers (0 changed on five routes).
+
+**`glDrawElements` doesn't work here, and step 3 planned on it.** The first Vita version sent each pass as indices. In Vita3K, terrain was then missing or drawn between the wrong points in most level scenes. It also failed in one pass without the depth test, and with the indices in a bound buffer. The same triangles as ranges of vertices are right. Whether vitaGL or Vita3K is at fault isn't known, nor whether a real Vita does it. Step 3 needs that answered first, or a path without `glDrawElements`.
+
+**What modes 2 and 3 cost in counters** (Vita3K, Artisans and Toasty): no vertex bytes, 22 to 35% more draws a picture (70 to 94, 89 to 109), 16 to 26% fewer program changes, and about 5% more list packets, because terrain and other triangles no longer share one.
 
 **Where the key comes from.**
 - `EnvDraw` marks where the terrain's packets begin and end in the primitive buffer (`ot_slots_terrain_begin`, `_end`, `src/game/native_draw.h`).
@@ -242,7 +256,7 @@ Each is its own merge. With `terrain_gpu=0` every step must give the same answer
 
 **Room for the slot: none was added.** The GPU's vertex has two bytes no GPU renderer reads: `dither` and the colour's `a`. They hold the key. The vertex stays the size it was in every mode.
 
-**The renderers** hold a target's draws back until something else needs the GPU, then send them twice through: the opaque terrain with the test and the write, then the rest in order with the test only. The Vita's clears the depth with each whole clear of the target.
+**The renderers** hold a target's draws back until something else needs the GPU, then send them twice through: the opaque terrain with the test and the write, then the rest in order with the test only. Each pass goes out as ranges of vertices (`glMultiDrawArrays` on the Vita). The Vita's clears the depth with each whole clear of the target. On the PC the switch is the environment variable `SPYRO_TERRAIN_GPU`, which also turns `native_draw` on.
 
 **What each special case does**
 
@@ -273,7 +287,7 @@ Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps
 
 | After | Continue if | Drop if |
 |---|---|---|
-| Step 1, pictures | Mode 2 is identical to mode 0, and mode 3 differs only in terrain ties | Differences remain that need a key image or a second pass |
+| Step 1, pictures: **passed** (5a) | Mode 2 is identical to mode 0, and mode 3 differs only in terrain ties | Differences remain that need a key image or a second pass |
 | Step 3, pictures | Every difference is wobble removed, or a bug with a known fix | Order or crack errors remain that only the CPU walk can avoid |
 | Step 3, CPU work | At least 45% of the terrain's primitive bytes and wobble-fix records gone in Artisans and Toasty at maximum distance (section 3 predicts 52% and 58% of the bytes) | Under 25% |
 | Step 3, GPU work | At most 12,000 terrain vertices and 6 added draws a picture; pixels shaded (`gpu_fill=1`'s model) within 5% of today | Over 20,000 vertices, or a draw per sector is needed |
@@ -299,7 +313,9 @@ The thresholds are my judgement. 11 ms leaves about 5 ms of a 16.7 ms frame. Bet
 - **Folded quads.** The PS1 culls a quad only when both halves face away; the GPU culls each half. List the cases in step 3.
 - **Vita3K** gets some shader divisions and branches wrong (notes in `gpu_gl.c`). Keep the shaders free of both.
 - **Vertex load.** The GPU gets whole sectors, including faces it then collapses: up to 10,542 vertices a picture, against 2,831 triangles in all today (Artisans).
-- **Room for the slot.** The packed vertex has no clear 16-bit gap. Step 1 must find one or widen it.
+- **Room for the slot:** solved in step 1. Two bytes no GPU renderer read hold it.
+- **Indexed draws.** `glDrawElements` failed in Vita3K in step 1 (5a), and step 3's merged draw depends on it.
+- **Draw count.** Step 1's two passes add 20 to 24 draws a picture, and the draw count drove GPU time on the SGX before (D74). Only a hardware run can tell.
 
 ## 8. If it works
 
