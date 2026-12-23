@@ -3306,8 +3306,9 @@ static void fill_tri(int kind, const float *x, const float *y) {
   }
 }
 
-/* triangles t0..t1-1 of the vertex buffer, as one run of a kind */
-static void fill_run(int kind, int t0, int t1) {
+/* triangles t0..t1-1 of the vertex buffer (of list, if there is one), as one
+ * run of a kind */
+static void fill_run(int kind, const uint16_t *list, int t0, int t1) {
   const Target *t = s_cur;
   int i, k;
   if (!t || t->pw < SCREEN_W)
@@ -3321,7 +3322,7 @@ static void fill_run(int kind, int t0, int t1) {
   for (i = t0; i < t1; i++) {
     float x[3], y[3];
     for (k = 0; k < 3; k++) {
-      const GrVertex *v = &s_vorig[i * 3 + k];
+      const GrVertex *v = &s_vorig[(list ? list[i] : i) * 3 + k];
       x[k] = ((float)(v->x + s_org_x - t->x) * t->sx) * 0.5f;
       y[k] = ((float)(v->y + s_org_y - t->y) * t->sy) * 0.5f;
     }
@@ -3402,6 +3403,14 @@ static void fill_report(int vblank) {
 
 static float s_xf[4]; /* this split's u_xf */
 
+/* the kind of a run the program p draws (NULL: the one for all formats) */
+static int fill_kind(const Prog *p, float sel) {
+  return s_blend != BM_NONE && sel != 1 ? FK_BLEND
+         : p ? p == &s_prog[P_UNTEX] ? FK_UNTEX
+               : p == &s_vprog[V_AO][P_T16] || p == &s_vprog[V_AU][P_T16] ? FK_PLAIN : FK_DISCARD
+         : s_texmode == P_UNTEX ? FK_UNTEX : FK_DISCARD;
+}
+
 /* the program for triangle t of the vertex buffer (its kind, s_tkind, and
  * its draw's texture format, s_tfmt). The atlas programs read no format:
  * one is used for all three, so draws joined across formats (gpu_join)
@@ -3461,6 +3470,8 @@ static void draw_list(float scale, float alpha, float sel) {
   const Prog *p = &s_prog[s_texmode];
   int i, e;
   if (!(s_filter || s_cache) || s_texmode == P_UNTEX) {
+    if (g_vita_opts.gpu_fill)
+      fill_run(fill_kind(NULL, sel), s_dtri, 0, s_ndtri);
     gs_uniform3f(p->semi, scale, alpha, sel);
     draw_ranges(0, s_ndtri);
     return;
@@ -3478,6 +3489,8 @@ static void draw_list(float scale, float alpha, float sel) {
       gs_active(0);
       s_alin[s_acur] = hw;
     }
+    if (g_vita_opts.gpu_fill)
+      fill_run(fill_kind(p, sel), s_dtri, i, e);
     gs_use_program(p->prog);
     gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
     gs_uniform3f(p->semi, scale, alpha, sel);
@@ -3494,8 +3507,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
   }
   if (!(s_filter || s_cache) || s_texmode == P_UNTEX) {
     if (g_vita_opts.gpu_fill)
-      fill_run(s_blend != BM_NONE && sel != 1 ? FK_BLEND
-               : s_texmode == P_UNTEX ? FK_UNTEX : FK_DISCARD, start / 3, (start + n) / 3);
+      fill_run(fill_kind(NULL, sel), NULL, start / 3, (start + n) / 3);
     gs_uniform3f(p->semi, scale, alpha, sel);
     glDrawArrays(GL_TRIANGLES, start, n);
     s_st.gl_draws++;
@@ -3521,11 +3533,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
       s_alin[s_acur] = hw;
     }
     if (g_vita_opts.gpu_fill)
-      fill_run(s_blend != BM_NONE && sel != 1 ? FK_BLEND
-               : p == &s_prog[P_UNTEX] ? FK_UNTEX
-               : p == &s_vprog[V_AO][P_T16] || p == &s_vprog[V_AU][P_T16] ? FK_PLAIN
-                                                                             : FK_DISCARD,
-               t, e);
+      fill_run(fill_kind(p, sel), NULL, t, e);
     gs_use_program(p->prog);
     gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
     gs_uniform3f(p->semi, scale, alpha, sel);
