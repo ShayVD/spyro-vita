@@ -546,6 +546,30 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
 - **Only hardware can say** whether the SGX clips these faces before it clamps, and whether the cut corners land right. What to look for: a wall or floor at the camera that flickers, is torn or stretches over the picture. The step's report leaves a second VPK with the clamp off.
 - **If it goes wrong with the clamp on,** take a small constant off the clip depth, so that faces are cut just before `w = 0` and the setting no longer matters. Not built: it moves every depth a little, and nothing shows that it is needed.
 
+**Where the terrain's vertices move.** A diagnostic build listed the animations of all 35 levels once each had loaded (`SectorAnimate`'s `ANIM_LOW_POLY` and `ANIM_HIGH_POLY`), and counted the vertices that differ between an animation's frames. 15 levels have some:
+
+| Level | Sectors, HP / LP | Vertices, HP / LP |
+|---|---|---|
+| Artisans | 11 / 11 | 323 / 193 |
+| Toasty | 4 / 0 | 48 / 0 |
+| Peace Keepers | 1 / 1 | 26 / 22 |
+| Doctor Shemp | 3 / 0 | 54 / 0 |
+| Magic Crafters | 8 / 0 | 75 / 0 |
+| Alpine Ridge | 18 / 16 | 124 / 101 |
+| High Caves | 10 / 6 | 185 / 114 |
+| Blowhard | 7 / 0 | 174 / 0 |
+| Metalhead | 7 / 0 | 174 / 0 |
+| Dream Weavers | 3 / 3 | 24 / 20 |
+| Jacques | 12 / 11 | 217 / 106 |
+| Gnasty's World | 29 / 0 | 1,163 / 0 |
+| Twilight Harbor | 3 / 3 | 82 / 30 |
+| Gnasty Gnorc | 24 / 0 | 337 / 0 |
+| Gnasty's Loot | 12 / 12 | 126 / 126 |
+
+- The other 20 have none. Terrace Village, Tree Tops and Wild Flight, among others, animate only colours.
+- Most wait for the game (flags 2 when the level starts): doors, gates and platforms. Magic Crafters, Alpine Ridge and Blowhard have 4, 8 and 2 that run from the start.
+- **One in pictures:** the wooden doors in Metalhead's outer wall, with Spyro placed in sight of them. Without the animation they are shut; with it they stand open in mode 0 and mode 1 alike, with the ground and wall behind them. The two shots are a vblank apart.
+
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
 
