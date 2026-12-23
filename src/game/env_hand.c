@@ -45,6 +45,7 @@
 #include "render_hand.h"
 #include "native_draw.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
+#include "terrain_fill.h"
 
 extern char g_Camera[];
 extern char g_Environment[];
@@ -381,8 +382,16 @@ u32 pres_sector_copy(u32 sec);
 #define SEC_ANIMS_OF(sec, seen) AT32((sec) + SEC_ANIMS)
 #endif
 
+/* Longer draw distance (lod.c): some land has only a low-poly model, and its
+ * faces keep the original's distance (the fill rule, #354, terrain_fill.h).
+ * fill is NULL at 1x and nothing here changes. Beside the low-poly list, its
+ * sectors' numbers; LOW_ONLY_FILL: the sector is there for those faces alone. */
+#define LOW_ONLY_FILL 0x100u
+static u16 s_low_sector[TF_SECTORS + 1];
+
 static void SectorLists(s32 group, const CamPos *cam) {
   const u32 env = ADDR(g_Environment);
+  const TerrainFill *const fill = port_terrain_fill();
   const u32 lod = PORT_LOD_ENV(AT32(env + 0x24)) >> 4; /* m_LodDistance */
   const u32 sectors = AT32(env + 0x0);                    /* m_SectorPointer */
   u32 low = LIST_LOW, high = LIST_HIGH;
@@ -468,7 +477,15 @@ static void SectorLists(s32 group, const CamPos *cam) {
     if (!(kind & SEC_NO_LOW)) {
       /* the asm stores the entry before it tests the distance */
       AT32(low) = entry;
-      if ((kind & SEC_ALWAYS_LOW) || (s32)(lod - (depth + r + 0x100)) < 0) {
+      int far = (kind & SEC_ALWAYS_LOW) || (s32)(lod - (depth + r + 0x100)) < 0;
+      if (fill) {
+        const u32 num = seen - ADDR(D_800771C8), at = (low - LIST_LOW) >> 2;
+        if (at <= TF_SECTORS)
+          s_low_sector[at] = (u16)(num | (far ? 0 : LOW_ONLY_FILL));
+        far = far || (tf_sector(fill, num) &&
+                      (s32)((AT32(env + 0x24) >> 4) - (depth + r + 0x100)) < 0);
+      }
+      if (far) {
         low += 4;
         mask <<= 16;
       }
@@ -542,6 +559,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
   const u32 env = ADDR(g_Environment);
   const u32 cull = AT32(env + 0x28) >> 7; /* m_CullingDistance */
   const u32 lod = (PORT_LOD_ENV(AT32(env + 0x24)) >> 7) - 0x20;
+  const u32 lod1 = (AT32(env + 0x24) >> 7) - 0x20; /* the original's */
+  const TerrainFill *const fill = port_terrain_fill();
   u32 list = LIST_LOW;
   const NgteProj P = s_proj;
   NgteSync sync;
@@ -549,12 +568,20 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
 
   for (;;) {
     u32 entry, clip, sec, w, oz, ox, oy, counts, vp, vend, next, scr, all, cols, poly, pend;
+    u32 num = 0, face0; /* the sector's number, when it has faces that stay (#354) */
+    int filled = 0, only = 0;
     entry = AT32(list);
     list += 4;
     if (PORT_LOD_ENV_FULL(fp, 0))
       entry = 0;
     if (!entry)
       break;
+    if (fill && (list - LIST_LOW) >> 2 <= TF_SECTORS + 1) {
+      num = s_low_sector[((list - LIST_LOW) >> 2) - 1];
+      only = (num & LOW_ONLY_FILL) != 0;
+      num &= 0xFF;
+      filled = tf_sector(fill, num);
+    }
     clip = entry & 1;
     sec = MIPS_KUSEG(entry ^ clip);
     w = AT32(sec + SEC_ORIGIN);
@@ -600,12 +627,18 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
     cols = vend - 8;
     poly = cols + ((counts >> 6) & 0x3FC);
     pend = poly + ((counts >> 13) & 0x7F8);
+    face0 = poly;
     for (; poly != pend; poly += 8) {
       const u32 w0 = AT32(poly), w1 = AT32(poly + 4);
       const u32 p0 = SC((w0 >> 23) & 0x1F8), p1 = SC((w0 >> 17) & 0x1F8);
       const u32 i2 = (w0 >> 11) & 0x1F8, i3 = (w0 >> 5) & 0x1F8;
       const u32 two_sided = w0 & 0x80, bias8 = (w0 & 0x1F) << 3;
       u32 xy0, xy1, xy2, z0, z1, z2, depth, fade, c0, slot, code;
+      u32 near = lod;
+      if (filled && tf_face(fill, num, (poly - face0) >> 3))
+        near = lod1; /* nothing stands in for this face */
+      else if (only)
+        continue;
       xy0 = AT32(p0);
       xy1 = AT32(p1);
       xy2 = AT32(SC(i2));
@@ -640,12 +673,12 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
           if (back && a2 >= 0)
             continue;
         }
-        fade = bias8 + depth - lod;
+        fade = bias8 + depth - near;
         if ((s32)fade < 0) {
           u32 d;
           if ((s32)(fade + 0x20) <= 0)
             continue;
-          d = (lod - bias8) << 3;
+          d = (near - bias8) << 3;
           if ((s32)((z0 - d) & (z1 - d) & (z2 - d) & (z3 - d)) < 0)
             continue;
         }
@@ -702,12 +735,12 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
         if ((s32)(depth - cull) >= 0)
           continue;
         c0 = AT32(cols + ((w1 >> 24) & 0xFC));
-        fade = bias8 + depth - lod;
+        fade = bias8 + depth - near;
         if ((s32)fade < 0) {
           u32 d;
           if ((s32)(fade + 0x20) <= 0)
             continue;
-          d = (lod - bias8) << 3;
+          d = (near - bias8) << 3;
           if ((s32)((z0 - d) & (z1 - d) & (z2 - d)) < 0)
             continue;
         }
