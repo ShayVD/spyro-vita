@@ -65,3 +65,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D325 #356 GPU terrain buffers (2026-12-23T00:31:47Z; first claimed twice for #335 by mistake)
 - D326 #353 in-between blends (2026-12-23T02:31:16Z)
 - D327 #336 near models (2026-12-23T02:55:51Z)
+- D328 #355 terrain slot as depth (2026-12-23T03:45:38Z)
