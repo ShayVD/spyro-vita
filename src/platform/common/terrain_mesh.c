@@ -453,7 +453,8 @@ void terrain_view_set(TerrainView *v, const TerrainCamera *c) {
   /* DrawLowSectors' limits, whole slots there: past (lod >> 7) - 0x40, short
    * of cull >> 7. It also drops a face up to 0x20 slots further out when all
    * its corners are too near, which one centroid can't tell: those are drawn
-   * here too, under the HP that is there. */
+   * here too, behind the HP that is there. The LP's outline can pass the HP's
+   * by a pixel or two (docs/terrain-gpu.md 5d). */
   v->lp_near = (float)((c->lod >> 7) - 0x3F) - 0.125f;
   v->lp_far = (float)(c->cull >> 7) + 0.125f;
   v->lp_near1 = (float)((c->lod1 >> 7) - 0x3F) - 0.125f;

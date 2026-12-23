@@ -209,9 +209,6 @@ static void lod_begin(void) {
   pres_lod_state_set(s_lod);
 }
 
-/* The renderers' state as the logic draw finds it in the game's: the register
- * file, the scratchpad, the spill and work areas, the sector flags and
- * bytes, the shadow list, the glows, sparkles and flame. */
 /* terrain_gpu=1 (#358): may the presenter's frame take the level's terrain
  * from the GPU's buffers, by the rule of the game's own draw (env_hand.c
  * GpuBegin, whose names the presenter can't read), and which sectors have
@@ -232,6 +229,9 @@ static void terrain(void) {
   }
 }
 
+/* The renderers' state as the logic draw finds it in the game's: the register
+ * file, the scratchpad, the spill and work areas, the sector flags and
+ * bytes, the shadow list, the glows, sparkles and flame. */
 static void context(int wide, const uint8_t *flags, const uint32_t *caches, int ncaches) {
   int i, n;
   g_pres_gte = gteRegs;
