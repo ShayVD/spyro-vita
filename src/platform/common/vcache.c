@@ -6842,6 +6842,8 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
       if (rx[i]) { /* #192 */
         c[i].dx = rp[i][0];
         c[i].dy = rp[i][1];
+        if (!e[i]) /* (left ambiguous: its projections' depth, its place's own) */
+          zd[i] = rc[i][0].w;
       }
       if (e[i]) {
         if (ow[i]) { /* #216 */

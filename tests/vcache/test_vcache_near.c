@@ -78,6 +78,7 @@ typedef struct {
 
 static short s_pool[4096][2];
 static int s_np;
+static const int *s_first; /* a point projected first in the frame, long before the polygon */
 
 /* a frame with one polygon of n vertices v (x, y, z in view space), drawn by
  * the renderer named: its answers, and in key the GTE's points */
@@ -91,6 +92,12 @@ static void draw(const char *name, const int v[][3], int n, Ans *a, short key[][
   s_np = s_np + n > 4000 ? 0 : s_np + n;
   if (at + n > 4096)
     at = 0;
+  if (s_first) { /* (over VC_NEAR projections before: not near the polygon's in the order) */
+    ngte_rtps_w(&p, (unsigned)(s_first[0] & 0xFFFF) | (unsigned)s_first[1] << 16,
+                (unsigned)((s_first[2] - 1) & 0xFFFF));
+    for (i = 0; i < 600; i++)
+      ngte_rtps_w(&p, (unsigned)(i % 40 * 10 & 0xFFFF) | (unsigned)(i / 40 * 10) << 16, 899);
+  }
   for (i = 0; i < n; i++) {
     const NgteRtp r = ngte_rtps_w(&p, (unsigned)(v[i][0] & 0xFFFF) | (unsigned)v[i][1] << 16,
                                   (unsigned)((v[i][2] - 1) & 0xFFFF));
@@ -205,6 +212,26 @@ int main(void) {
               a[i].y - b[i].y, a[i].w - b[i].w);
       }
     memcpy(b, a, sizeof b);
+  }
+
+  /* a near vertex whose key is another point's too (ambiguous), named by the
+   * frame's order, on a face whose depths no choice brings together: drawn
+   * affine, the vertex at its own place (#192), a model's capped all the same */
+  {
+    static const int t[3][3] = {{-40, -30, 60}, {300, -90, 1500}, {50, 350, 1450}};
+    static const int far[3] = {-318, -238, 1364};
+    s_first = far;
+    for (j = 0; j < 4; j++) {
+      const int m = j != 3; /* (the 4th: a scene's, exact) */
+      const double q = m ? QD : H / 60.0;
+      draw(m ? model[j == 2 ? 3 : j] : "FlameDraw", t, 3, a, k);
+      CHECK(k[0][0] == 176 && k[0][1] == 60, "the shared key is %d %d", k[0][0], k[0][1]);
+      CHECK(!(a[0].ref & VREF_PERSP), "the spread face isn't affine");
+      CHECK(fabs(a[0].x - (OFX - 40 * q)) < 0.02 && fabs(a[0].y - (OFY - 30 * q)) < 0.02,
+            "%s: the shared key's vertex at %.3f %.3f, want %.3f %.3f", m ? "a model" : "a scene",
+            a[0].x, a[0].y, OFX - 40 * q, OFY - 30 * q);
+    }
+    s_first = NULL;
   }
 
   /* the bug: a face the game keeps by its NCLIP on the GTE's points must
