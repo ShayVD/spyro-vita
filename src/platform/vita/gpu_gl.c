@@ -508,9 +508,9 @@ static struct {
 } s_dst;
 
 /* terrain_gpu=2, 3 (#355): the parts drawn in two passes, their runs of one
- * state, depth clears of their own, indices sent */
+ * state, depth clears of their own, ranges of vertices sent */
 static struct {
-  unsigned parts, runs, clears, idx;
+  unsigned parts, runs, clears, ranges;
 } s_dst3;
 /* Whether the walk may leave a list direct (native_draw.c reads it when the
  * list is linked): the lean vertex in gpu_fused's one pass. Set where the
@@ -3348,25 +3348,33 @@ static const Prog *prog_of(int t, float sel) {
 }
 
 /* terrain_gpu=2, 3 (#355): the triangles deferred_issue draws now, by their
- * place in the vertex buffer, in order; their indices */
+ * place in the vertex buffer, in order */
 static uint16_t s_dtri[MAX_VERTEX_BUFFER_SIZE / 3 + 1];
-static uint16_t s_didx[MAX_VERTEX_BUFFER_SIZE];
 static int s_ndtri; /* 0: draw() draws its range */
 
-static void draw_indexed(int from, int to) {
-  int i, n = 0;
-  for (i = from; i < to; i++) {
-    const int v = s_dtri[i] * 3;
-    s_didx[n++] = (uint16_t)v;
-    s_didx[n++] = (uint16_t)(v + 1);
-    s_didx[n++] = (uint16_t)(v + 2);
+/* s_dtri[from..to) as ranges of vertices: vitaGL sets the state up once for
+ * them all. Not glDrawElements: in Vita3K its triangles came out missing or
+ * between the wrong points, with the depth test off and in one pass too (the
+ * cause isn't known, nor whether the SGX does it; docs/terrain-gpu.md 5a). */
+static void draw_ranges(int from, int to) {
+  enum { RANGES = 512 };
+  static GLint first[RANGES];
+  static GLsizei count[RANGES];
+  int i, e, n = 0;
+  for (i = from; i < to; i = e) {
+    for (e = i + 1; e < to && s_dtri[e] == s_dtri[e - 1] + 1; e++)
+      ;
+    first[n] = s_dtri[i] * 3;
+    count[n++] = (e - i) * 3;
+    if (n == RANGES || e == to) {
+      glMultiDrawArrays(GL_TRIANGLES, first, count, n);
+      vita_pc(VPC_GL_DRAWS, (unsigned)n);
+      s_st.gl_draws += (unsigned)n;
+      s_dst3.ranges += (unsigned)n;
+      n = 0;
+    }
   }
-  /* vitaGL copies them into the frame's own memory (no buffer bound) */
-  glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, s_didx);
-  vita_pc(VPC_GL_DRAWS, 1);
   vita_pc(VPC_GL_TRIS, (unsigned)(to - from));
-  s_st.gl_draws++;
-  s_dst3.idx += (unsigned)n;
 }
 
 /* draw() for the triangles in s_dtri: runs with the same program */
@@ -3375,7 +3383,7 @@ static void draw_list(float scale, float alpha, float sel) {
   int i, e;
   if (!(s_filter || s_cache) || s_texmode == P_UNTEX) {
     gs_uniform3f(p->semi, scale, alpha, sel);
-    draw_indexed(0, s_ndtri);
+    draw_ranges(0, s_ndtri);
     return;
   }
   for (i = 0; i < s_ndtri; i = e) {
@@ -3394,7 +3402,7 @@ static void draw_list(float scale, float alpha, float sel) {
     gs_use_program(p->prog);
     gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
     gs_uniform3f(p->semi, scale, alpha, sel);
-    draw_indexed(i, e);
+    draw_ranges(i, e);
   }
 }
 
@@ -4808,9 +4816,9 @@ void gl_report(int vblank) {
     vita_log("gpu %d: terrain_gpu=%d: %u lists keyed, %u not; triangles: %u opaque terrain, %u "
              "semi-transparent terrain, %u others; %u packets put in before the terrain, %u on "
              "the tie rule's other side; %u parts in two passes, %u runs, %u depth clears of "
-             "their own, %u KB of indices (#355)",
+             "their own, %u ranges (#355)",
              vblank, g_terrain_gpu, k.lists, k.plain, k.terrain, k.semi, k.other, k.before, k.ties,
-             s_dst3.parts, s_dst3.runs, s_dst3.clears, s_dst3.idx / 512);
+             s_dst3.parts, s_dst3.runs, s_dst3.clears, s_dst3.ranges);
     memset(&s_dst3, 0, sizeof s_dst3);
   }
   vita_log("gpu %d: %u draws, %u triangles, %u presents, %u VRAM uploads (%u.%02u ms), "
