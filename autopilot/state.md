@@ -62,6 +62,17 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/openpete-audit.md"
       ],
       "started_at": "2026-12-23T00:32Z"
+    },
+    {
+      "issue": 354,
+      "attempt": 1,
+      "agent": "a22979d3c25eae603",
+      "branch": "fix/354-longer-draw-distance-draw-the-terrain",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-354",
+      "files": [
+        "src/game/terrain_fill.h"
+      ],
+      "started_at": "2026-12-23T00:49Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -956,3 +967,4 @@ continue.
 - 2026-12-23T00:27Z #356 reported (1dbf7b6, reports/356-1.md): decoder and C vertex stage, all 35 levels, slot never more than one off. Gates one at a time, each after the last merge: #335 (running), #356, #363. #357 waits for #355's verdict; its brief takes 'What step 3 should know' from 356-1.md.
 - 2026-12-23T00:33Z merged #335 (D324; gate PASS, host tests 259 s at -j3 against 1,045 s serial). D325 is #356's (claimed twice by mistake: claim-decision prints the previous highest number too, read only its first line). Started #353. Gates: #356 then #363, back to back (no shared files).
 - 2026-12-23T00:49Z merged #356 (D325) and #363; both gates PASS (74/74, 59/59).
+- 2026-12-23T00:50Z started #354 stage 1 (search only, no code: is the hole reachable in play?); it doesn't need #340's verdict. The fix, if any, does.
