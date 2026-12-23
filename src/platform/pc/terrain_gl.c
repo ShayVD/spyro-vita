@@ -360,8 +360,12 @@ int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float 
     return 0;
   tiles(p, vram);
   terrain_stats_of(p)->packets++;
-  if (!(p->nhp + p->nlp) || !terrain_indices(p, s_idx, sizeof s_idx / sizeof *s_idx, cls, top))
+  if (!(p->nhp + p->nlp))
     goto done;
+  if (!terrain_indices(p, s_idx, sizeof s_idx / sizeof *s_idx, cls, top)) { /* never (test_terrain's check_room): no terrain */
+    __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
+    goto done;
+  }
   terrain_views(p, cx, cy, hw, hh, &v[0], &v[1]);
   {
     static uint32_t checked;

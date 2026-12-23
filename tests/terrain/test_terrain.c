@@ -865,13 +865,19 @@ static int same_place(const TerrainHpVertex *a, const TerrainHpVertex *b) { retu
  * round, and each edge is closed against a neighbour that isn't cut, or in
  * halves. soft: how many must be drawn with the 32x32 texture */
 static void near_covers(const TerrainPacket *p, int soft, const char *what) {
-  static uint16_t idx[TERRAIN_CUT_INDICES + 4096];
+  const uint32_t cap = TERRAIN_INDICES(p->mesh); /* (the renderers' room, no more) */
+  uint16_t *const idx = malloc(cap * sizeof *idx);
   TerrainRange cls[2][TERRAIN_DRAWS];
   uint32_t top[2][TERRAIN_DRAWS], i, j;
   const TerrainHpVertex *const hp = terrain_hp(p, 1);
   int nsoft = 0;
   CHECK(terrain_placed(p), "%s: not placed", what);
-  CHECK(terrain_indices(p, idx, sizeof idx / sizeof *idx, cls, top) == 1, "%s: no room for the indices", what);
+  i = (uint32_t)terrain_indices(p, idx, cap, cls, top);
+  CHECK(i == 1, "%s: no room for the indices", what);
+  if (i != 1) {
+    free(idx);
+    return;
+  }
   for (i = 0; i < p->ncut; i++) {
     const TerrainCut *const c = &p->cut[i];
     const int flags = p->mesh->face[c->face].flags, tri = (flags & TERRAIN_FACE_TRI) != 0, nc = tri ? 3 : 4;
@@ -912,6 +918,93 @@ static void near_covers(const TerrainPacket *p, int soft, const char *what) {
     CHECK(closed == (unsigned)((1 << nc) - 1) * 17, "%s: face %u: an open edge (%x)", what, (unsigned)i, closed);
   }
   CHECK(nsoft == soft, "%s: %d faces with the 32x32 texture, not %d", what, nsoft, soft);
+  free(idx);
+}
+
+/* A packet with every face of the level in it, high and low */
+static TerrainPacket *whole_frame(const TerrainLevel *lv, int level, int tick, const TerrainCamera *cam) {
+  const uint32_t tex = BASE + lv->size - (uint32_t)sizeof s_tex;
+  uint32_t reach;
+  int claim, k, lod;
+  TerrainPacket *p = terrain_frame(lv, tex, level, tick, &claim);
+  if (p && !claim) {
+    terrain_frame_end(p);
+    take(p);
+    p = terrain_frame(lv, tex, level, tick, &claim);
+  }
+  CHECK(p && claim, "room: no packet");
+  if (!p || !claim)
+    exit(1);
+  p->cam = *cam;
+  for (lod = 0; lod < 2; lod++)
+    for (k = 0; k < MANY; k++)
+      if (terrain_claim(p, lv, BASE + s_at[k], (uint32_t)k, lod, lod ? 9000 : 0, &reach) == TERRAIN_CLAIMED) {
+        if (lod)
+          p->lp_only[p->nlp] = 0, p->lp[p->nlp++] = (uint8_t)k;
+        else
+          p->hp[p->nhp++] = (uint8_t)k;
+      }
+  CHECK(p->nhp == MANY && p->nlp == MANY, "room: %u and %u sectors", (unsigned)p->nhp, (unsigned)p->nlp);
+  terrain_frame_end(p);
+  return p;
+}
+
+/* The renderers' room is enough for a picture of the whole level: no index
+ * list is ever refused, or all terrain would be missing from it */
+static void check_room(void) {
+  TerrainLevel lv = near_level(NEAR_FACES);
+  TerrainCamera cam = camera(0, 0x300);
+  TerrainRange cls[2][TERRAIN_DRAWS];
+  uint32_t top[2][TERRAIN_DRAWS], swap = 9000, n;
+  int tick = 300000, k, moved, ok;
+  uint16_t *idx;
+  TerrainPacket *p;
+  s_nway = 0;
+
+  /* with near faces that got a texture and near faces that didn't */
+  memset(g_terrain_places, 0, sizeof g_terrain_places);
+  g_terrain_test_places = 1;
+  p = whole_frame(&lv, 30, ++tick, &cam);
+  place(p, ++swap);
+  CHECK(p->ncut == MANY * NEAR_FACES, "room: %u near faces", (unsigned)p->ncut);
+  near_covers(p, MANY * (NEAR_FACES - 1), "room: the whole level and a full atlas");
+  /* ... and with a few faces of the last sector moved */
+  move(MANY - 1, 0, vert(420, 320, 210));
+  move(MANY - 1, 1, vert(420, 320, 210));
+  terrain_sector_moved(MANY - 1, 0x0001FFFFu);
+  p = whole_frame(&lv, 30, ++tick, &cam);
+  place(p, ++swap);
+  near_covers(p, MANY * (NEAR_FACES - 1), "room: the whole level, a full atlas and a sector that moved");
+  g_terrain_test_places = 0;
+
+  /* without near faces the mesh's own number of indices is enough, whatever
+   * part of the last sector moved */
+  {
+    Parts q = parts();
+    for (k = 0; k < FACES; k++)
+      add_hp(&q, hp_v(1, 2, 3, 3), hp_v(0, 1, 2, 3), 1, 0);
+    add_hp(&q, hp_v(0, 1, 2, 3), hp_v(0, 1, 2, 3), 1, 0);
+    add_lp(&q, lp_v(0, 1, 3, 2), lp_v(0, 1, 2, 3));
+    lv = put_many(&q);
+  }
+  cam = camera(0, 0x900);
+  for (moved = 0; moved < 2; moved++) {
+    if (moved) {
+      move(MANY - 1, 0, vert(420, 320, 210));
+      terrain_sector_moved(MANY - 1, 0x0001FFFFu);
+    }
+    p = whole_frame(&lv, 31, ++tick, &cam);
+    place(p, ++swap);
+    CHECK(p->ncut == 0 && p->nmoved == (uint32_t)moved, "room: far: %u near faces, %u sectors moved", (unsigned)p->ncut,
+          (unsigned)p->nmoved);
+    idx = malloc(p->mesh->n.indices * sizeof *idx);
+    ok = terrain_indices(p, idx, p->mesh->n.indices, cls, top);
+    CHECK(ok == 1, "room: far: the whole level (%s) has no room", moved ? "a face moved" : "nothing moved");
+    for (n = 0, k = 0; ok && k < 2 * TERRAIN_DRAWS; k++)
+      n += cls[k / TERRAIN_DRAWS][k % TERRAIN_DRAWS].count;
+    CHECK(!ok || n == p->mesh->n.indices, "room: far: %u indices of %u", (unsigned)n, (unsigned)p->mesh->n.indices);
+    free(idx);
+  }
 }
 
 static void check_near(void) {
@@ -1452,6 +1545,7 @@ int main(int argc, char **argv) {
     check_marks();
     check_moving();
     check_near();
+    check_room();
     check_parts();
     check_lp_near();
     check_malformed();

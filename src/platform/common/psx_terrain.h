@@ -452,8 +452,10 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops);
 int terrain_placed(const TerrainPacket *p);
 
 /* The packet's indices, class by class, into out (cap of them); 0 when they
- * don't fit. cls[0], top[0]: those of the mesh's buffers; [1]: those of the
- * packet's pool. top: each draw's highest index. */
+ * don't fit, which TERRAIN_INDICES of them always do; a renderer counts it as
+ * a lost packet, so the CPU draws the next pictures. cls[0], top[0]: those of
+ * the mesh's buffers; [1]: those of the packet's pool. top: each draw's
+ * highest index. */
 int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[2][TERRAIN_DRAWS],
                     uint32_t top[2][TERRAIN_DRAWS]);
 /* ... and the room they can take at the most */

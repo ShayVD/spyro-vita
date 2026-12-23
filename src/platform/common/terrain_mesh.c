@@ -15,7 +15,7 @@
 
 enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT, MUT_MARKS,
        MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS, MUT_CORNERS,
-       MUT_CUT4, MUT_ORIENT, MUT_PIECE, MUT_PLACE, MUT_EDGE, MUT_NOSUB, MUT_BACK };
+       MUT_CUT4, MUT_ORIENT, MUT_PIECE, MUT_PLACE, MUT_EDGE, MUT_NOSUB, MUT_BACK, MUT_ROOM };
 #if TERRAIN_TEST
 extern int g_terrain_mutant;
 #define MUTANT(m) (g_terrain_mutant == (m))
@@ -1734,10 +1734,10 @@ static uint32_t cut_verts(const TerrainPacket *p, const TerrainCut *c) {
 }
 
 /* The near faces drawn with the 32x32 textures (soft 1), or the others:
- * their triangles into out */
-static uint32_t cut_indices(const TerrainPacket *p, int soft, uint16_t *out, uint32_t *top) {
+ * their triangles into out, *n of them there after. 0: more than cap */
+static int cut_indices(const TerrainPacket *p, int soft, uint16_t *out, uint32_t cap, uint32_t *n, uint32_t *top) {
   uint32_t used = 0, i;
-  int k, m;
+  int k, m, sides;
   for (i = 0; i < p->ncut; i++) {
     const TerrainCut *const c = &p->cut[i];
     const int flags = p->mesh->face[c->face].flags, rev = (flags & TERRAIN_FACE_REV) != 0;
@@ -1745,7 +1745,10 @@ static uint32_t cut_indices(const TerrainPacket *p, int soft, uint16_t *out, uin
     if (((c->flags & TERRAIN_CUT_SOFT) != 0) != soft)
       continue;
     s = shape_of(flags, c->flags);
-    for (m = 0; m < (flags & TERRAIN_FACE_2S ? 2 : 1); m++)
+    sides = flags & TERRAIN_FACE_2S ? 2 : 1;
+    if ((uint32_t)(s->ntri * sides + s->nedge) > cap - used)
+      return 0;
+    for (m = 0; m < sides; m++)
       for (k = 0; k < s->ntri; k += 3, used += 3) {
         out[used] = (uint16_t)(c->first + s->idx[k]);
         out[used + 1] = (uint16_t)(c->first + s->idx[k + 1 + (rev ^ m)]);
@@ -1756,7 +1759,8 @@ static uint32_t cut_indices(const TerrainPacket *p, int soft, uint16_t *out, uin
     if (*top < c->first + s->n - 1u)
       *top = c->first + s->n - 1u;
   }
-  return used;
+  *n = used;
+  return 1;
 }
 
 void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) {
@@ -1865,7 +1869,7 @@ int terrain_marks(const TerrainPacket *p) {
 int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[2][TERRAIN_DRAWS],
                     uint32_t top[2][TERRAIN_DRAWS]) {
   const TerrainMesh *const m = &p->mesh->m;
-  uint32_t used = 0, i, j;
+  uint32_t used = 0, i, j, n_cut;
   int k, moved;
   for (moved = 0; moved < 2; moved++)
     for (k = 0; k < TERRAIN_CLASSES; k++) {
@@ -1880,7 +1884,7 @@ int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, Terrain
         uint32_t last = v.first + v.count - 1;
         if (!r.count || (moved && !at))
           continue;
-        if (r.count > cap - used)
+        if (!at && r.count > cap - used)
           return 0;
         if (!at && whole) {
           memcpy(out + used, m->idx + r.first, r.count * sizeof *out);
@@ -1903,6 +1907,8 @@ int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, Terrain
             in = run < end && q >= run->at;
             if (in != moved || !(whole || m->lp[m->idx[j]].mark))
               continue;
+            if (cap - used < 3) /* (each half of the sector's faces has its own pass) */
+              return 0;
             memcpy(out + used, m->idx + j, 3 * sizeof *out);
             if (in) {
               const uint32_t by = to - run->at - v.first;
@@ -1919,19 +1925,22 @@ int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, Terrain
           top[moved][k] = last;
       }
       if (moved && k == TERRAIN_HP_TEX) { /* (soft: the 32x32 textures', with the moved faces) */
-        if (p->ncut && cap - used < TERRAIN_CUT_INDICES)
+        if (!cut_indices(p, 1, out + used, cap - used, &n_cut, &top[1][k]))
           return 0;
-        used += cut_indices(p, 1, out + used, &top[1][k]);
+        used += n_cut;
       }
       cls[moved][k].count = used - cls[moved][k].first;
     }
   for (moved = 0; moved < 2; moved++) {
     top[moved][TERRAIN_HP_NEAR] = 0;
     cls[moved][TERRAIN_HP_NEAR].first = used;
-    if (moved && p->ncut && cap - used < TERRAIN_CUT_INDICES)
+    n_cut = 0;
+    if (moved && MUTANT(MUT_ROOM) && p->ncut && cap - used < TERRAIN_CUT_INDICES)
       return 0;
-    cls[moved][TERRAIN_HP_NEAR].count = moved ? cut_indices(p, 0, out + used, &top[1][TERRAIN_HP_NEAR]) : 0;
-    used += cls[moved][TERRAIN_HP_NEAR].count;
+    if (moved && !cut_indices(p, 0, out + used, cap - used, &n_cut, &top[1][TERRAIN_HP_NEAR]))
+      return 0;
+    cls[moved][TERRAIN_HP_NEAR].count = n_cut;
+    used += n_cut;
   }
   return 1;
 }

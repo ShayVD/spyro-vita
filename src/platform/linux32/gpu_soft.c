@@ -541,8 +541,10 @@ static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAW
       return 0;
     idx = n, cap = TERRAIN_INDICES(l);
   }
-  if (!terrain_indices(p, idx, cap, cls, top))
+  if (!terrain_indices(p, idx, cap, cls, top)) {
+    __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
     return 0;
+  }
   for (y = s_clip_y0; y <= s_clip_y1; y++)
     memset(s_depth + y * VW, 0, VW * sizeof *s_depth);
   s_depth_on = 1;

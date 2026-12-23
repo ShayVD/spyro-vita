@@ -514,6 +514,7 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
 - These are counts, not times.
 
 **Limits** (all levels at 1x, 2x and 4x): at most 6 draws a picture (4 in most levels), 12.1 MB of Vita3K copies, 1,616 vertices of pieces and 22 near textures of 64. No sector went without room, no texture was soft, no pool was refilled early and nothing was lost.
+- **A picture's index list always fits** its buffer, even with every sector in view, some moved, and a full near atlas (`check_room`, mutant 23). Were it ever refused, the picture would have no terrain, so the renderers count it as a lost packet, and the CPU draws the next ones.
 - **Vertices over 12,000 in a picture** (1x / 2x / 4x): Ice Cavern 14,346 (2x) and **17,107** (4x), Lofty Castle 12,972 / 15,208 / 15,361, Sunny Flight 13,826 (2x) and 14,593 (4x), Gnasty's Loot 13,510 / 13,526 / 13,429, Dream Weavers 13,340 (2x) and 12,966 (4x), Crystal Flight 13,548 (4x).
 - **Memory in the worst level** (Sunny Flight): 1,431 KB of vertices and indices, 1,168 KB of pools, 2 MB of atlases and 1 MB for the near atlas: 5.5 MB of video memory.
 
