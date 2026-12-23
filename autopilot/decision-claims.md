@@ -71,3 +71,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D331 #357 GPU terrain step 3 (2026-12-23T13:49:39Z)
 - D332 the Vita session of 2026-12-23 (2026-12-23T14:43:25Z)
 - D333 #358 GPU terrain step 4: moving terrain and in-between frames (2026-12-23T17:58:58Z)
+- D334 #368 the fill rule transforms only its marked faces (2026-12-23T21:23:22Z)
