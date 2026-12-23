@@ -11,18 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 369,
-      "attempt": 1,
-      "agent": "main",
-      "branch": "fix/369-the-sweep-check-fails-at-once-when-run",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-369",
-      "files": [
-        "tests/sweep/sweep_check.py"
-      ],
-      "started_at": "2026-12-23T18:51:00+0100",
-      "reported": true
-    },
-    {
       "issue": 368,
       "attempt": 1,
       "agent": "a0d9d89deab3f3ae9",
@@ -1002,3 +990,4 @@ continue.
 - 2026-12-23T15:22+0100 hw session (partial): #355 GPU -0.27 ms Artisans; #354 costs env +0.5 ms a vblank in play at 4x, +1.4 ms a draw on the title (filed #368, after #358: both edit env_hand.c); #225/#259 Artisans +0.05 ms with the fix (no gain), Toasty still running.
 - 2026-12-23T15:45+0100 Vita session done (D332), hardware_pending cleared. When #358 merges: put #355's measured cost into docs/terrain-gpu.md (status line and 5a), then start #368.
 - 2026-12-23T18:59+0100 #358 merged (D333, gate PASS 18:58). Its hardware A/B queued after #357's. #368 started. #369 (one test script) waits for its gate. brief-359.md drafted (with #370).
+- 2026-12-23T19:59+0100 #369 merged (gate PASS; the first gate failed because main made the worktree without worktree-setup).
