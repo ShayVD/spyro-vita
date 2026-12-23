@@ -36,3 +36,4 @@
 {"date": "2026-12-22", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "every step runs the vertex-cache host check.", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#340"}
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "ran the vertex-cache demo on macOS and linux32 besides ctest", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#356"}
 {"date": "2026-12-23", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "outcome": "irrelevant", "phase": 8, "port": "spyro", "ref": "#356"}
+{"date": "2026-12-23", "id": "vita-present-counters-follow-display-clock", "note": "judged the Vita3K runs by pictures only, never by the presenter's counters", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#353"}

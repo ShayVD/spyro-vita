@@ -46,23 +46,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "started_at": "2026-12-22T14:45Z"
-    },
-    {
-      "issue": 353,
-      "attempt": 1,
-      "agent": "acfe5c4609af9bb53",
-      "branch": "fix/353-in-between-frames-portal-entry-s-wrong",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-353",
-      "files": [
-        "src/game/present.c",
-        "src/game/credits_hand.c",
-        "src/game/pres/",
-        "tests/pres/",
-        "docs/presentation.md",
-        "docs/openpete-audit.md"
-      ],
-      "started_at": "2026-12-23T00:32Z",
-      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -959,3 +942,4 @@ continue.
 - 2026-12-23T00:49Z merged #356 (D325) and #363; both gates PASS (74/74, 59/59).
 - 2026-12-23T00:50Z started #354 stage 1 (search only, no code: is the hole reachable in play?); it doesn't need #340's verdict. The fix, if any, does.
 - 2026-12-23T03:32+01:00 #354 stage 1: YES, the missing land shows in normal play (Stone Hill hilltops, 2x and 4x; reports/354-1.md). Stage 2 (brief-354-2.md) goes after #355 and before #357. Filed #364 (sweep step 62 with fewer options; out of scope, held). #353 reported, diff reviewed, gate running. brief-357.md written.
+- 2026-12-23T03:31+01:00 merged #353 (D326; gate 59+ tests ok, 1,407 s). Filed the particle-slot check as its own issue (held, out of scope). Running: #336, #355.
