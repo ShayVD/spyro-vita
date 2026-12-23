@@ -11,9 +11,13 @@
  *                              drawn with no marks, and some that isn't
  *   at 4x, no marks            the faces past the longer distance alone
  *
+ * And what it did for it (#368, TF_COUNT): the vertices and faces of the draw
+ * without marks, and past them the marked faces and the vertices those name.
+ * env_hand.c is compiled here again for that; the lists it reads are lod.c's.
+ *
  *   test_terrain_fill_env WAD.WAD [-m MUTANT]
  * Exit 77 without the file. Mutants: 1 the marks thrown away, 2 every face
- * marked. */
+ * marked; from 5 on terrain_fill.h's own (TF_MUT_ROW and on). */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +31,9 @@
 #include "psx_mem.h"
 #include "terrain_fill.h"
 #include "../terrain/wad.h"
+
+int g_tf_mutant;
+TfCount g_tf_count;
 
 extern char g_Camera[], g_Environment[];
 extern int g_native_draw, g_fast_render, g_LevelId, g_LoadStage;
@@ -85,6 +92,7 @@ enum { MOST = 8192 };
 typedef struct {
   Face f[MOST];
   int n;
+  TfCount did;
 } Faces;
 static Faces s_one, s_one_marked, s_all, s_keep, s_none;
 
@@ -97,8 +105,10 @@ static void draw(Faces *o, int scale) {
   int i, k;
   g_lod_k = scale;
   W(&D_800757B0, 0) = base;
+  memset(&g_tf_count, 0, sizeof g_tf_count);
   func_800258F0((u32)-1, 0, 0, 0, 0, 0, 0, 0);
   g_lod_k = LOD_ONE;
+  o->did = g_tf_count;
   end = W(&D_800757B0, 0);
   memset(s_slot, 0xFF, sizeof s_slot);
   for (i = 0; i < SLOTS; i++) {
@@ -144,6 +154,7 @@ static int rnd(int n) { /* 0..n-1 */
 
 static int s_bad, s_mutant;
 static unsigned s_draws, s_faces, s_kept, s_dropped, s_levels;
+static TfCount s_did;
 #define CHECK(ok, what)                                                        \
   do {                                                                         \
     if (!(ok) && s_bad++ < 20)                                                 \
@@ -157,7 +168,7 @@ static void level(FILE *f, int li, int cameras) {
   u32 *table, i;
   TerrainFill *fill;
   static TerrainFill keep;
-  unsigned kept = 0;
+  unsigned kept = 0, marked = 0;
   int c, a;
   if (!wad_level(f, li, &l) || l.size > AT_PRIMS - AT_LEVEL) {
     CHECK(0, "not read");
@@ -200,6 +211,11 @@ static void level(FILE *f, int li, int cameras) {
   if (s_mutant == 2)
     memset(fill->any, 0xFF, sizeof fill->any), memset(fill->keep, 0xFF, sizeof fill->keep);
   keep = *fill;
+  for (i = 0; i < l.count; i++) {
+    u32 k;
+    for (k = 0; tf_sector(fill, i) && k < 255; k++)
+      marked += (unsigned)tf_face(fill, i, k);
+  }
   for (i = 0; i < l.count; i++) { /* the low-poly pass alone; no animation */
     uint8_t *const sec = AT(table[i]);
     W(sec, 4) |= 0x4000;
@@ -228,6 +244,14 @@ static void level(FILE *f, int li, int cameras) {
     CHECK(same(&s_all, &s_one), "every face marked isn't 1x's picture");
     CHECK(within(&s_none, &s_keep), "a face past the longer distance is lost, or out of order");
     CHECK(within(&s_keep, &s_one), "a face 1x doesn't draw, or out of order");
+    CHECK(!s_one.did.only_sectors && !memcmp(&s_one.did, &s_one_marked.did, sizeof s_one.did), "1x does more with the marks made");
+    CHECK(s_keep.did.faces - s_keep.did.only_faces == s_none.did.faces &&
+              s_keep.did.verts - s_keep.did.only_verts == s_none.did.verts,
+          "the marks cost more than the sectors there for them");
+    CHECK(s_keep.did.only_faces <= marked, "work: more faces looked at than are marked");
+    CHECK(s_keep.did.only_verts <= s_keep.did.only_faces * 4, "work: vertices no marked face names");
+    s_did.verts += s_keep.did.verts, s_did.faces += s_keep.did.faces, s_did.only_sectors += s_keep.did.only_sectors;
+    s_did.only_verts += s_keep.did.only_verts, s_did.only_faces += s_keep.did.only_faces;
     s_draws += 5, s_faces += (unsigned)s_one.n;
     kept += (unsigned)(s_keep.n - s_none.n);
     s_dropped += (unsigned)(s_one.n - s_keep.n);
@@ -243,7 +267,7 @@ int main(int argc, char **argv) {
   if (argc < 2)
     return 2;
   if (argc > 3 && !strcmp(argv[2], "-m"))
-    s_mutant = atoi(argv[3]);
+    s_mutant = g_tf_mutant = atoi(argv[3]);
   f = fopen(argv[1], "rb");
   if (!f) {
     printf("terrain fill env: no %s, skipped\n", argv[1]);
@@ -259,6 +283,8 @@ int main(int argc, char **argv) {
 #undef id
   printf("terrain fill env: %u levels, %u draws; LP faces at 1x %u, at 4x %u kept and %u dropped\n", s_levels, s_draws,
          s_faces, s_kept, s_dropped);
+  printf("terrain fill env: work at 4x: %u faces, %u vertices; for the marks alone %u sectors, %u faces, %u vertices\n", s_did.faces,
+         s_did.verts, s_did.only_sectors, s_did.only_faces, s_did.only_verts);
   printf("terrain fill env: %s\n", s_bad ? "FAILED" : "ok");
   return s_bad != 0;
 }

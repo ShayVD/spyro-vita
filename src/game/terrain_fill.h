@@ -38,10 +38,20 @@ enum { TF_SECTORS = 255, TF_FACES = 8192 };
 enum { TF_GAP = 32 }; /* in the LP vertices' units of 16: 512 in the world */
 enum { TF_OPEN_NUM = 1, TF_OPEN_DEN = 4 };
 
+/* The tests' builds can put one deliberate error in, which they must catch. */
+enum { TF_MUT_GAP = 1, TF_MUT_OWN, TF_MUT_AXIS, TF_MUT_CORNER, TF_MUT_ROW, TF_MUT_ROW_END, /* here */
+       TF_MUT_VERTEX, TF_MUT_ALL, TF_MUT_NEAR, TF_MUT_BOTH }; /* env_hand.c */
+#if TERRAIN_FILL_TEST
+extern int g_tf_mutant;
+#define TF_MUTANT(m) (g_tf_mutant == (m))
+#else
+#define TF_MUTANT(m) 0
+#endif
+
 typedef struct {
   uint16_t n;                     /* sectors done */
   uint16_t first[TF_SECTORS + 1]; /* each sector's first face, in keep */
-  uint8_t keep[TF_FACES / 8];     /* a bit a face: 1 marked */
+  uint8_t keep[TF_FACES / 8 + 4]; /* a bit a face: 1 marked (4 spare: tf_row reads by fives) */
   uint8_t any[(TF_SECTORS + 8) / 8]; /* a bit a sector: 1, it has a marked face */
 } __attribute__((aligned(64))) TerrainFill; /* (lod.c's handle counts in 64s) */
 
@@ -53,6 +63,26 @@ static inline int tf_face(const TerrainFill *t, uint32_t sec, uint32_t face) {
   const uint32_t at = t->first[sec] + face; /* sec: one tf_sector took */
   return at < t->first[sec + 1] && (t->keep[at >> 3] >> (at & 7) & 1);
 }
+/* All of a sector's marks at once (#368): face f's is bit f & 31 of
+ * row[f >> 5]. faces: how many the sector has; none past them is marked. */
+static inline void tf_row(const TerrainFill *t, uint32_t sec, uint32_t faces, uint32_t row[8]) {
+  const uint32_t at = t->first[sec], n = t->first[sec + 1] - at, in = at & 7;
+  const uint8_t *k = &t->keep[at >> 3];
+  uint32_t i;
+  if (faces > n)
+    faces = n;
+  for (i = 0; i < 8; i++, k += 4) {
+    const uint32_t left = faces > i * 32 ? faces - i * 32 : 0;
+    row[i] = 0;
+    if (!left)
+      continue;
+    row[i] = (k[0] | (uint32_t)k[1] << 8 | (uint32_t)k[2] << 16 | (uint32_t)k[3] << 24) >> (TF_MUTANT(TF_MUT_ROW) ? 0 : in);
+    if (in)
+      row[i] |= (uint32_t)k[4] << (32 - in);
+    if (left < 32 && !TF_MUTANT(TF_MUT_ROW_END))
+      row[i] &= (1u << left) - 1;
+  }
+}
 
 /* This draw's marks: NULL at 1x (nothing is dropped early there), in a fog
  * level (always 1x) and until they are built. lod.c; the presenter's build has
@@ -62,16 +92,21 @@ static inline int tf_face(const TerrainFill *t, uint32_t sec, uint32_t face) {
 #endif
 const TerrainFill *port_terrain_fill(void);
 
-#ifdef TERRAIN_FILL_BUILD
-/* The test's build can put one deliberate error in, which it must catch. */
-enum { TF_MUT_GAP = 1, TF_MUT_OWN, TF_MUT_AXIS, TF_MUT_CORNER };
-#if TERRAIN_FILL_TEST
-extern int g_tf_mutant;
-#define TF_MUTANT(m) (g_tf_mutant == (m))
+/* What the low-poly pass does with them, counted (#368): only where a build
+ * says TF_COUNT (tests/lod), nothing anywhere else. The only_ ones are of
+ * the sectors listed for their marked faces alone, and part of the others. */
+#ifdef TF_COUNT
+typedef struct {
+  unsigned draws, sectors, verts, faces, prims;
+  unsigned only_sectors, only_verts, only_faces, only_prims;
+} TfCount;
+extern TfCount g_tf_count;
+#define TF_ADD(field, n) (g_tf_count.field += (unsigned)(n))
 #else
-#define TF_MUTANT(m) 0
+#define TF_ADD(field, n) ((void)0)
 #endif
 
+#ifdef TERRAIN_FILL_BUILD
 /* n words at a game address, or NULL outside the level's memory */
 typedef const uint32_t *(*TfWords)(uint32_t addr, uint32_t n);
 
