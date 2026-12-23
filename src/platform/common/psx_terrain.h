@@ -138,10 +138,6 @@ int terrain_mesh_build(const TerrainLevel *lv, const TerrainCounts *n, TerrainMe
  * vertices land in the same order, so the indices stay. */
 int terrain_mesh_refill(const TerrainLevel *lv, const TerrainMesh *m, uint32_t i, TerrainHpVertex *hp,
                         TerrainLpVertex *lp);
-/* The same from a sector at game address `at` in lv's block: the in-between
- * frame's own copy of one (env_hand.c) */
-int terrain_sector_refill(const TerrainLevel *lv, const TerrainMesh *m, uint32_t i, uint32_t at, TerrainHpVertex *hp,
-                          TerrainLpVertex *lp);
 
 /* ---- the vertex stage ---- */
 
@@ -218,12 +214,15 @@ void terrain_vs_lp(const TerrainView *v, const TerrainLpVertex *in, TerrainVsOut
  * in the list's walk as a split of its own (psx_gpu.h PSX_TERRAIN_TEXTURE).
  * Nothing is claimed until the renderer has the mesh in its buffers.
  *
- * A sector the game moves or recolours: whoever draws the frame decodes it
- * again, from its data as that frame has it, into memory of its own (Moved
- * below), under a version made from the data's words. The renderer puts a
- * version it doesn't have yet into a pool (TerrainPool) and draws it from
- * there; the level's own buffers are never written again. The textures'
- * records go along in the packet, so a frame's textures are its own too. */
+ * A sector the game moves or recolours: whoever draws the frame compares its
+ * vertices and colours with those the mesh was built from, and decodes the
+ * faces that aren't the mesh's any more (in most levels a few lit ones of a
+ * sector) into memory of its own, under a version made from the words that
+ * differ. The renderer puts a version it doesn't have yet into a pool
+ * (TerrainPool), and draws those faces from there and the sector's others
+ * from the mesh; the level's own buffers are never written again. The
+ * textures' records go along in the packet, so a frame's textures are its own
+ * too. */
 
 enum { TERRAIN_SECTORS = 255, TERRAIN_TILES = 128 };
 
@@ -235,9 +234,11 @@ typedef struct {
   uint32_t tiles;
   uint8_t used[TERRAIN_TILES];     /* 1: an opaque HP face has this texture */
   uint32_t sum[TERRAIN_SECTORS];   /* of each sector's data but what moves */
-  uint64_t ver[2][TERRAIN_SECTORS]; /* the version built: HP, LP */
+  uint32_t *base;                  /* what can move, as built: the HP's words, then the LP's, */
+  uint32_t base_at[TERRAIN_SECTORS]; /* ... a sector's from here */
+  uint32_t head[TERRAIN_SECTORS][4]; /* its origin and counts */
   uint16_t reach[TERRAIN_SECTORS]; /* from the sphere's centre to the farthest vertex, LP units */
-  uint8_t moved[2][TERRAIN_SECTORS]; /* 1: the game has written its HP, its LP since: look at the version */
+  uint8_t moved[2][TERRAIN_SECTORS]; /* 1: the game has written its HP, its LP since: compare them */
   uint8_t cpu[TERRAIN_SECTORS];   /* 1: the CPU's for the rest of the level */
   size_t bytes;                   /* all of the arrays */
   int state;          /* TERRAIN_WAITING, _READY, _FAILED: the renderer writes it */
@@ -245,14 +246,22 @@ typedef struct {
 } TerrainLevelMesh;
 enum { TERRAIN_WAITING, TERRAIN_READY, TERRAIN_FAILED };
 
-/* What a picture's moved sectors may take, and so the size of a pool */
-enum { TERRAIN_POOL_HP = 8192, TERRAIN_POOL_LP = 2048, TERRAIN_MOVED = 128 };
+/* What a picture's moved faces may take, and so the size of a pool */
+enum { TERRAIN_POOL_HP = 4096, TERRAIN_POOL_LP = 1024, TERRAIN_MOVED = 128 };
+
+/* Vertices of a sector, whole faces, that aren't the mesh's any more: n from
+ * its vertex `at` on */
+typedef struct {
+  uint16_t at, n;
+} TerrainRun;
 
 /* A moved sector in a frame, one model of it */
 typedef struct {
   uint64_t ver;
-  const void *from; /* its vertices: the side's memory, until terrain_place */
-  uint16_t first;   /* the renderer's: where they are in the pool */
+  const void *from;      /* its moved vertices, one run after the other, */
+  const TerrainRun *run; /* ... and the runs: the side's memory, until terrain_place */
+  uint16_t n, nrun;
+  uint16_t first, first_run; /* the renderer's: where they are in the pool */
   uint8_t s, lp;
 } TerrainMoved;
 
@@ -327,7 +336,8 @@ enum { TERRAIN_POOLS = 4, TERRAIN_FENCE = 3 };
 typedef struct {
   TerrainHpVertex *hp; /* its memory: the renderer's buffers on the Vita, */
   TerrainLpVertex *lp; /* ... a copy of them elsewhere */
-  uint32_t nhp, nlp;   /* filled so far */
+  TerrainRun run[(TERRAIN_POOL_HP + TERRAIN_POOL_LP) / 3 + 1]; /* (a face has 3 vertices or more) */
+  uint32_t nhp, nlp, nrun; /* filled so far */
   uint32_t gen;        /* 1 up a filling */
   uint32_t used;       /* the swap count at its last picture */
 } TerrainPool;

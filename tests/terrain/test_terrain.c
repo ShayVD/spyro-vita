@@ -45,6 +45,9 @@ static void put32(uint32_t v) {
   for (k = 0; k < 4; k++)
     s_buf[s_len++] = (uint8_t)(v >> (8 * k));
 }
+static uint32_t rd32_test(uint32_t at) {
+  return (uint32_t)s_buf[at] | (uint32_t)s_buf[at + 1] << 8 | (uint32_t)s_buf[at + 2] << 16 | (uint32_t)s_buf[at + 3] << 24;
+}
 static void set32(uint32_t at, uint32_t v) {
   const uint32_t len = s_len;
   s_len = at;
@@ -447,24 +450,29 @@ static void check_marks(void) {
 
 /* ---- terrain_gpu=1: sectors that move (#358) ---- */
 
-enum { MANY = 5, FACES = 250, AHEAD = 3 };
+enum { MANY = 5, FACES = 120, AHEAD = 3 };
 static uint32_t s_at[MANY]; /* where each sector begins in s_buf */
 static uint8_t s_tex[10 * 16];
 
 /* A level of MANY sectors of FACES quads each, so that a picture with all of
  * them moving fills more than half a pool; then its textures */
+static TerrainLevel put_many(const Parts *p);
 static TerrainLevel many(void) {
   Parts p = parts();
-  TerrainLevel lv;
   int k;
   for (k = 0; k < FACES; k++)
     add_hp(&p, hp_v(0, 1, 2, 3), hp_v(0, 1, 2, 3), 1, 0);
   add_lp(&p, lp_v(0, 1, 3, 2), lp_v(0, 1, 2, 3));
+  return put_many(&p);
+}
+static TerrainLevel put_many(const Parts *p) {
+  TerrainLevel lv;
+  int k;
   s_len = MANY * 4;
   for (k = 0; k < MANY; k++) {
     set32((uint32_t)k * 4, BASE + s_len);
     s_at[k] = s_len;
-    put_sector(&p);
+    put_sector(p);
   }
   lv.mem = s_buf, lv.addr = BASE, lv.size = s_len + sizeof s_tex;
   lv.sectors = BASE, lv.count = MANY, lv.tiles = 10;
@@ -569,7 +577,7 @@ static void check_moving(void) {
       CHECK(terrain_claim(p, &lv, BASE + s_at[n], (uint32_t)n, 0, 5000, &reach) == TERRAIN_CLAIMED, "moving: claim");
     CHECK(terrain_claim(p, &lv, BASE + s_at[1], 1, 1, 5000, &reach) == TERRAIN_CLAIMED && !p->at[1][1],
           "moving: its LP hasn't moved");
-    CHECK(p->nmoved == 1 && p->at[0][1] == 1 && !p->at[0][0], "moving: %u sectors moved", p->nmoved);
+    CHECK(p->nmoved == 1 && p->at[0][1] == 1 && !p->at[0][0], "moving: %u sectors moved", (unsigned)p->nmoved);
     terrain_frame_end(p);
     place(p, ++swap);
     CHECK(terrain_placed(p), "moving: placed");
@@ -697,6 +705,110 @@ static void check_moving(void) {
   k = (int)p->serial;
   p = frame(&lv, 5, &claim);
   CHECK(p && !claim && (int)p->serial == k + 1, "moving: an earlier state keeps the old mesh");
+  terrain_frame_end(p);
+  take(p);
+}
+
+static int rnd(int n) { /* 0..n-1 */
+  static uint32_t seed = 358;
+  seed = seed * 1103515245u + 12345u;
+  return (int)((seed >> 8) % (uint32_t)n);
+}
+
+/* Every few faces of a sector moved or recoloured, at random: what the packet
+ * draws, from the mesh and from the pool, is what a mesh built of the data as
+ * it is now would draw, triangle by triangle */
+static void check_parts(void) {
+  static uint16_t idx[40000];
+  Parts p = parts();
+  TerrainLevel lv;
+  int k, n, claim, tick = 100000, wrong = 0, split = 0;
+  uint32_t swap = 1000, reach, bytes = g_terrain_stats.sent_bytes, whole = 0;
+  p.nhv = p.nhc = 5, p.nlv = p.nlc = 4;
+  p.hv[4] = vert(410, 310, 210), p.hn[4] = colour(3, 0), p.hf[4] = colour(3, 1);
+  for (k = 0; k < 40; k++) {
+    const int a = rnd(5), b = (a + 1) % 5, c = (a + 2) % 5, d = k % 3 ? (a + 3) % 5 : c;
+    add_hp(&p, hp_v(a, b, c, d), hp_v(b, c, d, d == c ? d : a), k % 7 == 6 ? 0x81 : k % 5 == 4 ? 0xFF : (uint32_t)k % 10,
+           k % 4 == 3 ? HPF_2S : 0);
+  }
+  for (k = 0; k < 8; k++) {
+    const int a = k % 4, b = (a + 1) % 4, c = (a + 2) % 4, d = k % 3 ? (a + 3) % 4 : c;
+    p.lp[k][0] = lp_v(a, b, c, d) | (k & 1 ? 0x80u : 0);
+    p.lp[k][1] = lp_v(b, c, d, d == c ? d : a) | (k == 5 ? 4u : 0);
+    p.nlp++;
+  }
+  lv = put_many(&p);
+  {
+    TerrainPacket *const q = frame(&lv, tick, &claim);
+    CHECK(q != NULL, "parts: no packet");
+    if (!q)
+      return;
+    terrain_frame_end(q);
+    take(q);
+  }
+  for (n = 0; n < 300; n++) {
+    TerrainRange cls[2][TERRAIN_CLASSES];
+    uint32_t top[2][TERRAIN_CLASSES];
+    TerrainPacket *q;
+    Built b;
+    int lod, i;
+    for (k = rnd(6); k > 0; k--) { /* a word that moves */
+      /* the HP's 5 vertices, 5 near and 5 far colours, the LP's 4 vertices and 4 colours */
+      const int w = rnd(5 + 5 + 5 + 4 + 4), sec = rnd(MANY), pos = w < 5 || (w >= 15 && w < 19);
+      const uint32_t at = s_at[sec] + 28 + (uint32_t)(w < 15 ? 4 + 4 + 8 * 2 + w : w - 15) * 4;
+      uint32_t to = (uint32_t)rnd(0x1000000);
+      if (pos)
+        to = (uint32_t)rnd(400), to = vert(300 + rnd(200), (int)to, rnd(300));
+      else if (rnd(4) == 0) /* what nobody reads of a colour */
+        to = rd32_test(at) ^ 0xFF000000u;
+      set32(at, to);
+      terrain_sector_moved((uint32_t)sec, w < 15 ? 0x0001FFFFu : 0xFFFF0001u);
+    }
+    q = frame(&lv, ++tick, &claim);
+    for (lod = 0; lod < 2; lod++)
+      for (i = 0; i < MANY; i++)
+        if (terrain_claim(q, &lv, BASE + s_at[i], (uint32_t)i, lod, 9000, &reach) == TERRAIN_CLAIMED) {
+          if (lod)
+            q->lp_only[q->nlp] = 0, q->lp[q->nlp++] = (uint8_t)i;
+          else
+            q->hp[q->nhp++] = (uint8_t)i;
+        }
+    CHECK(q->nhp == MANY && q->nlp == MANY, "parts: %u and %u sectors", (unsigned)q->nhp, (unsigned)q->nlp);
+    terrain_frame_end(q);
+    terrain_place(q, ++swap, NULL);
+    b = build(&lv);
+    CHECK(terrain_indices(q, idx, 40000, cls, top) == 1, "parts: no room for the indices");
+    for (k = 0; k < TERRAIN_CLASSES; k++) { /* both halves keep the mesh's order */
+      const int lp = TERRAIN_CLASS_IS_LP(k);
+      uint32_t at[2] = {0, 0}, j;
+      for (i = 0; i < MANY; i++) {
+        const TerrainRange r = b.m.sec[i].idx[k];
+        for (j = r.first; j < r.first + r.count; j += 3) {
+          int m, c, same = 0;
+          for (m = 0; m < 2 && !same; m++) {
+            if (at[m] == cls[m][k].count)
+              continue;
+            for (same = 1, c = 0; c < 3; c++) {
+              const uint16_t v = idx[cls[m][k].first + at[m] + (uint32_t)c];
+              same &= v <= top[m][k] &&
+                      (lp ? !memcmp(&terrain_lp(q, m)[v], &b.m.lp[b.m.idx[j + (uint32_t)c]], sizeof(TerrainLpVertex))
+                          : !memcmp(&terrain_hp(q, m)[v], &b.m.hp[b.m.idx[j + (uint32_t)c]], sizeof(TerrainHpVertex)));
+            }
+            if (same)
+              at[m] += 3, split |= 1 << m;
+          }
+          wrong += !same;
+        }
+      }
+      wrong += at[0] != cls[0][k].count || at[1] != cls[1][k].count;
+    }
+    whole += b.n.hp_verts * (uint32_t)sizeof(TerrainHpVertex);
+    drop(&b);
+  }
+  bytes = g_terrain_stats.sent_bytes - bytes;
+  CHECK(wrong == 0, "parts: %d triangles aren't what the data says", wrong);
+  CHECK(split == 3 && bytes < whole / 2, "parts: %u bytes sent of %u: the test tests nothing", (unsigned)bytes,
+        (unsigned)whole);
 }
 
 static void on_fault(int sig) {
@@ -947,6 +1059,7 @@ int main(int argc, char **argv) {
     check_refill();
     check_marks();
     check_moving();
+    check_parts();
     check_malformed();
   } else if (argc > 2 && strcmp(argv[1], "levels") == 0) {
     r = levels(argv[2]);

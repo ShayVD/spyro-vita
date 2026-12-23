@@ -14,7 +14,7 @@
 #include "../../game/terrain_fill.h"
 
 enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT, MUT_MARKS,
-       MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD };
+       MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS };
 #if TERRAIN_TEST
 extern int g_terrain_mutant;
 #define MUTANT(m) (g_terrain_mutant == (m))
@@ -388,55 +388,39 @@ int terrain_mesh_build(const TerrainLevel *lv, const TerrainCounts *n, TerrainMe
   return TERRAIN_OK;
 }
 
-/* One pass over the faces, each checked as sector_shape checks it: a moving
- * sector is decoded every frame it moves in. */
-int terrain_sector_refill(const TerrainLevel *lv, const TerrainMesh *m, uint32_t i, uint32_t at, TerrainHpVertex *hp,
-                          TerrainLpVertex *lp) {
-  const TerrainSector *const o = &m->sec[i];
-  uint32_t idx[TERRAIN_CLASSES] = {0}, used, j;
-  Sector s;
-  Face f;
-  int k;
-  if ((o->flags & TERRAIN_SEC_BAD) || !sector_open_at(lv, at, &s))
-    return TERRAIN_CHANGED;
-  for (used = 0, j = 0; hp && j < s.nhp; j++) {
-    if (!hp_face(&s, j, lv->tiles, &f))
-      return TERRAIN_CHANGED;
-    if (f.cls < 0)
-      continue;
-    if (used + (uint32_t)f.n > o->hp.count)
-      return TERRAIN_CHANGED;
-    hp_vertices(&s, &f, hp + used);
-    used += (uint32_t)f.n;
-    idx[f.cls] += f.n == 4 ? 6 : 3;
-  }
-  if (hp && used != o->hp.count)
-    return TERRAIN_CHANGED;
-  for (used = 0, j = 0; lp && j < s.nlp; j++) {
-    if (!lp_face(&s, j, &f))
-      return TERRAIN_CHANGED;
-    if (f.cls < 0)
-      continue;
-    if (used + (uint32_t)f.n > o->lp.count)
-      return TERRAIN_CHANGED;
-    lp_vertices(&s, &f, lp + used);
-    used += (uint32_t)f.n;
-    idx[f.cls] += f.n == 4 ? 6 : 3;
-  }
-  if (lp && used != o->lp.count)
-    return TERRAIN_CHANGED;
-  for (k = 0; k < TERRAIN_CLASSES; k++)
-    if ((TERRAIN_CLASS_IS_LP(k) ? lp != NULL : hp != NULL) && idx[k] != o->idx[k].count)
-      return TERRAIN_CHANGED;
-  return TERRAIN_OK;
-}
-
 int terrain_mesh_refill(const TerrainLevel *lv, const TerrainMesh *m, uint32_t i, TerrainHpVertex *hp,
                         TerrainLpVertex *lp) {
   const uint8_t *const table = sector_table(lv);
+  const TerrainSector *o;
+  uint32_t j;
+  Sector s;
+  Shape h;
+  Face f;
+  int k;
   if (!table || i >= lv->count)
     return TERRAIN_BAD_TABLE;
-  return terrain_sector_refill(lv, m, i, rd32(table + i * 4), hp, lp);
+  o = &m->sec[i];
+  if ((o->flags & TERRAIN_SEC_BAD) || !sector_open(lv, table, i, &s) || !sector_shape(&s, lv->tiles, &h) ||
+      h.hp != o->hp.count || h.lp != o->lp.count)
+    return TERRAIN_CHANGED;
+  for (k = 0; k < TERRAIN_CLASSES; k++)
+    if (h.idx[k] != o->idx[k].count)
+      return TERRAIN_CHANGED;
+  for (j = 0; hp && j < s.nhp; j++) {
+    (void)hp_face(&s, j, lv->tiles, &f);
+    if (f.cls >= 0) {
+      hp_vertices(&s, &f, hp);
+      hp += f.n;
+    }
+  }
+  for (j = 0; lp && j < s.nlp; j++) {
+    (void)lp_face(&s, j, &f);
+    if (f.cls >= 0) {
+      lp_vertices(&s, &f, lp);
+      lp += f.n;
+    }
+  }
+  return TERRAIN_OK;
 }
 
 /* ---- the vertex stage ---- */
@@ -626,7 +610,7 @@ typedef struct {
   struct {
     uint64_t ver;
     uint32_t at;
-    uint16_t reach;
+    uint16_t reach, n, nrun;
     uint8_t have;
   } now[2][TERRAIN_SECTORS]; /* each moved sector as last decoded */
   TerrainStats *st;
@@ -639,7 +623,7 @@ typedef struct {
 static Side s_side[2] = {{.st = &g_terrain_stats}, {.st = &g_pres_terrain_stats, .pres = TERRAIN_ID_PRES}};
 /* KEEP: a sector that has stopped is decoded again once it is this far back,
  * so that no packet holds on to more of the ring */
-enum { RING = 1 << 20, KEEP = RING / 4 };
+enum { RING = 1 << 19, KEEP = RING / 4 };
 
 /* ---- what a sector's data is, in a few words ---- */
 
@@ -662,18 +646,90 @@ static uint32_t sector_sum(const Sector *s) {
   return mix(h, s->hp, s->hp + (s->w[5] >> 16 & 0xFF) * 16);
 }
 
-/* The version of its HP's or LP's vertices and colours: 64 bits, so that no
- * two moments of a sector are ever taken for one another */
-static uint64_t sector_version(const Sector *s, int lp) {
-  const uint8_t *p = lp ? s->lv : s->hv, *const end = lp ? s->lp : s->hp;
-  uint32_t a = 0x811C9DC5u ^ s->w[2], b = 0x9E3779B9u ^ s->w[3];
-  for (; p != end; p += 4) {
-    uint32_t w;
-    memcpy(&w, p, 4);
-    a = (a ^ w) * 0x01000193u;
-    b = ((b << 7 | b >> 25) + w) * 0x85EBCA6Bu;
+/* Which of a model's vertices and colours aren't what the mesh was built
+ * from */
+typedef struct {
+  uint32_t v[8], c[8]; /* bits, by number */
+} Diff;
+
+/* Returns their version: the numbers and the words of all that differ, in 64
+ * bits, so that no two moments of a sector are ever taken for one another; 0
+ * when nothing does. */
+static uint64_t sector_diff(const Sector *s, const uint32_t *base, int lp, Diff *d) {
+  const uint8_t *const p = lp ? s->lv : s->hv;
+  const uint32_t nv = lp ? s->nlv : s->nhv, nc = lp ? s->nlc : s->nhc, n = nv + (lp ? nc : 2 * nc);
+  uint32_t a = 0x811C9DC5u, b = 0x9E3779B9u, k, any = 0;
+  memset(d, 0, sizeof *d);
+  if (lp)
+    base += s->nhv + 2 * s->nhc;
+  for (k = 0; k < n; k++) {
+    uint32_t w, is, *bits = d->v;
+    memcpy(&w, p + k * 4, 4);
+    is = w ^ base[k];
+    if (k >= nv)
+      is &= 0xFFFFFFu; /* a colour's top byte isn't read */
+    if (!is)
+      continue;
+    any = 1;
+    a = (a ^ w ^ k << 24) * 0x01000193u;
+    b = ((b << 7 | b >> 25) + (w ^ k)) * 0x85EBCA6Bu;
+    is = k;
+    if (k >= nv)
+      is = (k - nv) % nc, bits = d->c;
+    bits[is >> 5] |= 1u << (is & 31);
   }
-  return (uint64_t)a << 32 | b;
+  return any ? (uint64_t)a << 32 | b | 1 : 0;
+}
+
+static int diff_has(const uint32_t bits[8], uint32_t names) {
+  uint32_t k, r = 0;
+  for (k = 0; k < 32; k += 8)
+    r |= bits[(names >> k & 0xFF) >> 5] >> (names >> k & 31);
+  return r & 1;
+}
+
+/* The faces that name one of those, decoded into out, and the runs of
+ * vertices they are in the mesh. 0: the faces aren't those of the mesh. */
+static int diff_faces(const Sector *s, const TerrainSector *o, uint32_t tiles, int lp, const Diff *d, void *out,
+                      TerrainRun *run, uint32_t *n, uint32_t *nrun) {
+  const uint32_t faces = lp ? s->nlp : s->nhp, all = lp ? o->lp.count : o->hp.count;
+  uint32_t at = 0, i;
+  *n = *nrun = 0;
+  for (i = 0; i < faces; i++) {
+    const uint8_t *const p = lp ? s->lp + i * 8 : s->hp + i * 16;
+    uint32_t v = rd32(p), c = rd32(p + 4), corners, in;
+    Face f;
+    if (lp) {
+      if (c & 4)
+        continue; /* semi-transparent: not the mesh's */
+      v = (v >> 26) | (v >> 20 & 0x3F) << 8 | (v >> 14 & 0x3F) << 16 | (v >> 8 & 0x3F) << 24;
+      c = (c >> 26) | (c >> 20 & 0x3F) << 8 | (c >> 14 & 0x3F) << 16 | (c >> 8 & 0x3F) << 24;
+      corners = v >> 16 == (v >> 24) * 0x101 ? 3 : 4;
+    } else {
+      const uint32_t tex = rd32(p + 8) & 0xFF;
+      if (tex != 0xFF && (tex & 0x80))
+        continue;
+      corners = (v & 0xFF) == (v >> 8 & 0xFF) ? 3 : 4;
+    }
+    in = at;
+    at += corners;
+    if (at > all)
+      return 0;
+    if (!diff_has(d->v, v) && !diff_has(d->c, c))
+      continue;
+    if (!(lp ? lp_face(s, i, &f) : hp_face(s, i, tiles, &f)))
+      return 0;
+    if (lp)
+      lp_vertices(s, &f, (TerrainLpVertex *)out + *n);
+    else
+      hp_vertices(s, &f, (TerrainHpVertex *)out + *n);
+    *n += corners;
+    if (*nrun && run[*nrun - 1].at + run[*nrun - 1].n == in)
+      run[*nrun - 1].n = (uint16_t)(run[*nrun - 1].n + corners);
+    else
+      run[*nrun].at = (uint16_t)in, run[(*nrun)++].n = (uint16_t)corners;
+  }
+  return at == all;
 }
 
 static void mesh_free(TerrainLevelMesh *l) {
@@ -711,32 +767,31 @@ static uint16_t sector_reach(const TerrainMesh *m, const TerrainSector *s) {
   return reach_of(most, s->radius);
 }
 
-/* ... and of one model as its data is now: all its vertices, in a face or
- * not */
-static uint16_t reach_now(const Sector *s, const TerrainSector *o, int lp) {
+/* ... and of a model that has moved: its other vertices are the mesh's */
+static uint16_t reach_now(const Sector *s, const TerrainSector *o, uint16_t built, int lp, const uint32_t bits[8]) {
   const uint8_t *const v = lp ? s->lv : s->hv;
   const uint32_t n = lp ? s->nlv : s->nhv;
   const int32_t x = (int32_t)(lp ? (s->w[2] >> 16) * 4 : s->w[2] >> 14), y = (int32_t)((s->w[2] & 0xFFFF) << 2);
   const int32_t z = (int32_t)(lp ? (s->w[3] >> 16) * 4 : s->w[3] >> 14);
   float most = 0;
   uint32_t k;
-  if (MUTANT(MUT_NEAR))
-    return o->radius;
-  for (k = 0; k < n; k++) {
+  for (k = 0; k < n && !MUTANT(MUT_NEAR); k++) {
     int32_t p[3];
     float q[3];
+    if (!(bits[k >> 5] >> (k & 31) & 1))
+      continue;
     unpack(rd32(v + k * 4), p);
     q[0] = (float)(x + p[0]), q[1] = (float)(y + p[1]), q[2] = (float)(z + p[2]);
     most = reach_far(q, o->sphere, most);
   }
-  return reach_of(most, o->radius);
+  return most > 0 ? reach_of(most, built) : built;
 }
 
 static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
   const uint8_t *const table = sector_table(lv);
   TerrainCounts *const n = &l->n;
   size_t hp, lp, idx, sec;
-  uint32_t i, j, k;
+  uint32_t i, j, k, words = 0;
   uint8_t *b;
   if (!table || !lv->count || lv->count > TERRAIN_SECTORS || terrain_mesh_count(lv, n) != TERRAIN_OK ||
       n->bad == n->sectors || !(n->hp_verts + n->lp_verts))
@@ -745,15 +800,22 @@ static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
   lp = n->lp_verts * sizeof *l->m.lp;
   sec = n->sectors * sizeof *l->m.sec;
   idx = (n->indices * sizeof *l->m.idx + 3) & ~(size_t)3;
-  l->bytes = hp + lp + sec + idx + n->semi + n->lp_verts;
+  for (i = 0; i < n->sectors; i++) {
+    Sector s;
+    l->base_at[i] = words;
+    if (sector_open(lv, table, i, &s))
+      words += s.nhv + 2 * s.nhc + s.nlv + s.nlc;
+  }
+  l->bytes = hp + lp + sec + words * 4 + idx + n->semi + n->lp_verts;
   b = malloc(l->bytes);
   if (!b)
     return 0;
   l->m.hp = (void *)b;
   l->m.lp = (void *)(b + hp);
   l->m.sec = (void *)(b + hp + lp);
-  l->m.idx = (void *)(b + hp + lp + sec);
-  l->m.semi = b + hp + lp + sec + idx;
+  l->base = (void *)(b + hp + lp + sec);
+  l->m.idx = (void *)(l->base + words);
+  l->m.semi = (uint8_t *)l->m.idx + idx;
   l->lp_face = l->m.semi + n->semi;
   if (terrain_mesh_build(lv, n, &l->m) != TERRAIN_OK) {
     mesh_free(l);
@@ -771,8 +833,10 @@ static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
       continue;
     (void)sector_open(lv, table, i, &s);
     l->sum[i] = sector_sum(&s);
-    l->ver[0][i] = sector_version(&s, 0);
-    l->ver[1][i] = sector_version(&s, 1);
+    memcpy(l->head[i], &s.w[2], sizeof l->head[i]);
+    k = s.nhv + 2 * s.nhc;
+    memcpy(l->base + l->base_at[i], s.hv, k * 4);
+    memcpy(l->base + l->base_at[i] + k, s.lv, (s.nlv + s.nlc) * 4);
     l->reach[i] = sector_reach(&l->m, o);
     for (c = TERRAIN_HP_TEX; c <= TERRAIN_HP_TEX_2S; c++)
       for (k = o->idx[c].first; k < o->idx[c].first + o->idx[c].count; k += 3)
@@ -840,6 +904,8 @@ static uint32_t side_end(Side *d, TerrainPacket *p) {
   return d->id | d->pres;
 }
 
+static uint32_t ring_size(uint32_t n) { return (n + 31) & ~31u; }
+
 /* n bytes of the ring for the packet being filled in, or NULL: what the
  * renderer hasn't placed yet is in the way */
 static uint8_t *ring_take(Side *d, uint32_t n) {
@@ -847,6 +913,7 @@ static uint8_t *ring_take(Side *d, uint32_t n) {
   uint32_t at = d->head, back = d->head - d->lo[cur], k;
   if (!d->ring && !(d->ring = malloc(RING)))
     return NULL;
+  n = ring_size(n);
   for (k = 0; k < PACKETS - 1 && d->id - k != done; k++) {
     const uint32_t i = (d->id - k) % PACKETS;
     if (d->packet[i].id == ((d->id - k) | d->pres) && d->head - d->lo[i] > back)
@@ -872,10 +939,11 @@ static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_
                       int32_t depth, uint32_t *reach, const uint8_t *cpu, uint8_t moved[2][TERRAIN_SECTORS]) {
   const TerrainLevelMesh *const l = p->mesh;
   const TerrainSector *o;
-  uint32_t n, size, back;
+  uint32_t n, nrun, back;
   uint64_t ver;
   TerrainMoved *mv;
   Sector s;
+  Diff diff;
   int fresh;
   if (i >= l->n.sectors || cpu[i]) {
     d->st->cpu_level++;
@@ -885,46 +953,63 @@ static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_
   if (!moved[lp][i])
     return near_test(d, depth, *reach);
   o = &l->m.sec[i];
-  if (!sector_open_at(lv, at, &s)) {
+  if (!sector_open_at(lv, at, &s) || memcmp(&s.w[2], l->head[i], sizeof l->head[i])) {
     d->st->cpu_level++;
     return TERRAIN_CPU;
   }
-  ver = sector_version(&s, lp);
-  if (ver == l->ver[lp][i])
+  ver = sector_diff(&s, l->base + l->base_at[i], lp, &diff);
+  if (!ver)
     return near_test(d, depth, *reach); /* as it was built */
   fresh = d->now[lp][i].have && d->now[lp][i].ver == ver;
   if (!fresh)
-    d->now[lp][i].reach = reach_now(&s, o, lp), d->now[lp][i].ver = ver, d->now[lp][i].have = 1;
+    d->now[lp][i].reach = reach_now(&s, o, l->reach[i], lp, diff.v), d->now[lp][i].ver = ver, d->now[lp][i].have = 1;
   *reach = d->now[lp][i].reach;
   if (near_test(d, depth, *reach) != TERRAIN_CLAIMED) {
     if (!fresh)
       d->now[lp][i].have = 0; /* (not decoded) */
     return TERRAIN_CLOSE;
   }
-  n = lp ? o->lp.count : o->hp.count;
-  size = n * (uint32_t)(lp ? sizeof(TerrainLpVertex) : sizeof(TerrainHpVertex));
-  /* its pool has room for the picture's vertices, and 8 to round up by */
-  if (p->nmoved == TERRAIN_MOVED || (lp ? p->moved_lp : p->moved_hp) + n + 8 > (lp ? TERRAIN_POOL_LP : TERRAIN_POOL_HP))
+  if (p->nmoved == TERRAIN_MOVED)
     goto no_room;
   back = d->head - d->now[lp][i].at;
   if (!fresh || back > KEEP) {
-    uint8_t *const to = ring_take(d, size);
+    const uint32_t size = lp ? (uint32_t)sizeof(TerrainLpVertex) : (uint32_t)sizeof(TerrainHpVertex);
+    const uint32_t most = lp ? o->lp.count : o->hp.count;
+    uint8_t *const to = ring_take(d, most * size + (most / 3 + 1) * (uint32_t)sizeof(TerrainRun));
+    TerrainRun *run;
     if (!to)
       goto no_room;
-    if (terrain_sector_refill(lv, &l->m, i, at, lp ? NULL : (void *)to, lp ? (void *)to : NULL) != TERRAIN_OK) {
+    /* the runs at the end of the room first, then right behind the vertices,
+     * and what is over goes back */
+    run = (TerrainRun *)(void *)(to + most * size);
+    if (!diff_faces(&s, o, lv->tiles, lp, &diff, to, run, &n, &nrun)) {
       d->now[lp][i].have = 0;
-      d->st->cpu_level++; /* its shape isn't the mesh's: the CPU's */
+      d->st->cpu_level++; /* its faces aren't the mesh's: the CPU's */
       return TERRAIN_CPU;
     }
-    d->now[lp][i].at = d->head - size;
+    memmove(to + n * size, run, nrun * sizeof *run);
+    d->now[lp][i].at = d->head - ring_size(most * size + (most / 3 + 1) * (uint32_t)sizeof(TerrainRun));
+    d->head = d->now[lp][i].at + ring_size(n * size + nrun * (uint32_t)sizeof(TerrainRun));
+    d->now[lp][i].n = (uint16_t)n, d->now[lp][i].nrun = (uint16_t)nrun;
     d->st->decoded++;
-  } else if (back > d->head - d->lo[(d->id + 1) % PACKETS]) {
-    d->lo[(d->id + 1) % PACKETS] = d->now[lp][i].at;
   }
+  n = d->now[lp][i].n;
+  if (!n)
+    return TERRAIN_CLAIMED; /* only what no opaque face names */
+  /* its pool has room for the picture's vertices, and 8 to round up by */
+  if ((lp ? p->moved_lp : p->moved_hp) + n + 8 > (lp ? TERRAIN_POOL_LP : TERRAIN_POOL_HP)) {
+    d->st->cpu_room++;
+    return TERRAIN_CPU;
+  }
+  if (d->head - d->now[lp][i].at > d->head - d->lo[(d->id + 1) % PACKETS])
+    d->lo[(d->id + 1) % PACKETS] = d->now[lp][i].at;
   mv = &p->moved[p->nmoved++];
   mv->ver = ver;
   mv->from = d->ring + (d->now[lp][i].at & (RING - 1));
-  mv->first = 0;
+  mv->run = (const TerrainRun *)(const void *)((const uint8_t *)mv->from +
+                                               n * (lp ? sizeof(TerrainLpVertex) : sizeof(TerrainHpVertex)));
+  mv->n = (uint16_t)n, mv->nrun = d->now[lp][i].nrun;
+  mv->first = mv->first_run = 0;
   mv->s = (uint8_t)i, mv->lp = (uint8_t)lp;
   *(lp ? &p->moved_lp : &p->moved_hp) += n;
   p->at[lp][i] = (uint8_t)p->nmoved;
@@ -953,15 +1038,16 @@ void terrain_sector_moved(uint32_t s, uint32_t anims) { sector_wrote(s_lm[s_lm_c
  * may write a level's data */
 static void sector_check(const TerrainLevel *lv, const uint8_t *table, TerrainLevelMesh *l, uint32_t i) {
   Sector s;
+  Diff d;
   int lp;
   if (l->cpu[i])
     return;
-  if (!sector_open(lv, table, i, &s) || sector_sum(&s) != l->sum[i]) {
+  if (!sector_open(lv, table, i, &s) || memcmp(&s.w[2], l->head[i], sizeof l->head[i]) || sector_sum(&s) != l->sum[i]) {
     l->cpu[i] = 1; /* other faces */
     return;
   }
   for (lp = 0; lp < 2; lp++)
-    if (!l->moved[lp][i] && sector_version(&s, lp) != l->ver[lp][i])
+    if (!l->moved[lp][i] && sector_diff(&s, l->base + l->base_at[i], lp, &d))
       l->moved[lp][i] = 1;
 }
 
@@ -1088,7 +1174,7 @@ static struct {
   const void *marks;
   struct {
     uint64_t ver;
-    uint16_t first;
+    uint16_t first, first_run;
     uint8_t in;
   } at[2][TERRAIN_SECTORS];
 } s_in;
@@ -1114,7 +1200,7 @@ static void pool_next(const TerrainLevelMesh *l, uint32_t swaps, const TerrainPo
     if (ops && ops->busy)
       ops->busy(s_in.k);
   }
-  o->nhp = o->nlp = 0;
+  o->nhp = o->nlp = o->nrun = 0;
   o->gen++;
   st->fills++;
   s_in.serial = l->serial;
@@ -1131,20 +1217,24 @@ static void pool_put(const TerrainPacket *p, const TerrainMoved *m, const Terrai
   const TerrainLevelMesh *const l = p->mesh;
   const TerrainSector *const s = &l->m.sec[m->s];
   TerrainPool *const o = &g_terrain_pool[s_in.k];
-  const uint32_t n = m->lp ? s->lp.count : s->hp.count, first = m->lp ? o->nlp : o->nhp;
-  uint32_t k;
+  const uint32_t n = m->n, first = m->lp ? o->nlp : o->nhp;
+  uint32_t j, k, at = 0;
   if (m->lp) {
     const TerrainLpVertex *const from = m->from;
-    for (k = 0; k < n; k++) { /* (the pool can be memory that is slow to read) */
-      TerrainLpVertex v = from[k];
-      v.mark = l->m.lp[s->lp.first + k].mark;
-      memcpy(&o->lp[first + k], &v, sizeof v);
-    }
+    for (j = 0; j < m->nrun; j++)
+      for (k = 0; k < m->run[j].n; k++, at++) { /* (the pool can be memory that is slow to read) */
+        TerrainLpVertex v = from[at];
+        v.mark = l->m.lp[s->lp.first + m->run[j].at + k].mark;
+        memcpy(&o->lp[first + at], &v, sizeof v);
+      }
     o->nlp += n;
   } else {
     memcpy(o->hp + first, m->from, n * sizeof *o->hp);
     o->nhp += n;
   }
+  memcpy(o->run + o->nrun, m->run, m->nrun * sizeof *o->run);
+  s_in.at[m->lp][m->s].first_run = (uint16_t)o->nrun;
+  o->nrun += m->nrun;
   s_in.at[m->lp][m->s].ver = m->ver;
   s_in.at[m->lp][m->s].first = (uint16_t)first;
   s_in.at[m->lp][m->s].in = 1;
@@ -1162,8 +1252,7 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
     uint32_t hp = 7, lp = 7; /* what is to go in, and the rounding up */
     for (i = 0; i < p->nmoved; i++)
       if (!pool_has(&p->moved[i]))
-        *(p->moved[i].lp ? &lp : &hp) +=
-            p->moved[i].lp ? l->m.sec[p->moved[i].s].lp.count : l->m.sec[p->moved[i].s].hp.count;
+        *(p->moved[i].lp ? &lp : &hp) += p->moved[i].n;
     if (!o->gen || s_in.serial != l->serial || s_in.marks != l->marks || o->nhp + hp > TERRAIN_POOL_HP ||
         o->nlp + lp > TERRAIN_POOL_LP)
       pool_next(l, swaps, ops, st);
@@ -1177,10 +1266,10 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
       if (!pool_has(m)) {
         pool_put(p, m, ops);
         st->sent++;
-        sent += m->lp ? l->m.sec[m->s].lp.count * (uint32_t)sizeof *o->lp
-                      : l->m.sec[m->s].hp.count * (uint32_t)sizeof *o->hp;
+        sent += m->n * (uint32_t)(m->lp ? sizeof *o->lp : sizeof *o->hp);
       }
       m->first = s_in.at[m->lp][m->s].first;
+      m->first_run = s_in.at[m->lp][m->s].first_run;
     }
     o->used = swaps;
     p->pool = (uint8_t)s_in.k;
@@ -1227,31 +1316,50 @@ int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, Terrain
       cls[moved][k].first = used;
       top[moved][k] = 0;
       for (i = 0; (p->nmoved || !moved) && i < (lp ? p->nlp : p->nhp); i++) {
-        const uint32_t n = lp ? p->lp[i] : p->hp[i], at = p->at[lp][n];
+        const uint32_t n = lp ? p->lp[i] : p->hp[i], at = p->at[lp][n], from = used;
         const TerrainSector *const s = &m->sec[n];
         const TerrainRange r = s->idx[k], v = lp ? s->lp : s->hp;
         const int whole = !(lp && p->lp_only[i]);
-        uint32_t first = v.first, to;
-        if (!r.count || (at != 0) != moved)
+        uint32_t last = v.first + v.count - 1;
+        if (!r.count || (moved && !at))
           continue;
         if (r.count > cap - used)
           return 0;
-        if (moved)
-          first = p->moved[at - 1].first;
-        to = used;
-        if (whole) {
+        if (!at && whole) {
           memcpy(out + used, m->idx + r.first, r.count * sizeof *out);
           used += r.count;
-        } else {
+        } else if (!at) {
           for (j = r.first; j < r.first + r.count; j += 3)
             if (m->lp[m->idx[j]].mark)
               memcpy(out + used, m->idx + j, 3 * sizeof *out), used += 3;
+        } else {
+          /* its faces, and the runs of those that moved, are both in the
+           * mesh's order. A run's vertices lie in the pool from `to` on. */
+          const TerrainMoved *const mv = &p->moved[at - 1];
+          const TerrainRun *run = g_terrain_pool[p->pool].run + mv->first_run, *const end = run + mv->nrun;
+          uint32_t to = mv->first;
+          for (j = r.first; j < r.first + r.count; j += 3) {
+            const uint32_t q = m->idx[j] - v.first;
+            int in;
+            while (run < end && q >= (uint32_t)run->at + run->n)
+              to += MUTANT(MUT_RUNS) ? 0 : run->n, run++;
+            in = run < end && q >= run->at;
+            if (in != moved || !(whole || m->lp[m->idx[j]].mark))
+              continue;
+            memcpy(out + used, m->idx + j, 3 * sizeof *out);
+            if (in) {
+              const uint32_t by = to - run->at - v.first;
+              out[used] = (uint16_t)(out[used] + by);
+              out[used + 1] = (uint16_t)(out[used + 1] + by);
+              out[used + 2] = (uint16_t)(out[used + 2] + by);
+            }
+            used += 3;
+          }
+          if (moved)
+            last = mv->first + mv->n - 1u;
         }
-        if (moved)
-          for (; to < used; to++)
-            out[to] = (uint16_t)(out[to] - v.first + first);
-        if (first + v.count > top[moved][k] + 1)
-          top[moved][k] = first + v.count - 1;
+        if (used > from && last > top[moved][k])
+          top[moved][k] = last;
       }
       cls[moved][k].count = used - cls[moved][k].first;
     }
