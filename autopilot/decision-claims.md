@@ -66,3 +66,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D326 #353 in-between blends (2026-12-23T02:31:16Z)
 - D327 #336 near models (2026-12-23T02:55:51Z)
 - D328 #355 terrain slot as depth (2026-12-23T03:45:38Z)
+- D329 #367 terrain draw path (2026-12-23T04:38:22Z)
