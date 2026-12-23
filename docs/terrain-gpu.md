@@ -100,7 +100,7 @@ From `decode.py` and `sizes.py` in the run folder (counts only, no data kept). B
 | Sectors | 183 | 255, Tree Tops |
 | HP vertices in the data | 8,005 | 11,400, Twilight Harbour |
 | Buffer vertices | 29,867 | 40,516, High Caves |
-| Vertex buffers (32 B HP, 24 B LP) | 864 KB | 1,160 KB, High Caves |
+| Vertex buffers (32 B HP, 24 B LP; 36 B since #370, 5e) | 864 KB | 1,160 KB, High Caves |
 | Index buffers | 82 KB | 112 KB, High Caves |
 | Two copies of animated sectors | 223 KB | 1,285 KB, Tree Tops |
 | Texture atlas (32² and 64² tiles, 1-texel border, RGBA8) | 1,255 KB | 2,045 KB, Gnorc Cove |
@@ -184,7 +184,7 @@ A sector's opaque faces are drawn by the GPU or by the CPU walk. The unit is a s
 - **LP** was drawn a little inside the HP's range until #370: the HP covers it, except where the LP's outline is the wider one (5d). Now the shader drops the faces the game drops (5e).
 
 ### Near plane
-In steps 3 and 4 no GPU face can reach the camera: close sectors stay on the CPU, so `w` is always positive. Step 5 removes that and relies on the hardware's clipping. vitaGL's W-clamp setting must be tested then.
+In steps 3 and 4 no GPU face can reach the camera: close sectors stay on the CPU, so `w` is always positive. Step 5 (5e) removes that and relies on the hardware's clipping. vitaGL's W-clamp setting must be tested then.
 
 ### Animated sectors
 The plan was a dynamic buffer per animated sector with two values a vertex, blended in the shader. **Step 4 built something smaller (5d):** only the faces that changed are sent, and nothing is blended, because the CPU path shows moving vertices at the game tick's place too.
@@ -406,7 +406,7 @@ Where nothing is claimed (the title, menus) mode 1 isn't identical to mode 0 eit
 - **Textures:** each packet carries its frame's texture records. A tile whose record or pixels changed is decoded again, alone.
 
 **No buffer in flight is written**
-- There are four pools of 4,096 HP and 1,024 LP vertices (152 KB each). A pool is only appended to, each picture starting on a fresh 64-byte line, and it is refilled only when its last picture is at least 3 swaps old.
+- There are four pools of 4,096 HP and 1,024 LP vertices (152 KB each; 8,192 HP since step 5). A pool is only appended to, each picture starting on a fresh 64-byte line, and it is refilled only when its last picture is at least 3 swaps old.
 - **Vita:** 3 swaps is what vitaGL's own circular pool relies on. If a pool is due earlier, it gets new memory; if there is none, the renderer waits for the GPU. This never happened in Vita3K. The atlas has four copies under the same rule.
 - **PC:** `glBufferSubData` and `glTexSubImage2D`, which OpenGL orders after earlier draws.
 - A frame's data waits in a 512 KB ring per side until the renderer has placed it. No room means the CPU draws that sector (0 times in every run).
@@ -474,6 +474,69 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
 - **Checked** in `tests/terrain` against `env_hand.c`: of 39,020 LP faces in that range the game drops 24,272 for their corners. The stage gives another answer for none of them, and for 5 whose centroid is on the limit itself. Mutant 15 leaves the rule out.
 - Metalhead 8580, in-between, on the PC: 12,521 / 2,173 / 1,036 pixels over 0 / 8 / 32 (14,553 / 2,522 / 1,238 before). The strip is gone there and in Vita3K.
 - **What is left there is a line on the horizon,** one to three pixels high, that develop has too. It is far ground that mode 0 loses: the game drops an LP face whose area is 0 after its corners are cut to whole pixels, and the GPU doesn't cut them. With such faces drawn in a diagnostic build of the CPU path, the horizon's pixels over 32 fall from 630 to 3.
+
+**Near faces and close sectors are the GPU's too.** With `terrain_gpu=1` it now draws all opaque terrain of a level. **What stays with the CPU:**
+
+| Stays | Why |
+|---|---|
+| Semi-transparent faces (6 levels, section 2) | they blend in the walk's order |
+| A sector whose faces changed, or that the mesh refused | the buffers don't hold it. None in the tour of 35 levels |
+| A sector with no room for its near faces (4,096 vertices a picture, or a full pool) | the CPU has the right order, where a whole face hasn't. Counted in the log as "not cut"; none in any run |
+| Loads, the title, cutscenes, the credits; `subpixel=0`; the Vita's `tex_filter=1` | as in 5c |
+
+**Why pieces, not whole faces with a finer texture.** The game gives each piece of a cut face its own OT slot. One slot for the whole face puts it on the wrong side of Spyro in 812 of 2,786 lists on the Stone Hill route, and in every list at the start of Beast Makers and Alpine Ridge.
+
+**How**
+- **Whoever draws the frame picks the faces** (`side_cut`), as part of the claim: the game thread, or the presenter with its own camera. A face goes in when its zsum is under 0x2000, it isn't wholly outside the picture (with 16 pixels to spare) and its front is towards the eye. The packet holds only its number, 2x2 or 4x4, and the texture's records.
+- **The renderer makes the pieces** (`terrain_place`, `pieces`) the first time a picture needs them and keeps them in the moving faces' pool until the pool comes round. The points, colours and texture corners are halved in the game's order and rounding. The two frames of a pair share the pieces of a face.
+- **The hardware clips them.** No near limit applies to a piece, so one whose middle is behind the camera still shows its front part.
+- **Closed edges.** A cut face's middle points don't lie exactly on its edge, and its neighbour may not have them. Each edge gets flat triangles between its points, like the game's `EdgeTriangle`, but always: the renderer doesn't know the neighbour. **They are needed on the GPU too:** without them a dotted line of sky shows where a cut face meets a whole one (Stone Hill 7960 on the PC, 390 pixels over 32). With them it is gone, as in mode 0.
+- **Textures.** One 512x512 atlas of 64 places of 64x64, a place for a 2x2's picture or for a quarter of the sharper 4x4 one that 48 textures have. A texture that changes, or whose VRAM does, gets another place. A place is used again only when its last picture is 3 swaps old. When none is free, the pieces keep their order and show their part of the 32x32 texture (counted as "soft"; none in any run).
+
+**The seam notes (5c) stay in the code but have nothing to do:** a list whose opaque terrain is all the GPU's notes only its semi-transparent faces. They are still needed for the table's other rows.
+
+**Against the game's own primitives** (`tests/terrain/test_terrain_env.c`, 35 levels, 30 random cameras a sector, walls at the camera among them): 18,413 near faces. The packet has every one the game shows and cuts each the same way. Of 30,929 pieces inside the picture all have the game's texels, colours and corners (to 1.5 pixels, but for the points the game moves on the screen); 272 are one slot off, as in the 0.7% of whole faces. No piece of the game's is missing.
+
+**Two things differ on purpose.** `GridCorrect` moves the inner points of a cut quad on the screen to make up for affine textures; the GPU's textures are in perspective, so its points stay where they are. And a corner behind the camera counts as depth 0 in the game but by its true, negative depth here, so a piece across the camera's plane can be a slot or so nearer.
+
+**Counters, game frame**, as in 5d (host, 60 Hz logic, 4x held, 269 lists a level):
+
+| | Bytes gone, net of the notes and what is sent | Step 4 | Records gone | Step 4 |
+|---|---|---|---|---|
+| All 35 levels | **97%** | 66% | **97%** | 59% |
+| Artisans, Toasty, Stone Hill, Dark Hollow | 100% | 60%, 67% (Artisans, Toasty) | 100% | 53%, 58% |
+| Metalhead | 84% | 56% | 100% | 47% |
+| Tree Tops | 50% | 22% | 100% | 26% |
+| Twilight Harbor | 82% | 30% | 30% | 8% |
+
+- **Records left** are the semi-transparent faces: Icy Flight 71%, Twilight Harbor 70%, Crystal Flight 46%, Gnasty's Loot 25%, Lofty Castle 15%, Dream Weavers 13%. The other 29 levels have none.
+- **Most sent a list:** Tree Tops 29.4 KB (net 50%, the least of all) and Peace Keepers 25.4 KB (net 70%). Their lights change colours every frame, and any change in a sector remakes its near faces.
+- These are counts, not times.
+
+**Limits** (all levels at 1x, 2x and 4x): at most 6 draws a picture (4 in most levels), 12.1 MB of Vita3K copies, 1,616 vertices of pieces and 22 near textures of 64. No sector went without room, no texture was soft, no pool was refilled early and nothing was lost.
+- **Vertices over 12,000 in a picture** (1x / 2x / 4x): Ice Cavern 14,346 (2x) and **17,107** (4x), Lofty Castle 12,972 / 15,208 / 15,361, Sunny Flight 13,826 (2x) and 14,593 (4x), Gnasty's Loot 13,510 / 13,526 / 13,429, Dream Weavers 13,340 (2x) and 12,966 (4x), Crystal Flight 13,548 (4x).
+- **Memory in the worst level** (Sunny Flight): 1,431 KB of vertices and indices, 1,168 KB of pools, 2 MB of atlases and 1 MB for the near atlas: 5.5 MB of video memory.
+
+**Pictures**, mode 0 against 1 at a held 2x, on the PC, only pairs of the same vblank. Pixels over 32 of 2,088,960, and those left when a pixel may lie 2 pixels off:
+
+| Shot | Over 32 | Left | Cause |
+|---|---|---|---|
+| Artisans 6800, 7940, 8320 | 12,556, 3,620, 4,408 | 475, 13, 31 | inner points not moved |
+| Stone Hill 8340 | 6,222 | 92 | the same |
+| Stone Hill 6440 | 15,384 | 2,658 | the same, and a stray line along a cut face that only mode 0 has |
+| Dark Hollow 8820 | 16,140 | 9,672 | a wall at the camera: perspective where mode 0 is affine |
+| Dark Hollow 8820, 8823, consecutive vblanks | 332, 720 | 3, 3 | no wall at the camera there |
+| Twilight Harbor 7620 | 9,038 | 8,611 | a wall at the camera, warped in mode 0 |
+| Twilight Harbor 8740 to 9060 | 7,112 to 14,774 | 6,175 to 13,339 | the floor at the camera: **mode 0 tears it and shows holes, mode 1 doesn't** |
+| Metalhead 8420 | 4,119 | 1,997 | inner points not moved |
+| Metalhead 8900 | 1,432 | 198 | a stray line on a wall's top that only mode 0 has |
+| Metalhead 9060 on | 13,196 | 10,361 | the pause screen's 512x240 backdrop, which takes one texel a pixel |
+
+- **No hole or crack in mode 1 that mode 0 doesn't have,** in ticks or in-between frames. `crack.py` looked for lines one or two pixels wide in one mode only, and the lines it found were looked at:
+  - Twilight Harbor 8420: a line of a texture's border texels at the edge of a cut face. Mode 0 shows the same texels in a third of the columns. It is there without the edge triangles too.
+  - Twilight Harbor 9380: Spyro's golden crest, seen edge-on, one pixel wide over 83 rows instead of 15. Not terrain. By elimination it is a corner's place within its pixel (the lookup has no terrain points in mode 1); not traced further.
+- **Faces through the camera** (Metalhead, Spyro placed inside a tree by a diagnostic build): mode 0 clamps the corners behind the camera and draws a stray wedge. The GPU cuts the face where it is.
+- Vita3K shows the same classes on Stone Hill, Metalhead and Twilight Harbor, its torn floor in mode 0 included.
 
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
