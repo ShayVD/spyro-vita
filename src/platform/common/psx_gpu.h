@@ -160,7 +160,7 @@ typedef struct PsxGpuWalk {
   const uint32_t *nd_pool; /* with own: its records' pool (native_draw.c), nd_pool_cap words */
   uint32_t nd_pool_cap;
   int keyed; /* terrain_gpu=2, 3 (#355): the vertices so far have depth keys */
-  int noted; /* the list being walked has a packet for the GPU (psx_vcache.h's notes) */
+  int noted; /* the list being walked has a packet for the GPU (psx_vcache.h's notes); the game's walk's */
 } PsxGpuWalk;
 
 /* terrain_gpu=1, 2 and 3 (#355, docs/terrain-gpu.md; config, default 0): each
@@ -216,6 +216,7 @@ void psx_gpu_draw_splits_own(PsxGpuWalk *w);
 
 /* the game thread's walk */
 PsxGpuWalk *psx_gpu_game_walk(void);
+extern int g_psx_own_noted; /* noted, of the presenter's (vcache.c): one walk at a time */
 
 /* The OT from p to its end: each packet's GP0 commands into the splits and
  * the vertex buffer (PsyCross's ParsePrimitivesLinkedList). single: p is

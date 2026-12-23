@@ -7084,10 +7084,28 @@ static inline __attribute__((always_inline)) void poly_found(void *vertex_, shor
 }
 
 /* ---- terrain_gpu=1's faces (#357, psx_vcache.h) ---- */
-VcNotes g_vc_notes[VC_NOTE_SETS];
-VcNotes *g_vc_note;
+VcNotes g_vc_notes[VC_NOTE_SETS], g_pres_vc_notes;
+VcNotes *g_vc_note, *g_pres_vc_note;
+int g_psx_own_noted; /* gpu_walk.c sets it */
 static int s_noted; /* a list has had notes: terrain_gpu=1 */
-VcNoteStats g_vc_note_stats;
+VcNoteStats g_vc_note_stats, g_pres_vc_note_stats;
+
+static void notes_begin(VcNotes *s, const void *base, size_t bytes, const void *from, const int rows[9], int ofx,
+                        int ofy, int h) {
+  s->base = (uintptr_t)base, s->bytes = bytes;
+  s->lo = s->hi = (uint32_t)((uintptr_t)from - s->base);
+  s->nf = s->full = 0;
+  memcpy(s->r, rows, sizeof s->r);
+  s->ofx = ofx, s->ofy = ofy, s->h = h;
+  __atomic_store_n(&s_noted, 1, __ATOMIC_RELAXED);
+}
+
+static void notes_end(VcNotes *s, const void *to, VcNoteStats *st) {
+  s->hi = (uint32_t)((uintptr_t)to - s->base);
+  st->lists++;
+  st->faces += s->nf;
+  st->full += s->full;
+}
 
 void psx_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h) {
   VcNotes *s = &g_vc_notes[0];
@@ -7096,33 +7114,38 @@ void psx_vc_notes_begin(const void *base, size_t bytes, const void *from, const 
     s = &g_vc_notes[(i + 1) % VC_NOTE_SETS];
   if (i == VC_NOTE_SETS)
     return; /* a third pool: native_draw has two */
-  s->base = (uintptr_t)base, s->bytes = bytes;
-  s->lo = s->hi = (uint32_t)((uintptr_t)from - s->base);
-  s->nf = s->full = 0;
-  memcpy(s->r, rows, sizeof s->r);
-  s->ofx = ofx, s->ofy = ofy, s->h = h;
+  notes_begin(s, base, bytes, from, rows, ofx, ofy, h);
   g_vc_note = s;
-  s_noted = 1;
 }
 
 void psx_vc_notes_end(const void *to) {
-  VcNotes *const s = g_vc_note;
-  if (!s)
-    return;
-  s->hi = (uint32_t)((uintptr_t)to - s->base);
-  g_vc_note_stats.lists++;
-  g_vc_note_stats.faces += s->nf;
-  g_vc_note_stats.full += s->full;
+  if (g_vc_note)
+    notes_end(g_vc_note, to, &g_vc_note_stats);
   g_vc_note = NULL;
 }
 
-void psx_vc_notes_line(char *out, size_t len) {
-  VcNoteStats *const s = &g_vc_note_stats;
+void pres_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h) {
+  notes_begin(&g_pres_vc_notes, base, bytes, from, rows, ofx, ofy, h);
+  g_pres_vc_note = &g_pres_vc_notes;
+}
+
+void pres_vc_notes_end(const void *to) {
+  if (g_pres_vc_note)
+    notes_end(g_pres_vc_note, to, &g_pres_vc_note_stats);
+  g_pres_vc_note = NULL;
+}
+
+void psx_vc_notes_line(int pres, char *out, size_t len) {
+  VcNoteStats *const s = pres ? &g_pres_vc_note_stats : &g_vc_note_stats;
   const unsigned n = s->lists ? s->lists : 1;
+  *out = 0;
+  if (pres && !s->lists)
+    return;
   snprintf(out, len,
-           "terrain1 seam: a list: %u faces noted (%u bytes), %u past the room; corners with no place of their own: "
+           "terrain1 %sseam: a list: %u faces noted (%u bytes), %u past the room; corners with no place of their own: "
            "%u given it, %u left on the whole pixel",
-           s->faces / n, (unsigned)(s->faces * sizeof g_vc_notes[0].f[0] / n), s->full, s->fixed / n, s->left / n);
+           pres ? "in-between " : "", s->faces / n, (unsigned)(s->faces * sizeof g_vc_notes[0].f[0] / n), s->full,
+           s->fixed / n, s->left / n);
   memset(s, 0, sizeof *s);
 }
 
@@ -7143,7 +7166,9 @@ static int note_place(const VcNotes *s, const struct VcNote *f, int c, const sho
   return *dx > -1.5f && *dx < 1.5f && *dy > -1.5f && *dy < 1.5f;
 }
 
-static __attribute__((noinline)) void poly_noted(GrVertex *vertex, short *const *xy, int n, VCacheVert *side) {
+static __attribute__((noinline)) void poly_noted(int pres, GrVertex *vertex, short *const *xy, int n,
+                                                VCacheVert *side) {
+  VcNoteStats *const st = pres ? &g_pres_vc_note_stats : &g_vc_note_stats;
   static const int k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
   const int *const order = n == 4 ? k_quad : k_tri;
   const VcNotes *s = NULL;
@@ -7160,7 +7185,9 @@ static __attribute__((noinline)) void poly_noted(GrVertex *vertex, short *const 
   }
   if (!none)
     return;
-  for (i = 0; i < VC_NOTE_SETS; i++)
+  if (pres && first - g_pres_vc_notes.base < g_pres_vc_notes.bytes)
+    s = &g_pres_vc_notes;
+  for (i = 0; !pres && i < VC_NOTE_SETS; i++)
     if (g_vc_notes[i].base && first - g_vc_notes[i].base < g_vc_notes[i].bytes)
       s = &g_vc_notes[i];
   if (!s)
@@ -7183,13 +7210,13 @@ static __attribute__((noinline)) void poly_noted(GrVertex *vertex, short *const 
     for (k = 0; k < n; k++) /* which of the record's corners: they lie in order */
       c += (uintptr_t)xy[k] < (uintptr_t)xy[i];
     if (lo == s->nf || s->f[lo].at != at || !note_place(s, &s->f[lo], c, xy[i], &dx, &dy)) {
-      g_vc_note_stats.left++;
+      st->left++;
       continue;
     }
     for (k = 0; k < (n == 4 ? 6 : 3); k++)
       if (order[k] == i && !VH_MUTANT(6)) /* (the test's: left on the whole pixel) */
         side[k].dx = dx, side[k].dy = dy;
-    g_vc_note_stats.fixed++;
+    st->fixed++;
   }
 }
 
@@ -7198,8 +7225,15 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   if (__builtin_expect(s_noted != 0, 0) && side && g_psyxRtpHook) {
     GrVertex *const v = (GrVertex *)vertex_;
     const PsxGpuWalk *const w = psx_gpu_game_walk();
-    if (w->noted && v >= w->vb && v < w->vb + MAX_VERTEX_BUFFER_SIZE) /* the game's walk, not the presenter's */
-      poly_noted(v, xy, n, side);
+    if (v >= w->vb && v < w->vb + MAX_VERTEX_BUFFER_SIZE) {
+      if (w->noted)
+        poly_noted(0, v, xy, n, side);
+    } else if (g_psx_own_noted) { /* the presenter's walk, on its thread or not */
+      if (!s_pres && s_pres_async) /* (poly_found's) */
+        side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+      if (side)
+        poly_noted(1, v, xy, n, side);
+    }
   }
 }
 

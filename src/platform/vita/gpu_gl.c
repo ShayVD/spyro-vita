@@ -651,6 +651,7 @@ static int s_vgl_up; /* vglInitExtended has run */
  * game thread with render_thread=0), one GL context there and no second
  * one (the PC's G6). */
 static int s_enc_open, s_enc_errs;
+static uint32_t s_swaps; /* vglSwapBuffers calls: how far the pictures on their way are (psx_terrain.h) */
 
 static void enc_err(const char *call, int r) {
   if (s_enc_errs++ < 4)
@@ -730,6 +731,7 @@ static void swap(void) {
   }
   vita_gpu_meter_display(1); /* this scene's time isn't the GPU's work (gpu_meter.c, D75) */
   vglSwapBuffers(GL_FALSE);
+  s_swaps++;
   vita_gpu_meter_display(0);
   gs_forget(); /* vitaGL's own work at the swap (D171) */
   s_dok = s_dclean = 0;
@@ -2289,10 +2291,11 @@ static int replay(Target *t) {
   int i, j, k;
   if (!l->ok || !g_vita_opts.gpu_readback)
     return -1;
-  if (g_terrain_gpu == 1) /* a level's terrain whose buffers are gone */
+  if (g_terrain_gpu == 1) /* a level's terrain whose buffers, or moving sectors' vertices, are gone */
     for (k = 0; k < l->nents; k++)
       if (l->ents[k].kind == LOG_TERRAIN &&
-          ((const TerrainPacket *)(l->data + l->ents[k].off))->serial != terrain_gl_serial())
+          (((const TerrainPacket *)(l->data + l->ents[k].off))->serial != terrain_gl_serial() ||
+           !terrain_placed((const TerrainPacket *)(l->data + l->ents[k].off))))
         return -1;
   memcpy(sv, s_vram, sizeof s_vram);
   for (i = 0; i < t->h; i++)
@@ -3336,10 +3339,10 @@ static void fill_terrain(const TerrainPacket *p, float cx, float cy, float hw, f
   static uint16_t *idx;
   static uint32_t cap;
   const TerrainLevelMesh *const l = p->mesh;
-  TerrainRange cls[TERRAIN_CLASSES];
-  uint32_t top[TERRAIN_CLASSES], i;
+  TerrainRange cls[2][TERRAIN_CLASSES];
+  uint32_t top[2][TERRAIN_CLASSES], i;
   TerrainView view[2];
-  int k, j;
+  int d, j;
   if (cap < l->n.indices) {
     free(idx);
     idx = malloc(l->n.indices * sizeof *idx);
@@ -3349,19 +3352,21 @@ static void fill_terrain(const TerrainPacket *p, float cx, float cy, float hw, f
     return;
   terrain_views(p, cx, cy, hw, hh, &view[0], &view[1]);
   s_fill_on = 1;
-  for (k = 0; k < TERRAIN_CLASSES; k++) {
+  for (d = 0; d < 2 * TERRAIN_CLASSES; d++) {
+    const int moved = d / TERRAIN_CLASSES, k = d % TERRAIN_CLASSES;
+    const TerrainRange r = cls[moved][k];
     const int kind = k >= TERRAIN_HP_FLAT ? FK_UNTEX : FK_PLAIN;
     const int sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
-    s_fill.runs[kind] += cls[k].count != 0;
-    for (i = 0; i < cls[k].count; i += 3) {
+    s_fill.runs[kind] += r.count != 0;
+    for (i = 0; i < r.count; i += 3) {
       float x[3], y[3], a;
       TerrainVsOut o;
       for (j = 0; j < 3; j++) {
-        const uint32_t n = idx[cls[k].first + i + (uint32_t)j];
+        const uint32_t n = idx[r.first + i + (uint32_t)j];
         if (TERRAIN_CLASS_IS_LP(k))
-          terrain_vs_lp(&view[1], &l->m.lp[n], &o);
+          terrain_vs_lp(&view[1], &terrain_lp(p, moved)[n], &o);
         else
-          terrain_vs_hp(&view[0], &l->m.hp[n], &o);
+          terrain_vs_hp(&view[0], &terrain_hp(p, moved)[n], &o);
         if (o.keep != 1.0f || o.pos[3] < 1.0f)
           break;
         x[j] = (o.pos[0] / o.pos[3] + 1) * (FW * 0.5f);
@@ -3570,7 +3575,8 @@ static Batch s_batch;
 /* terrain_gpu=1 (#357): the level's terrain the GPU draws, in the first pass */
 static void terrain_issue(const Batch *b) {
   const float hw = 1.0f / b->xf[2], hh = 1.0f / b->xf[3]; /* its picture's centre and half size */
-  const uint32_t draws = g_terrain_stats.draws, indices = g_terrain_stats.indices;
+  const TerrainStats *const st = terrain_stats_of(b->terrain);
+  const uint32_t draws = st->draws, indices = st->indices;
   bind_fbo(b->t->fbo);
   glViewport(0, 0, b->t->dpw, b->t->dph);
   glEnable(GL_SCISSOR_TEST);
@@ -3580,9 +3586,9 @@ static void terrain_issue(const Batch *b) {
     fill_terrain(b->terrain, hw - b->xf[0], hh - b->xf[1], hw, -hh);
   gs_forget();
   s_xattr = 1; /* arrays 3 to 5 may be on */
-  s_st.gl_draws += g_terrain_stats.draws - draws;
-  vita_pc(VPC_GL_DRAWS, g_terrain_stats.draws - draws);
-  vita_pc(VPC_GL_TRIS, (g_terrain_stats.indices - indices) / 3);
+  s_st.gl_draws += st->draws - draws;
+  vita_pc(VPC_GL_DRAWS, st->draws - draws);
+  vita_pc(VPC_GL_TRIS, (st->indices - indices) / 3);
 }
 
 static void batch_issue(const Batch *b) {
@@ -3821,34 +3827,37 @@ static void batch_flush(void) {
 void gl_flush_draws(void) { batch_flush(); }
 
 /* The packet's textures lie in VRAM: what a target drew over one comes back
- * first (none does in play), and its mesh is taken up between two pictures */
-static void terrain_ready(const TerrainPacket *p) {
-  int i;
+ * first (none does in play). Its mesh is taken up between two pictures, its
+ * moved sectors before the log keeps the packet */
+static void terrain_ready(TerrainPacket *p) {
+  int i, did;
   for (i = 0; i < s_ntargets; i++) {
     const Target *const t = &s_targets[i];
     uint32_t k;
     if (!t->cpu_stale)
       continue;
-    for (k = 0; k < p->mesh->tiles && !terrain_tile_in(p->mesh, k, t->x, t->y, t->w, t->h); k++)
+    for (k = 0; k < p->mesh->tiles && !(p->mesh->used[k] && terrain_tile_in(p->tex[k], t->x, t->y, t->w, t->h)); k++)
       ;
     if (k < p->mesh->tiles) {
       sync_rect(t->x, t->y, t->w, t->h);
       terrain_gl_vram(t->x, t->y, t->w, t->h);
     }
   }
-  if (p->serial != terrain_gl_serial() || g_terrain_check) {
+  if (p->serial != terrain_gl_serial() || g_terrain_check)
     batch_flush();
-    if (terrain_gl_take(p)) {
-      s_bound_fbo = ~0u;
-      s_dok = s_dclean = 0;
-    }
+  did = terrain_gl_take(p, s_swaps);
+  if (did & TERRAIN_GL_TARGET) {
+    s_bound_fbo = ~0u;
+    s_dok = s_dclean = 0;
+  }
+  if (did) {
     gs_forget();
     s_xattr = 1;
   }
 }
 
 static void draw_triangles(int start_vertex, int triangles) {
-  const TerrainPacket *terrain = NULL;
+  TerrainPacket *terrain = NULL;
   Target *t = s_cur;
   int n = triangles * 3, x0, y0, x1, y1;
   uint64_t t0;
@@ -4408,6 +4417,7 @@ int gl_gpu_init(void) {
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
   vglSwapBuffers(GL_FALSE);
+  s_swaps++;
   gs_forget(); /* D171 */
   enc_present();
   if (present_only) {
@@ -5003,10 +5013,15 @@ void gl_report(int vblank) {
   }
   if (g_terrain_gpu == 1) {
     char line[1024];
-    terrain_stats_line(line, sizeof line);
-    vita_log("gpu %d: %s (#357)", vblank, line);
-    psx_vc_notes_line(line, sizeof line);
-    vita_log("gpu %d: %s (#357)", vblank, line);
+    int pres;
+    for (pres = 0; pres < 2; pres++) {
+      terrain_stats_line(pres, line, sizeof line);
+      if (*line)
+        vita_log("gpu %d: %s (#357)", vblank, line);
+      psx_vc_notes_line(pres, line, sizeof line);
+      if (*line)
+        vita_log("gpu %d: %s (#357)", vblank, line);
+    }
   }
   vita_log("gpu %d: %u draws, %u triangles, %u presents, %u VRAM uploads (%u.%02u ms), "
            "%u copies into targets (%u moves between them), %u readbacks (%u replayed; "

@@ -61,6 +61,8 @@ typedef struct {
 } Face;
 static uint32_t s_pool[4096]; /* native_draw's records */
 
+static int s_presenter; /* the notes and the walk are the presenter's (#358) */
+
 /* A frame: every face projected, its record written and noted (as env_hand.c
  * does), then each walked into vb: side[f][k], the answers in vertex order */
 static void frame(const Face *f, int nf, int notes, int walk, GrVertex *vb, VCacheVert side[][6], short key[][4][2]) {
@@ -71,9 +73,10 @@ static void frame(const Face *f, int nf, int notes, int walk, GrVertex *vb, VCac
   int i, k;
   psx_vcache_ot_done();
   if (notes)
-    psx_vc_notes_begin(s_pool, sizeof s_pool, r, rows, p.ofx, p.ofy, p.h);
+    (s_presenter ? pres_vc_notes_begin : psx_vc_notes_begin)(s_pool, sizeof s_pool, r, rows, p.ofx, p.ofy, p.h);
   for (i = 0; i < nf; i++, r += REC) {
-    struct VcNote *const note = notes && f[i].noted ? psx_vc_note_face(g_vc_note, r + 3) : NULL;
+    struct VcNote *const note =
+        notes && f[i].noted ? psx_vc_note_face(s_presenter ? g_pres_vc_note : g_vc_note, r + 3) : NULL;
     for (k = 0; k < f[i].n; k++) {
       const uint32_t vxy = (uint32_t)(f[i].v[k][0] & 0xFFFF) | (uint32_t)f[i].v[k][1] << 16;
       const uint32_t vz = (uint32_t)(f[i].v[k][2] & 0xFFFF);
@@ -85,8 +88,8 @@ static void frame(const Face *f, int nf, int notes, int walk, GrVertex *vb, VCac
     }
   }
   if (notes)
-    psx_vc_notes_end(r);
-  s_gw.noted = walk;
+    (s_presenter ? pres_vc_notes_end : psx_vc_notes_end)(r);
+  *(s_presenter ? &g_psx_own_noted : &s_gw.noted) = walk;
   psx_vc_ctx("EnvDraw", 0, 0, (uintptr_t)s_pool, (uintptr_t)(s_pool + 4096), 0);
   for (i = 0, r = s_pool + 100; i < nf; i++, r += REC) {
     short *xy[4];
@@ -96,7 +99,7 @@ static void frame(const Face *f, int nf, int notes, int walk, GrVertex *vb, VCac
     memset(side[i], 0, sizeof side[i]);
     psx_vcache_poly(vb, xy, f[i].n, side[i]);
   }
-  s_gw.noted = 0;
+  s_gw.noted = g_psx_own_noted = 0;
 }
 
 /* corner k's answers of a face against its exact place (exact) or the middle
@@ -163,6 +166,29 @@ int main(void) {
   frame(two, 2, 1, 1, s_other, b, key);
   at("another buffer", &two[0], 0, b[0], key[0][0], 0);
   at("another buffer", &two[1], 0, b[1], key[1][0], 0);
+
+  /* the in-between frame: its own notes for its own buffer, and neither side
+   * takes the other's */
+  {
+    VcNoteStats before;
+    psx_vc_ctx("EnvDraw", 0, 0, (uintptr_t)s_pool, (uintptr_t)(s_pool + 4096), 0);
+    g_psx_own_noted = 1;
+    frame(two, 2, 1, 0, s_other, b, key); /* (the game's notes) */
+    at("the game's notes, in-between", &two[0], 0, b[0], key[0][0], 0);
+    s_presenter = 1;
+    before = g_vc_note_stats;
+    frame(two, 2, 1, 1, s_other, b, key);
+    for (i = 0; i < 2; i++)
+      for (k = 0; k < two[i].n; k++)
+        at("in-between", &two[i], k, b[i], key[i][k], 1);
+    CHECK(!memcmp(&before, &g_vc_note_stats, sizeof before) && g_pres_vc_note_stats.fixed == 2,
+          "in-between: the game's counts moved, or %u corners given their place", g_pres_vc_note_stats.fixed);
+    frame(two, 2, 1, 0, s_other, b, key);
+    at("in-between, a list without a packet", &two[0], 0, b[0], key[0][0], 0);
+    frame(two, 2, 1, 1, s_vb, b, key);
+    at("in-between notes, the game's buffer", &two[0], 0, b[0], key[0][0], 0);
+    s_presenter = 0;
+  }
 
   /* a face not noted beside one that is; and last frame's notes forgotten */
   {

@@ -621,3 +621,17 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Not chosen: taking the rule out. Without it land is missing.
 - **#225 (D322), the walk's lookups without divisions: no gain.** Artisans game + OT 9.74 to 9.79 ms a vblank, three runs a side with a spread of 0.00. Toasty in real time, two a side: 1,477 and 1,503 late against 1,530 and 1,501. Vita3K's counters had shown less work: a counter is not a time. The change stays for now, since #358 is editing `vcache.c`; taking it out again is on #259.
 - **No default changed.** Not run: #357's A/B, #367's draw test and #288's sleep check, which wait for the owner's yes.
+
+### D333. Moving terrain and the in-between frame on the GPU (`terrain_gpu=1`, #358, after D331)
+
+- **Chosen:** a sector the game moves, recolours or retextures stays on the GPU. The faces that name a changed vertex or colour go to a small dynamic pool; the others stay in the static buffer. The presenter claims sectors with its own camera and shares the pools. Moving vertices aren't blended, as on the CPU path.
+- **Why only the changed faces:** a light changes 3 to 24% of a sector's vertices in most levels, and sending whole sectors cost more than it saved (Tree Tops net -53%, now +22%).
+- **Buffers in flight:** four pools and four atlases, each refilled only 3 swaps after its last picture. That is what vitaGL's own circular pool relies on. Only a hardware run can show it holds on the SGX.
+- **Counts, 35 levels at 4x:** terrain bytes net of notes and uploads down 66% (step 3: 59%), Tree Tops 22%, Twilight Harbor 30%, Metalhead 56%. Counts, not times.
+- **Checked:** gate PASS; mode 0 pixel-identical on 9 Vita3K routes and the same answers on 8 of 8 at 1x and 2x; game state the same in modes 0 and 1 in all levels at 1x and 4x; the sweep in both modes; 1.6 million comparisons for stale terrain, 0 stale.
+- **Accepted misses:**
+  - Six levels pass 12,000 vertices, not four (at most 15,049; all under 20,000).
+  - Artisans' wobble-fix records are down 42% on the moving route, not 45%. The rest is near and wall faces (#359).
+  - No picture is known to show vertices that move, only colours. The unit tests and the stale check cover them; #359 owes the picture.
+  - Far towers get a strip of low-poly land beside them, since step 3 (#370).
+- **Default stays 0** until the hardware A/B (`runs/vita/issue-358-1/hw-session-358-1.sh`).
