@@ -8,7 +8,8 @@
  *    initialization.c). func_800258F0 puts each sector in the near
  *    (textured, high-poly) or far (low-poly) list by it, and the far and
  *    near draws fade between the two around it. Nothing but r_environment
- *    reads it;
+ *    reads it. A low-poly face with no high-poly one in its place keeps the
+ *    original's distance (the fill rule, #354, terrain_fill.h);
  *  - each moby's detail distance, (m_Renderer & 0x3F) << 8 (r_moby
  *    func_8001F158/func_800208FC): it only goes into the draw record
  *    (+0x2E), which picks the model's detail and its animation blending;
@@ -73,8 +74,10 @@
 #ifndef RENDER_PRES
 #include "psx_arena.h" /* the game's copy only (the fog rule's scan, #334) */
 #include "psx_vcache.h" /* the game's copy only (records, dd_free #271) */
+#define TERRAIN_FILL_BUILD 1 /* the game's copy only (the fill rule's marks, #354) */
 #include "tick60.h" /* the game's copy only (logic60) */
 #endif
+#include "terrain_fill.h"
 
 extern char D_8006FCF4[];
 
@@ -102,8 +105,9 @@ int g_lod_stats;       /* this draw collects statistics */
  * largest sector was 6,008 bytes and the most after the world 30,852: 8 KB
  * to spare. The far (low-poly) loop's sectors can be far
  * bigger (57 KB for a background sector at 1x), but with the option on it
- * writes only less than at 1x: polygons inside the longer distance are
- * skipped, and sectors wholly inside it aren't listed. */
+ * writes no more than at 1x: polygons inside the longer distance are skipped,
+ * and sectors wholly inside it aren't listed, but for the faces the fill rule
+ * keeps (#354), which 1x draws too. */
 #define ENV_MARGIN 0xB000
 #define FAIRY_CARD_BUF 0x600 /* the span's top under the HUD OT: present.c PortPolySpace (D61) */
 #define MOBY_SHARE 60 /* pass 2's mobys are drawn while the buffer is under this % */
@@ -492,6 +496,60 @@ static void fog_scan(void) {
 }
 #endif
 
+/* The fill rule (#354, terrain_fill.h): the low-poly faces no high-poly face
+ * stands in for keep the original's distance, or their land vanishes when a
+ * longer one drops them. Which faces: worked out from the level's data once a
+ * level, by the game's copy on the game thread. That takes a while, so it is
+ * spread over FILL_DRAWS draws, which a new level spends at 1x anyway (its
+ * hold is 60); a draw that is already past 1x (a save state, a scene change
+ * within a gamestate, --lod-guards-only) finishes it first.
+ *
+ * Two tables in turn, so the presenter can still draw the last level's while
+ * the next one's is written. The renderers' hook reads the finished one
+ * through s_fill, a handle, which the presenter's copy gets with the rest of
+ * the state: the table's distance from the arena, in 64s, with the top four
+ * bits set so that pres_draw.c lod_begin never takes it for an address in the
+ * primitive buffers and moves it. */
+static u32 s_fill; /* this draw's marks, 0 none */
+
+const TerrainFill *port_terrain_fill(void) {
+  if (g_lod_k <= LOD_ONE || !s_fill)
+    return NULL;
+  return (const TerrainFill *)(g_psx_arena_base + (uintptr_t)((intptr_t)(s32)(s_fill << 4) >> 4 << 6));
+}
+
+#ifndef RENDER_PRES
+#define FILL_DRAWS 48
+static struct {
+  TerrainFill t[2];
+  int cur;    /* the one in use, or being made */
+  u32 sig[6]; /* the level it is for */
+  TfWork work;
+} s_mark; /* not in LOD_STATE: whatever a presenter frame's draw_begin makes stays made */
+
+static void fill_build(int now) {
+  const u32 at = (u32)(uintptr_t)P32_ENC(P32_GET(g_Environment.m_SectorPointer));
+  const u32 n = (u32)g_Environment.m_SectorCount;
+  const u32 *const table = n && n <= TF_SECTORS ? fog_words(at, n) : NULL;
+  const u32 *const a = table ? fog_words(table[0], 6) : NULL, *const b = table ? fog_words(table[n - 1], 6) : NULL;
+  TerrainFill *t;
+  u32 sig[6], k;
+  if (!a || !b)
+    return; /* a table mid-load: look again next draw */
+  sig[0] = (u32)g_LevelId, sig[1] = at, sig[2] = n, sig[3] = table[0], sig[4] = a[5], sig[5] = b[5];
+  if (memcmp(sig, s_mark.sig, sizeof sig)) {
+    memcpy(s_mark.sig, sig, sizeof sig);
+    s_mark.cur ^= 1;
+    memset(&s_mark.t[s_mark.cur], 0, sizeof s_mark.t[0]);
+  }
+  t = &s_mark.t[s_mark.cur];
+  for (k = now ? n : (n + FILL_DRAWS - 1) / FILL_DRAWS; k && t->n < n; k--)
+    tf_step(t, &s_mark.work, fog_words, table, n);
+  if (t->n == n)
+    s_fill = 0xF0000000u | ((u32)(((uintptr_t)t - g_psx_arena_base) >> 6) & 0x0FFFFFFFu);
+}
+#endif
+
 void port_lod_draw_begin(int shown) {
   const DB *db = P32_GET(g_CurDB) == &g_DB[0] ? &g_DB[1] : &g_DB[0]; /* GamestateDraw's */
   u32 lo = (u32)(uintptr_t)P32_ENC(port_poly_start(P32_GET(db->m_PolyBuf))); /* D54 */
@@ -563,6 +621,11 @@ void port_lod_draw_begin(int shown) {
    * a new gamestate puts at 1x anyway. */
   if (g_DemoMode != DEMO_MODE_NONE && !s_demo_shown)
     s_k = LOD_ONE;
+#endif
+  s_fill = 0;
+#ifndef RENDER_PRES
+  if (!level_loading() && (!s_fog || g_lod.fog_rule_off))
+    fill_build(s_k > LOD_ONE); /* the fill rule (#354) */
 #endif
   g_lod_k = s_k;
   memset(s_ext[s_ext_cur], 0, sizeof s_ext[0]);
@@ -856,7 +919,7 @@ void port_lod_report(char *out, unsigned len) {
   X(s_poly_lo) X(s_env_limit) X(s_moby_limit) X(s_env_last) X(s_env_end)      \
   X(s_rec2) X(s_st) X(s_logic60) X(s_near) X(s_last_bytes) X(s_last_60) X(s_bt)  \
   X(s_ref_bytes) X(s_ref_ok) X(s_ref_recs) X(s_rec_mark) X(s_fog) X(s_fog_pct)  \
-  X(s_fog_sig)
+  X(s_fog_sig) X(s_fill)
 #define LOD_SIZE(v) + sizeof v
 /* D282: the presenter's copies (pres_draw.c lod_begin) hold LOD_STATE_MAX */
 static_assert(0 LOD_STATE(LOD_SIZE) <= LOD_STATE_MAX, "lod.c's state outgrew LOD_STATE_MAX (lod.h)");
