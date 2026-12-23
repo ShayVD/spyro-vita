@@ -434,6 +434,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-358-1/hw-session-358-1.sh (SHA-1 764019ce), VPK spyro-vita-358-1.vpk (6d8ccea5), 21 runs, ~80 min; read-358-1.py"
+    },
+    {
+      "title": "Hardware A/B of #368 (D334: the fill rule transforms only its marked faces)",
+      "expected": "the environment time #354 added (about 0.5 ms a vblank past 1x) mostly gone",
+      "issue": 368,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-368-1/hw-session-368-1.sh (SHA-1 a1901e22), three VPKs, 18 runs, ~60 min; read-368.py"
     }
   ],
   "owner_decisions": [

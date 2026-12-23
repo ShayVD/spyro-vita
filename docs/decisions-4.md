@@ -635,3 +635,13 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - No picture is known to show vertices that move, only colours. The unit tests and the stale check cover them; #359 owes the picture.
   - Far towers get a strip of low-poly land beside them, since step 3 (#370).
 - **Default stays 0** until the hardware A/B (`runs/vita/issue-358-1/hw-session-358-1.sh`).
+
+### D334. The fill rule transforms and visits only its marked faces (#368, after D330 and D332)
+
+- **Chosen:** past 1x, a sector listed only for its marked faces is transformed and visited for those faces alone. Same faces, same ordering-table places; 1x unchanged.
+- **Why:** D332 measured the fill rule at about 0.5 ms a vblank past 1x, and in #354's hardware logs that time follows the extra vertex records. Counted on the host: the rule's own vertices down 83% on the title and 66% in Artisans, its face visits 91% and 83%. Counts, not times.
+- **What moves:** the vertices left out also leave the wobble fix's vertex cache, where they shared pixels with drawn ones. So past 1x up to a third of the high-poly terrain polygons get slightly different sub-pixel corners, on the title mostly those they had before #354. The strict same-answers check therefore fails at 2x and 4x (5 to 9% of polygons, about half of that only the cache's slot number); with the left-out vertices put back it shows 0 changed on 8 of 8 routes.
+- **Pictures:** Vita3K window grabs at 2x (four routes) and at 4x (Artisans, Stone Hill): at most 0.12% of the pixels move by more than 48 of 255, edges by a pixel or two, nothing missing.
+- **The draw-distance limiter** counts records, so it can hold a slightly different distance: 3 of 356 software-renderer shots differ with it on.
+- **Not chosen:** still caching the undrawn vertices (0 changed answers, but no vertex work saved; `same-answers.patch` in the run folder); per-sector vertex lists made in `fill_build` (stale if a level changes its faces, 4 KB).
+- **Checked:** gate PASS; 1x 0 changed on 8 routes; `tests/lod` with 6 new mutants; the sweep 5 of 5. Not run on a Vita: the A/B is `runs/vita/issue-368-1/hw-session-368-1.sh`.
