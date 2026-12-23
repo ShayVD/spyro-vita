@@ -25,6 +25,8 @@
  *   finish  1: glFinish after each frame, so one frame is in flight at most
  *   rebase  1: the indexed paths draw contiguous parts, each from its own
  *           attribute pointers, so that its indices start at 0
+ * With finish=1 the log gives the time from the first draw call to the end of
+ * glFinish, a frame (CPU and GPU together; only a real Vita's means anything).
  * The index array is refilled right after each draw call, as s_didx was.
  *
  * "copy" in the log is what Vita3K copies a frame when it can't map the Vita's
@@ -273,7 +275,7 @@ static int run(const Case *c, int id) {
   const int stride = c->stat ? 32 : 28, tris = c->verts / 3;
   const int split = 32768 / 3; /* triangles wholly below 32,768 */
   int t0 = 0, t1 = tris, r, f, i, frame = 0, worst = 0, lost = 0, passed = 0;
-  uint64_t bytes = 0;
+  uint64_t bytes = 0, us = 0, at;
   if (c->part == 1)
     t1 = split;
   else if (c->part == 2)
@@ -301,9 +303,11 @@ static int run(const Case *c, int id) {
       for (i = 0; i < 6; i++)
         (i < c->attrs ? glEnableVertexAttribArray : glDisableVertexAttribArray)(i);
       glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, c->path[0] == 'b' ? s_ib : 0);
+      at = sceKernelGetProcessTimeWide();
       bytes = draw(c, stride, t0, t1);
       if (c->finish)
         glFinish();
+      us += sceKernelGetProcessTimeWide() - at;
       show();
     }
     hold(id * 10 + r);
@@ -319,11 +323,11 @@ static int run(const Case *c, int id) {
     passed += b0 == 0;
   }
   say("%s %02d %-14s %-8s %s verts=%d draws=%d attrs=%d part=%d finish=%d rebase=%d frames=%d copy=%u KB  "
-      "wrong %d of %d (%d of them empty), %d of %d pictures right",
+      "wrong %d of %d (%d of them empty), %d of %d pictures right, %u us a frame",
       passed == REPEATS ? "PASS" : lost == t1 - t0 ? "NONE" : "FAIL", id, c->name, c->path, c->stat ? "static" : "stream", tris * 3,
       c->draws, c->attrs, c->part, c->finish, c->rebase, c->frames,
       (unsigned)(bytes >> 10), worst, t1 - t0, lost,
-      passed, REPEATS);
+      passed, REPEATS, c->finish ? (unsigned)(us / (REPEATS * c->frames)) : 0);
   /* NONE: nothing read back at all (Vita3K): the grabs decide */
   return passed == REPEATS;
 }
