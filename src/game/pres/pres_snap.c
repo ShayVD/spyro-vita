@@ -63,6 +63,7 @@ static_assert(offsetof(__typeof__(g_DragonCutscene), m_CutsceneSpyro) == 0x88 &&
                   offsetof(__typeof__(g_DragonCutscene), m_RescuedDragonMoby) == 0x90,
               "g_DragonCutscene's mobys");
 extern Spyro g_pres_snap_g_Spyro;
+extern int g_pres_snap_g_ScreenBorderEnabled, g_pres_snap_D_800756C0, g_pres_snap_g_DeltaTime; /* #335 */
 extern P32F(Moby *) g_pres_snap_g_LevelMobys; /* PS1 labels: P32 on a 64-bit host (D245) */
 extern P32F(DB *) g_pres_snap_g_CurDB;
 extern DB g_pres_snap_g_DB[2];
@@ -337,6 +338,7 @@ int pres_snap_take(int blend) {
     p = pres_snap_rebase(p);
     memcpy(g_pres_particles, &p, 4);
   }
+  port_present_blend_border(&g_pres_snap_D_800756C0, g_pres_snap_g_ScreenBorderEnabled, g_pres_snap_g_DeltaTime, blend);
   if (!blend)
     return 1;
   return port_present_blend_to(&g_pres_snap_g_Camera, &g_pres_snap_g_Spyro, P32_GET(g_pres_snap_g_LevelMobys),

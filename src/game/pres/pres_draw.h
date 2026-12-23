@@ -72,6 +72,8 @@ int (**pres_letters(void))(char *);
 
 /* present.c's blend on the snapshot's copies (present.c) */
 int port_present_blend_to(void *camera, void *spyro, void *mobys, void *particles);
+/* and on the letterbox bars' height, which the draw steps itself (#335) */
+void port_present_blend_border(int *h, int on, int dt, int blend);
 
 /* --pres-check (present.c): the presenter's frame against another drawn
  * from the same state, record for record: since D129 its frame from the

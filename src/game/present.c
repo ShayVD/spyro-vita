@@ -30,6 +30,7 @@
 #include "native_draw.h"    /* stage 7f (D126): g_nd_ranges_walk */
 #include "psx_vcache.h"
 #include "psx_hooks.h" /* spyro_cutscene_trace_mid */
+#include "present_border.h" /* #335 */
 #endif
 
 #include <assert.h> /* PsyCross headers use C11 static_assert */
@@ -43,6 +44,7 @@
 #include "cutscene.h" /* g_CreditsStage (stage 7g) */
 #include "environment.h"
 #include "gamepad.h"
+#include "gamestates/draw.h" /* D_800756C0: the letterbox bars' height */
 #include "graphics.h"
 #include "moby.h"
 #include "renderers.h"
@@ -739,6 +741,7 @@ static struct {
   MobyXf mobys[MAX_MOBYS];
   int have_particles;
   Particle particles[MAX_PARTICLES];
+  int border; /* the letterbox bars' height the last tick's draw left (#335) */
   int cut_t6; /* PAL at US timing: the cutscene's time at that tick, or -1 (D156) */
 } s_prev;
 
@@ -805,6 +808,9 @@ static Vector3D8 *spyro_rot(Spyro *sp, int k) {
  * ticks' times. Every blend below is written so that at 1/2 it is the
  * halfway arithmetic it always was, rounding included. */
 static int s_wn = 1, s_wd = 2;
+#if SPYRO_PRESENTER
+static int s_time_frame; /* in time_frame (D148) */
+#endif
 /* from prev toward cur by 1 - s_wn / s_wd; d = cur - prev >= 0 */
 static int toward(int prev, int d) { return prev + d * (s_wd - s_wn) / s_wd; }
 
@@ -868,6 +874,7 @@ void PortPresentBeforeUpdate(void) {
   s_prev.valid = 1;
   s_prev.gamestate = g_Gamestate;
   s_prev.level = g_LevelId;
+  s_prev.border = D_800756C0;
   s_prev.cam_pos = g_Camera.m_Position;
   s_prev.cam_rot = g_Camera.m_Rotation;
   s_prev.spyro_pos = g_Spyro.m_Position;
@@ -1028,6 +1035,12 @@ static int blend_on(Camera *camera, Spyro *sp, Moby *mobys, Particle *parts) {
 /* The presenter's copies (pres_snap.c), blended as the game's would be */
 int port_present_blend_to(void *camera, void *spyro, void *mobys, void *particles) {
   return blend_on(camera, spyro, mobys, particles);
+}
+
+/* The letterbox bars' height to draw from (present_border.h, #335): *h the
+ * presenter's copy, given the border's switch and the tick's vblanks */
+void port_present_blend_border(int *h, int on, int dt, int blend) {
+  *h = present_border_from(*h, blend, s_time_frame, s_prev.border, on, dt, s_wn, s_wd);
 }
 #endif
 
@@ -1586,9 +1599,11 @@ static int time_frame(const TimePlan *p, int i, int wide_pass) {
   s_wn = wn;
   s_wd = p->span;
   s_due_for = u;
+  s_time_frame = 1;
   r = presenter_pass(g_present.widescreen, wide_pass, wn != 0, 0, 0, 0);
   if (r == 1)
     push_capture(g_present.widescreen, wn != 0);
+  s_time_frame = 0;
   s_wn = 1;
   s_wd = 2;
   s_due_for = -1;
