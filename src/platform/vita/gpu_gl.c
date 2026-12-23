@@ -3198,7 +3198,8 @@ static void bench_tick(void) {
  * blend, untextured. "per tile" flushes the whole tile at a discard or
  * blend triangle; "per pixel" only its pixels (a bound); "ideal" shades
  * each pixel's last opaque fragment once, plus every discard and blend
- * fragment (all opaque drawn first, by depth). */
+ * fragment (all opaque drawn first, by depth). The depth test of
+ * terrain_gpu=1 to 3 isn't modelled: what it hides is counted as today. */
 #define FW (SCREEN_W / 2)
 #define FH (SCREEN_H / 2)
 #define FT 16 /* tile side in samples */
@@ -3326,6 +3327,55 @@ static void fill_run(int kind, int t0, int t1) {
     }
     fill_tri(kind, x, y);
   }
+}
+
+/* The level's terrain from the buffers (#357), by the shader's C stage: x, y
+ * as terrain_gl_draw's */
+static void fill_terrain(const TerrainPacket *p, float cx, float cy, float hw, float hh) {
+  static uint16_t *idx;
+  static uint32_t cap;
+  const TerrainLevelMesh *const l = p->mesh;
+  TerrainRange cls[TERRAIN_CLASSES];
+  uint32_t top[TERRAIN_CLASSES], i;
+  TerrainView view[2];
+  int k, j;
+  if (cap < l->n.indices) {
+    free(idx);
+    idx = malloc(l->n.indices * sizeof *idx);
+    cap = idx ? l->n.indices : 0;
+  }
+  if (!idx || !(p->nhp + p->nlp) || !terrain_indices(p, idx, cap, cls, top))
+    return;
+  terrain_views(p, cx, cy, hw, hh, &view[0], &view[1]);
+  s_fill_on = 1;
+  for (k = 0; k < TERRAIN_CLASSES; k++) {
+    const int kind = k >= TERRAIN_HP_FLAT ? FK_UNTEX : FK_PLAIN;
+    const int sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
+    s_fill.runs[kind] += cls[k].count != 0;
+    for (i = 0; i < cls[k].count; i += 3) {
+      float x[3], y[3], a;
+      TerrainVsOut o;
+      for (j = 0; j < 3; j++) {
+        const uint32_t n = idx[cls[k].first + i + (uint32_t)j];
+        if (TERRAIN_CLASS_IS_LP(k))
+          terrain_vs_lp(&view[1], &l->m.lp[n], &o);
+        else
+          terrain_vs_hp(&view[0], &l->m.hp[n], &o);
+        if (o.keep != 1.0f || o.pos[3] < 1.0f)
+          break;
+        x[j] = (o.pos[0] / o.pos[3] + 1) * (FW * 0.5f);
+        y[j] = (o.pos[1] / o.pos[3] + 1) * (FH * 0.5f);
+      }
+      if (j < 3)
+        continue;
+      a = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+      if (!sides && (hh < 0 ? a < 0 : a > 0))
+        continue;
+      s_fill.tris[kind]++;
+      fill_tri(kind, x, y);
+    }
+  }
+  s_fill_last = -1;
 }
 
 static void fill_report(int vblank) {
@@ -3518,6 +3568,8 @@ static void terrain_issue(const Batch *b) {
   glEnable(GL_SCISSOR_TEST);
   glScissor(b->x0, b->y0, b->x1 - b->x0, b->y1 - b->y0);
   terrain_gl_draw(b->terrain, hw - b->xf[0], hh - b->xf[1], hw, -hh, s_vram);
+  if (g_vita_opts.gpu_fill && b->t->pw >= SCREEN_W)
+    fill_terrain(b->terrain, hw - b->xf[0], hh - b->xf[1], hw, -hh);
   gs_forget();
   s_xattr = 1; /* arrays 3 to 5 may be on */
   s_st.gl_draws += g_terrain_stats.draws - draws;
