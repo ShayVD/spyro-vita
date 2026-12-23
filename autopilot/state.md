@@ -30,19 +30,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "started_at": "2026-12-22T14:45Z"
-    },
-    {
-      "issue": 366,
-      "attempt": 1,
-      "agent": "aeabc91ce865af3c2",
-      "branch": "fix/366-vertex-cache-a-renderer-s-primitives-are",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-366",
-      "files": [
-        "src/platform/common/vcache.c",
-        "tests/vcache/"
-      ],
-      "started_at": "2026-12-23T02:56Z",
-      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -941,3 +928,4 @@ continue.
 - 2026-12-23T03:32+01:00 #354 stage 1: YES, the missing land shows in normal play (Stone Hill hilltops, 2x and 4x; reports/354-1.md). Stage 2 (brief-354-2.md) goes after #355 and before #357. Filed #364 (sweep step 62 with fewer options; out of scope, held). #353 reported, diff reviewed, gate running. brief-357.md written.
 - 2026-12-23T03:31+01:00 merged #353 (D326; gate 59+ tests ok, 1,407 s). Filed the particle-slot check as its own issue (held, out of scope). Running: #336, #355.
 - 2026-12-23T03:56+0100 merged #336 (D327; gate ok, tests 1,206 s). Filed #366 (near-model rule lost across a 16 MB boundary; taken into scope since #336 depends on it) and started it. #355's Vita3K grabs so far: mode 2 differs as rarely as mode 0 against itself (2 and 3 of 193); mode 3 has small slot-tie differences.
+- 2026-12-23T04:35+0100 merged #366 (gate ok). Only #355 runs.
