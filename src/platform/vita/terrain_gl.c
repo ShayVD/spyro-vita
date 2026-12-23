@@ -185,10 +185,11 @@ static void attribs(int lp) {
  *
  * The vertex shader's own text, with its position kept back and one of its
  * outputs written into a pixel per vertex, 24 bits of it. An output a time,
- * each vertex three times, as a triangle over its pixel's centre alone (Vita3K
- * draws no points);
+ * each vertex three times, as a triangle over its pixel's centre alone;
  * a fixed place on the scale, so 1/64 of a clip unit (under 0.01 pixel at
- * the depths the GPU draws), 1/4 of a depth unit, 1/2^22 of a colour. */
+ * the depths the GPU draws), 1/4 of a depth unit, 1/2^22 of a colour.
+ * For the console: Vita3K gives back zeros for whatever the GPU drew (D35), and the
+ * check then says that nothing came back. */
 
 enum { CW = 256, CH = 128 };
 
@@ -240,6 +241,7 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
   float *const at = malloc(CW * CH * 6 * sizeof *at);
   GLuint tex = 0, fbo = 0, places = 0;
   GLint view[4], was = 0;
+  uint32_t back = 0;
   int kind, k, i;
   if (!px || !at)
     goto out;
@@ -341,6 +343,7 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
           lost++;
           continue;
         }
+        back++;
         drawn += o.keep == 1;
         if (fabsf(want) * scale >= 0.499f)
           continue; /* off the scale: far outside the picture */
@@ -359,6 +362,8 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
     glDeleteBuffers(1, &s_vbo[lp]);
     s_vbo[lp] = own;
   }
+  if (!back)
+    vita_log("terrain check: NOTHING CHECKED, no pixel came back (Vita3K)");
   glDisableVertexAttribArray(6);
   glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)was);
   glViewport(view[0], view[1], view[2], view[3]);
