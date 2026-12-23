@@ -63,6 +63,15 @@ static inline int tf_face(const TerrainFill *t, uint32_t sec, uint32_t face) {
 const TerrainFill *port_terrain_fill(void);
 
 #ifdef TERRAIN_FILL_BUILD
+/* The test's build can put one deliberate error in, which it must catch. */
+enum { TF_MUT_GAP = 1, TF_MUT_OWN, TF_MUT_AXIS, TF_MUT_CORNER };
+#if TERRAIN_FILL_TEST
+extern int g_tf_mutant;
+#define TF_MUTANT(m) (g_tf_mutant == (m))
+#else
+#define TF_MUTANT(m) 0
+#endif
+
 /* n words at a game address, or NULL outside the level's memory */
 typedef const uint32_t *(*TfWords)(uint32_t addr, uint32_t n);
 
@@ -172,7 +181,7 @@ static int tf_over(const int32_t *p, const int32_t *a, const int32_t *b, const i
     return 0;
   d = (int64_t)n[0] * (p[0] - a[0]) + (int64_t)n[1] * (p[1] - a[1]) + (int64_t)n[2] * (p[2] - a[2]);
   most = (int64_t)(n[k] < 0 ? -n[k] : n[k]) * gap;
-  return d <= most && d >= -most;
+  return (d <= most && d >= -most) || TF_MUTANT(TF_MUT_GAP);
 }
 
 /* the corners of LP face f (points 0, 1, 2 and 1, 2, 3); how many */
@@ -207,7 +216,7 @@ static void tf_cover(TfWork *w, const TfSector *s, const TfBox *all, const TfSec
     int t, tris, k;
     int32_t n[2][3];
     const uint32_t c0 = w0 >> 24, c1 = w0 >> 16 & 255, c2 = w0 >> 8 & 255, c3 = w0 & 255;
-    if (c0 >= h->nhv || c1 >= h->nhv || c2 >= h->nhv || c3 >= h->nhv ||
+    if (((c0 >= h->nhv || c1 >= h->nhv || c2 >= h->nhv || c3 >= h->nhv) && !TF_MUTANT(TF_MUT_CORNER)) ||
         (w->past[c0] & w->past[c1] & w->past[c2] & w->past[c3]))
       continue;
     q[0] = w->h[c0], q[1] = w->h[c1], q[2] = w->h[c3], q[3] = w->h[c2];
@@ -259,7 +268,7 @@ static void tf_step(TerrainFill *t, TfWork *w, TfWords words, const uint32_t *ta
       w->axis[f][k] = 2;
       for (a = 0; a < 3; a++) {
         const int m = w->axis[f][k];
-        if ((v[a] < 0 ? -v[a] : v[a]) > (v[m] < 0 ? -v[m] : v[m]))
+        if ((v[a] < 0 ? -v[a] : v[a]) > (v[m] < 0 ? -v[m] : v[m]) && !TF_MUTANT(TF_MUT_AXIS))
           w->axis[f][k] = (uint8_t)a;
       }
       for (a = 0; a < 10; a++)
@@ -279,7 +288,7 @@ static void tf_step(TerrainFill *t, TfWork *w, TfWords words, const uint32_t *ta
     w->open[f] = n == 4 ? 0xFFFFF : 0x3FF;
   }
   for (j = 0; j < count && s.nlp; j++) {
-    const uint32_t *const o = words(table[j], 2); /* its bounding sphere */
+    const uint32_t *const o = TF_MUTANT(TF_MUT_OWN) && j != i ? NULL : words(table[j], 2); /* its bounding sphere */
     const int32_t far = o ? (int32_t)(o[1] & 0x1FFF) + most : 0;
     const int32_t x = o ? (int32_t)(o[0] >> 16) : 0, y = o ? (int32_t)(o[0] & 0xFFFF) : 0, z = o ? (int32_t)(o[1] >> 16) : 0;
     if (o && x + far >= all.lo[0] && x - far <= all.hi[0] && y + far >= all.lo[1] && y - far <= all.hi[1] &&
