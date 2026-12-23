@@ -4305,14 +4305,13 @@ unsigned psx_vcache_gen_stale(int kind, int cx) {
  * primitive at a: its offset in the
  * game's memory (psx_arena.h), whether the walk reads it there or in
  * walk.c's copy (copy, the game walk's; 0: none); anything else (present.c's
- * narrowed HUD copies, the presenter's buffers after the game's memory) by
- * its whole address, which is above every offset. In the arena build both
+ * narrowed HUD copies, a buffer of the presenter's own) by its whole
+ * address, which is above every offset. In the arena build both
  * blocks are 16 MB-aligned, so an offset is the low 24 bits; in the native
  * build (the Vita's) neither is, so only the offset finds a primitive the
  * walk reads from the copy (the PS1 primitives: the portals' sky and faces).
  * #366: until then anything else went by its low 24 bits, which start again
- * at a 16 MB boundary; one inside the presenter's buffers lost a renderer's
- * primitives there. */
+ * at a 16 MB boundary, so a range over one could not be kept. */
 static uintptr_t cx_ofs(uintptr_t a, uintptr_t copy) {
   if (a - g_psx_arena_base < PSX_MEM_SIZE)
     return a - g_psx_arena_base;

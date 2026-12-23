@@ -179,10 +179,10 @@ static void prim(const char *what, uintptr_t xy, uintptr_t p0, uintptr_t p1, int
   s_prim = NULL;
 }
 
-/* #366: the game's memory, the presenter's area after it and walk.c's copy
- * may lie anywhere in the native build, so a renderer's primitives may cross
- * a 16 MB boundary: known all the same, wherever the polygon is in them. A
- * range in part in the game's memory and in part not, or none, stays unknown */
+/* #366: the game's memory, walk.c's copy and any other buffer may lie
+ * anywhere in the native build, so a renderer's primitives may cross a 16 MB
+ * boundary: known all the same, wherever the polygon is in them. A range in
+ * part in the game's memory and in part not, or none, stays unknown */
 static void cross(void) {
   enum { MB = 0x100000, R = 0x400 };
   const uintptr_t base0 = g_psx_arena_base;
