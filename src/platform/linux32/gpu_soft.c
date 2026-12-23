@@ -8,6 +8,7 @@
 #include "host.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -407,8 +408,10 @@ typedef struct {
 static void soft_vert(const TerrainVsOut *o, int flat, SoftVert *v) {
   const float iw = 1.0f / o->pos[3];
   int k;
-  v->x = (int32_t)(o->pos[0] * iw * 65536.0f * 16.0f); /* (terrain_views' half size) */
-  v->y = (int32_t)(o->pos[1] * iw * 65536.0f * 16.0f);
+  /* (65536: terrain_views' half size) on the GTE's whole pixel, as the CPU's
+   * polygons beside it are here */
+  v->x = (int32_t)floorf(o->pos[0] * iw * 65536.0f + 0.5f) * 16;
+  v->y = (int32_t)floorf(o->pos[1] * iw * 65536.0f + 0.5f) * 16;
   v->key = (1.0f - o->pos[2] * iw) * 65536.0f * 8.0f;
   v->iw = iw;
   for (k = 0; k < 3; k++) {

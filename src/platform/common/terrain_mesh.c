@@ -839,7 +839,10 @@ int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, Terrain
 
 void terrain_views(const TerrainPacket *p, float cx, float cy, float hw, float hh, TerrainView *hp, TerrainView *lp) {
   TerrainCamera c = p->cam;
-  c.cx = cx, c.cy = cy, c.hw = hw, c.hh = hh;
+  /* half a pixel up and left of the exact place, where the renderers draw the
+   * CPU's vertices: the vertex cache's dx is from the middle of the GTE's
+   * pixel (psx_vcache.h), and they add it to the pixel's corner */
+  c.cx = cx + 0.5f, c.cy = cy + 0.5f, c.hw = hw, c.hh = hh;
   if (!p->fill)
     c.lod1 = c.lod;
   terrain_view_set(hp, &c);

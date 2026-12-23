@@ -16,7 +16,7 @@ if(NOT SPYRO_NATIVE_MEM)
   endforeach()
 endif()
 
-# terrain_gpu=2 and 3 (#355): random lists through order_table.c and
+# terrain_gpu=1, 2 and 3 (#355, #357): random lists through order_table.c and
 # gpu_walk.c, drawn in the walk's order and by the depth keys. _native: the
 # native build's memory, where a list's 24-bit links wrap. The mutant's depth
 # test ("less") must fail. No game data.

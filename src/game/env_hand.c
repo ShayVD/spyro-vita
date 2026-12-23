@@ -54,7 +54,7 @@ extern char g_Environment[];
 extern char g_EnvironmentAnimations[];
 extern char g_SkipLowPolyWorld[];
 extern char g_WorldOT[];
-extern int g_GameTick, g_LevelId, g_LoadStage;
+extern int g_GameTick, g_LevelId, g_LoadStage, g_Gamestate;
 extern int g_terrain_gpu; /* gpu_walk.c */
 extern int g_nd_ab;
 extern char D_8006FCF4[]; /* the sector and polygon lists, polygon flags */
@@ -2448,7 +2448,8 @@ static u32 SplitLast(u32 fp, u32 ot) {
 /* ===================================================================== */
 
 /* This draw's packet for the GPU, or NULL (terrain_gpu=1). A list takes one:
- * a second EnvDraw into it is the CPU's. The buffers are built from the level
+ * a second EnvDraw into it is the CPU's. Not while a level loads, and not in
+ * the title, cutscenes and credits: those stay as they are. The buffers are built from the level
  * as it is here, before SectorLists animates it. */
 static TerrainPacket *GpuBegin(int *claim) {
   *claim = 0;
@@ -2458,7 +2459,8 @@ static TerrainPacket *GpuBegin(int *claim) {
   const u32 env = ADDR(g_Environment);
   const OtSlots *const t = OT_SLOTS_NOW();
   TerrainLevel lv;
-  if (g_terrain_gpu != 1 || !t || (!t->linked && (t->gpu || t->lo != t->hi)) || !g_nd.on || g_nd_ab || g_LoadStage >= 0)
+  if (g_terrain_gpu != 1 || !t || (!t->linked && (t->gpu || t->lo != t->hi)) || !g_nd.on || g_nd_ab ||
+      g_LoadStage >= 0 || g_Gamestate >= 13 /* GS_TitleScreen, common.h */)
     return NULL;
   lv.mem = (const u8 *)g_psx_arena_base;
   lv.addr = ADDR(lv.mem);

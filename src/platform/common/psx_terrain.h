@@ -273,7 +273,8 @@ int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, Terrain
 /* lp[].mark brought up to the packet's marks; 1 if any changed */
 int terrain_marks(const TerrainPacket *p);
 /* The two views, for a picture whose centre and half size are these (game
- * pixels; hh < 0: its first row is the bottom one) */
+ * pixels; hh < 0: its first row is the bottom one). A vertex lands where the
+ * renderers draw a CPU one with subpixel=1. */
 void terrain_views(const TerrainPacket *p, float cx, float cy, float hw, float hh, TerrainView *hp, TerrainView *lp);
 /* Texture `tile`'s place in the PS1 VRAM: its first texel in its page, the
  * page and the CLUT (words, lines); fmt 0 4-bit, 1 8-bit, 2 15-bit */
