@@ -300,7 +300,7 @@ The SGX reads the vertices in place and has no such copy, so it should draw inde
 
 - Where indices live, their size and refilling the array straight after the call make no difference.
 - **In the game** (Artisans, 30 window grabs, `terrain_gpu=2` with `glDrawElements` put back): the 11 pictures with up to 61.5 MB of copies were right. Of the 19 with 65.6 to 369 MB, 14 were broken. With indexed draws only up to 20 MB of copies a picture, 13 of the 14 were identical again and one differed by a single Vita pixel (4 of the grab's).
-- Two others (1800 and 2100) had wrong menu text, with the cap too. #355's runs show the same error with `terrain_gpu=0`, so it isn't the draw path. Reruns come and go.
+- Two others (1800 and 2100) had wrong menu text, with the cap too. It isn't the draw path: it also came in runs with ranges (2 of 3 short ones) and in #355's with `terrain_gpu=0`. With the texture atlas decoded by the GPU (`atlas_cpu=0`) it didn't come in 3 runs, so Vita3K probably misses some of the CPU's writes to the atlas.
 
 **What it costs** (all 35 levels, from the decoder's buffers):
 
