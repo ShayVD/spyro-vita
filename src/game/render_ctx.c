@@ -100,6 +100,15 @@ u32 pres_sector_copy(u32 sec) {
   return (u32)(uintptr_t)P32_ENC((void *)at); /* the copy's 32-bit address (D265) */
 }
 
+/* From the copy at sec to the end of the copies' area, in bytes; 0: sec isn't
+ * a copy (terrain_gpu=1, #358: how far its data may be read) */
+u32 pres_sector_room(u32 sec) {
+  const uintptr_t at = (uintptr_t)P32_DEC((uintptr_t)sec), lo = g_psx_arena_extra_at + PRES_SECTORS_AT;
+  return g_psx_arena_extra_at && at >= lo && at < g_psx_arena_extra_at + PRES_AREA
+             ? (u32)(g_psx_arena_extra_at + PRES_AREA - at)
+             : 0;
+}
+
 /* the area (arena.c) */
 void render_ctx_want_area(void) { g_psx_arena_extra = PRES_AREA; }
 uintptr_t render_ctx_area(void) { return g_psx_arena_extra_at; }

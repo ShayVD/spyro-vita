@@ -205,14 +205,24 @@ void terrain_vs_lp(const TerrainView *v, const TerrainLpVertex *in, TerrainVsOut
 #define TERRAIN_KEY_SLOT0 2050
 #define TERRAIN_KEY_IN 0.75f
 
-/* ---- terrain_gpu=1 (#357, step 3) ---- */
+/* ---- terrain_gpu=1 (#357, #358: steps 3 and 4) ---- */
 
 /* The game thread builds a level's mesh from its data and claims sectors for
- * the GPU each frame (env_hand.c). What the renderer needs goes to it in a
- * packet, in the list's walk as a split of its own (psx_gpu.h
- * PSX_TERRAIN_TEXTURE). Nothing is claimed until the renderer has the mesh
- * in its buffers, and a sector whose data changes after the build stays with
- * the CPU for the rest of the level. */
+ * the GPU each frame (env_hand.c); the presenter claims its own for the
+ * in-between frame, from the same mesh (its functions are named pres_, and
+ * write only its own state). What the renderer needs goes to it in a packet,
+ * in the list's walk as a split of its own (psx_gpu.h PSX_TERRAIN_TEXTURE).
+ * Nothing is claimed until the renderer has the mesh in its buffers.
+ *
+ * A sector the game moves or recolours: whoever draws the frame compares its
+ * vertices and colours with those the mesh was built from, and decodes the
+ * faces that aren't the mesh's any more (in most levels a few lit ones of a
+ * sector) into memory of its own, under a version made from the words that
+ * differ. The renderer puts a version it doesn't have yet into a pool
+ * (TerrainPool), and draws those faces from there and the sector's others
+ * from the mesh; the level's own buffers are never written again. The
+ * textures' records go along in the packet, so a frame's textures are its own
+ * too. */
 
 enum { TERRAIN_SECTORS = 255, TERRAIN_TILES = 128 };
 
@@ -221,21 +231,43 @@ typedef struct {
   TerrainCounts n;
   TerrainMesh m;        /* lp[].mark is the renderer's to write */
   uint8_t *lp_face;     /* per LP vertex, its face's number in its sector */
-  uint32_t tex[TERRAIN_TILES][4]; /* each texture's record: uv | CLUT, uv | page, fogged and not */
   uint32_t tiles;
-  uint32_t sum[TERRAIN_SECTORS];  /* of each sector's data */
+  uint8_t used[TERRAIN_TILES];     /* 1: an opaque HP face has this texture */
+  uint32_t sum[TERRAIN_SECTORS];   /* of each sector's data but what moves */
+  uint32_t *base;                  /* what can move, as built: the HP's words, then the LP's, */
+  uint32_t base_at[TERRAIN_SECTORS]; /* ... a sector's from here */
+  uint32_t head[TERRAIN_SECTORS][4]; /* its origin and counts */
   uint16_t reach[TERRAIN_SECTORS]; /* from the sphere's centre to the farthest vertex, LP units */
+  uint8_t moved[2][TERRAIN_SECTORS]; /* 1: the game has written its HP, its LP since: compare them */
   uint8_t cpu[TERRAIN_SECTORS];   /* 1: the CPU's for the rest of the level */
-  uint8_t tile_cpu[TERRAIN_TILES]; /* 1: so are the sectors that use it */
   size_t bytes;                   /* all of the arrays */
   int state;          /* TERRAIN_WAITING, _READY, _FAILED: the renderer writes it */
   const void *marks;  /* the renderer's: the marks its buffer has */
 } TerrainLevelMesh;
 enum { TERRAIN_WAITING, TERRAIN_READY, TERRAIN_FAILED };
 
+/* What a picture's moved faces may take, and so the size of a pool */
+enum { TERRAIN_POOL_HP = 4096, TERRAIN_POOL_LP = 1024, TERRAIN_MOVED = 128 };
+
+/* Vertices of a sector, whole faces, that aren't the mesh's any more: n from
+ * its vertex `at` on */
+typedef struct {
+  uint16_t at, n;
+} TerrainRun;
+
+/* A moved sector in a frame, one model of it */
+typedef struct {
+  uint64_t ver;
+  const void *from;      /* its moved vertices, one run after the other, */
+  const TerrainRun *run; /* ... and the runs: the side's memory, until terrain_place */
+  uint16_t n, nrun;
+  uint16_t first, first_run; /* the renderer's: where they are in the pool */
+  uint8_t s, lp;
+} TerrainMoved;
+
 /* A frame's claim. The sectors are in the order the game lists them. */
 typedef struct {
-  uint32_t id;     /* 1 up, 24 bits */
+  uint32_t id;     /* 1 up, 23 bits; TERRAIN_ID_PRES: the in-between frame's */
   uint32_t serial; /* its mesh's */
   TerrainLevelMesh *mesh;
   TerrainCamera cam; /* the HP's; cx, cy, hw, hh are the renderer's to set */
@@ -244,7 +276,14 @@ typedef struct {
   uint32_t nhp, nlp;
   uint8_t hp[TERRAIN_SECTORS], lp[TERRAIN_SECTORS]; /* sector numbers */
   uint8_t lp_only[TERRAIN_SECTORS]; /* 1: only that LP's marked faces */
+  uint32_t tex[TERRAIN_TILES][2]; /* each texture's record, the unfogged half: uv | CLUT, uv | page */
+  uint32_t nmoved, moved_hp, moved_lp; /* and their vertices */
+  uint8_t at[2][TERRAIN_SECTORS]; /* by sector, HP and LP: 0 the mesh's own, else 1 + its place in moved */
+  TerrainMoved moved[TERRAIN_MOVED];
+  uint8_t pool;      /* the renderer's (terrain_place): the pool they are in, */
+  uint32_t pool_gen; /* ... and which filling of it */
 } TerrainPacket;
+#define TERRAIN_ID_PRES 0x800000u
 
 /* The game thread's side. */
 
@@ -254,61 +293,153 @@ typedef struct {
  * tick: g_GameTick, which starts again with each level. Reads the level's
  * data, so it goes before the frame's animations. */
 TerrainPacket *terrain_frame(const TerrainLevel *lv, uint32_t textures, int level, int tick, int *claim);
-/* Sector s has changed or is about to: the CPU's from now on. */
-void terrain_sector_cpu(uint32_t s);
+/* The game has just written sector s's animations into it: anims' low half
+ * not 0xFFFF its LP's, the high half its HP's (SectorLists' word) */
+void terrain_sector_moved(uint32_t s, uint32_t anims);
+/* May the GPU draw sector s's HP (lp 0) or LP (1) as it is at game address
+ * `at` in lv's block (NULL: the level's own), its sphere's centre depth away?
+ * After its animations. reach: to its farthest vertex as it is now. */
+enum { TERRAIN_CLAIMED, TERRAIN_CLOSE, TERRAIN_CPU };
+int terrain_claim(TerrainPacket *p, const TerrainLevel *lv, uint32_t at, uint32_t s, int lp, int32_t depth,
+                  uint32_t *reach);
 /* The packet is filled in: its number for the list (native_draw.h OtSlots) */
 uint32_t terrain_frame_end(TerrainPacket *p);
 
+/* The presenter's side (#358). prepare: on the game thread, before the
+ * presenter's frame starts and before the logic draws: which mesh it may
+ * draw from, and what of the game's state it needs (on 0: none this frame;
+ * 2: the frame is only compared with the game's, and never drawn).
+ * The others are the presenter's, on its thread, as the game's. */
+void pres_terrain_prepare(const TerrainLevel *lv, uint32_t textures, int level, int tick, int on);
+TerrainPacket *pres_terrain_frame(int *claim);
+void pres_terrain_sector_moved(uint32_t s, uint32_t anims);
+int pres_terrain_claim(TerrainPacket *p, const TerrainLevel *lv, uint32_t at, uint32_t s, int lp, int32_t depth,
+                       uint32_t *reach);
+uint32_t pres_terrain_frame_end(TerrainPacket *p);
+
 /* The renderer's side. */
 
-/* Packet id, or NULL when it is too old to be there still */
-const TerrainPacket *terrain_packet(uint32_t id);
+/* Packet id, or NULL when it is too old to be there still. The renderer may
+ * write only what is its own in it. */
+TerrainPacket *terrain_packet(uint32_t id);
 /* The renderer has taken up mesh `serial` (state then says if it can draw
  * it), and keeps nothing of any older one: they can be freed. */
 void terrain_mesh_taken(TerrainLevelMesh *l, uint32_t serial, int state);
+
+/* The moved sectors' vertices. TERRAIN_POOLS buffers of one picture's most,
+ * filled one after the other, each from its start to its end: a vertex is
+ * written once in a filling, before the first draw that reads it, and a pool
+ * is filled again only when the last picture drawn from it is
+ * TERRAIN_FENCE swaps old. vitaGL's own per-frame memory comes round after 3 (its
+ * display queue holds the CPU no more than 2 ahead of the GPU). */
+enum { TERRAIN_POOLS = 4, TERRAIN_FENCE = 3 };
+typedef struct {
+  TerrainHpVertex *hp; /* its memory: the renderer's buffers on the Vita, */
+  TerrainLpVertex *lp; /* ... a copy of them elsewhere */
+  TerrainRun run[(TERRAIN_POOL_HP + TERRAIN_POOL_LP) / 3 + 1]; /* (a face has 3 vertices or more) */
+  uint32_t nhp, nlp, nrun; /* filled so far */
+  uint32_t gen;        /* 1 up a filling */
+  uint32_t used;       /* the swap count at its last picture */
+} TerrainPool;
+extern TerrainPool g_terrain_pool[TERRAIN_POOLS];
+/* Memory for those that have none yet; 0: there isn't any, and the mesh is
+ * refused */
+int terrain_pools(void);
+typedef struct {
+  /* these vertices have been written (the PC sends them to its buffer) */
+  void (*wrote)(int pool, int lp, uint32_t first, uint32_t count);
+  /* pool k is due and a picture on its way may still read it: other memory
+   * for it, or wait for the GPU */
+  void (*busy)(int pool);
+} TerrainPoolOps;
+/* The packet's moved sectors into the pools, those that aren't there yet;
+ * swaps: the pictures shown so far. The side's memory is free again. ops,
+ * and each of its members, may be NULL. */
+void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops);
+/* Are the packet's moved vertices still in their pool? (a log's replay) */
+int terrain_placed(const TerrainPacket *p);
+
 /* The packet's indices, class by class, into out (cap of them); 0 when they
- * don't fit. top: each class's highest index. */
-int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[TERRAIN_CLASSES],
-                    uint32_t top[TERRAIN_CLASSES]);
-/* lp[].mark brought up to the packet's marks; 1 if any changed */
+ * don't fit. cls[0], top[0]: those of the mesh's buffers; [1]: those of the
+ * packet's pool. top: each draw's highest index. */
+int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[2][TERRAIN_CLASSES],
+                    uint32_t top[2][TERRAIN_CLASSES]);
+/* The vertices those count from */
+static inline const TerrainHpVertex *terrain_hp(const TerrainPacket *p, int moved) {
+  return moved ? g_terrain_pool[p->pool].hp : p->mesh->m.hp;
+}
+static inline const TerrainLpVertex *terrain_lp(const TerrainPacket *p, int moved) {
+  return moved ? g_terrain_pool[p->pool].lp : p->mesh->m.lp;
+}
+/* lp[].mark brought up to the packet's marks; 1 if any changed. Before
+ * terrain_place, which gives the moved ones theirs. */
 int terrain_marks(const TerrainPacket *p);
 /* The two views, for a picture whose centre and half size are these (game
  * pixels; hh < 0: its first row is the bottom one). A vertex lands where the
  * renderers draw a CPU one with subpixel=1. */
 void terrain_views(const TerrainPacket *p, float cx, float cy, float hw, float hh, TerrainView *hp, TerrainView *lp);
-/* Texture `tile`'s place in the PS1 VRAM: its first texel in its page, the
- * page and the CLUT (words, lines); fmt 0 4-bit, 1 8-bit, 2 15-bit */
+
+/* A texture's place in the PS1 VRAM, from its record: its first texel in its
+ * page, the page and the CLUT (words, lines); fmt 0 4-bit, 1 8-bit, 2 15-bit */
 typedef struct {
   int u, v, px, py, fmt, cx, cy;
 } TerrainTile;
-TerrainTile terrain_tile(const TerrainLevelMesh *l, uint32_t tile);
-/* Texture `tile`'s 32x32 pixels from the PS1 VRAM (1024 words a row), as the
- * renderers' textures hold a 15-bit colour (8 * c, alpha 255); row_bytes from
- * one row of out to the next. */
-void terrain_tile_decode(const TerrainLevelMesh *l, uint32_t tile, const uint16_t *vram, uint8_t *out, size_t row_bytes);
-/* Does VRAM's rectangle hold pixels or colours of texture `tile`? */
-int terrain_tile_in(const TerrainLevelMesh *l, uint32_t tile, int x, int y, int w, int h);
+TerrainTile terrain_tile(const uint32_t rec[2]);
+/* Its 32x32 pixels from the PS1 VRAM (1024 words a row), as the renderers'
+ * textures hold a 15-bit colour (8 * c, alpha 255); row_bytes from one row of
+ * out to the next. */
+void terrain_tile_decode(const uint32_t rec[2], const uint16_t *vram, uint8_t *out, size_t row_bytes);
+/* Does VRAM's rectangle hold pixels or colours of the texture? */
+int terrain_tile_in(const uint32_t rec[2], int x, int y, int w, int h);
+
+/* Which of the mesh's textures the renderer has to decode again: those whose
+ * record in the packet is another than the last one's, and those the CPU
+ * wrote over. One for each renderer. */
+typedef struct {
+  uint32_t rec[TERRAIN_TILES][2];
+  uint32_t ver[TERRAIN_TILES]; /* 1 up each time its pixels may have changed */
+  uint8_t dirty[TERRAIN_TILES];
+  uint32_t n; /* textures; 0: no mesh */
+} TerrainTiles;
+void terrain_tiles_new(TerrainTiles *t, const TerrainLevelMesh *l); /* all of them */
+void terrain_tiles_vram(TerrainTiles *t, int x, int y, int w, int h);
+/* Brought up to the packet: how many are dirty (the caller clears each) */
+uint32_t terrain_tiles_packet(TerrainTiles *t, const TerrainPacket *p);
 
 /* The atlas: 16 x 8 tiles. */
 #define TERRAIN_ATLAS_W 512
 #define TERRAIN_ATLAS_H 256
 
-/* The log line's numbers since the last call; the game thread's and the
- * renderer's parts are each written by one thread. */
+/* The log lines' numbers since the last call, the game's frames' and the
+ * in-between ones' apart; the drawing side's and the renderer's parts are each
+ * written by one thread. */
 typedef struct {
-  /* the game thread's */
-  uint32_t builds, refused, frames, waited, hp_sectors, lp_sectors, whole, cpu_close, cpu_level, faces;
+  /* the drawing side's: the game thread's, or the presenter's */
+  uint32_t frames, waited, hp_sectors, lp_sectors, whole, cpu_close, cpu_level, cpu_room, faces;
+  uint32_t moved, decoded; /* moved sectors drawn; ... of which decoded for that frame */
   /* the renderer's */
-  uint32_t packets, lost, draws, indices, verts, verts_max, uploads, tiles, copies_max, index_max, draws_max;
+  uint32_t packets, draws, indices, verts, verts_max, tiles, copies_max, index_max, draws_max;
+  uint32_t sent, sent_bytes, sent_max; /* moved sectors put in a pool, with their bytes, and a picture's most */
+  uint32_t tile_bytes; /* the textures' that changed */
+  uint32_t fills, busy; /* pools begun, and those a picture on its way may still have read */
+  /* since the start */
+  uint32_t builds, refused, uploads, lost;
 } TerrainStats;
-extern TerrainStats g_terrain_stats;
+extern TerrainStats g_terrain_stats, g_pres_terrain_stats; /* (lost: both sides' in the first) */
+static inline TerrainStats *terrain_stats_of(const TerrainPacket *p) {
+  return p->id & TERRAIN_ID_PRES ? &g_pres_terrain_stats : &g_terrain_stats;
+}
 /* 1: the renderer places the CPU's vertices as finely as the GPU's (the
  * vertex cache, subpixel=1). Without it nothing is claimed: faces side by
  * side would leave gaps between them. */
 extern int g_terrain_exact;
-void terrain_stats_line(char *out, size_t len);
-/* one picture's: copies in bytes, Vita3K's by docs/terrain-gpu.md 5b */
-void terrain_stats_draw(uint32_t draws, uint32_t indices, uint32_t verts, uint32_t copies);
+/* pres 0: the game's frames' line, 1: the in-between ones' ("" when there
+ * were none) */
+void terrain_stats_line(int pres, char *out, size_t len);
+/* One picture's, as terrain_indices gave it: its draws, and what Vita3K
+ * copies for them (docs/terrain-gpu.md 5b). Returns the draws. */
+uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_CLASSES],
+                            uint32_t top[2][TERRAIN_CLASSES]);
 
 /* ---- the shader (GLSL ES 1.00; the C stage above, line for line) ----
  * No division, no mod(), no branch. u_cam: the camera, w the fade's end.
@@ -413,10 +544,12 @@ void terrain_uniforms(const TerrainView *v, int lp, float u[5][4]);
 
 /* The programs; 0: they don't build, and terrain_gpu=1 can't be on. */
 int terrain_gl_init(void);
-/* The Vita's: takes up the packet's mesh, before anything of the picture is
- * bound (the PC's terrain_gl_draw does it itself). 1: the bound target and
- * its state are gone (terrain_check=1's work). */
-int terrain_gl_take(const TerrainPacket *p);
+/* Takes up the packet: its mesh if it is another, and its moved sectors.
+ * Before the packet is kept for a log, and when the mesh is new between two
+ * pictures. swaps: the pictures shown so far. Returns what it changed. */
+enum { TERRAIN_GL_STATE = 1, /* buffers and textures bound */
+       TERRAIN_GL_TARGET = 2 /* the target too (terrain_check=1 on the Vita) */ };
+int terrain_gl_take(TerrainPacket *p, uint32_t swaps);
 extern int g_terrain_check;
 /* Draws the packet into the bound target, depth test and write already set.
  * vram: the CPU's. Returns 1 if it drew (or had nothing to), 0 if it can't. */

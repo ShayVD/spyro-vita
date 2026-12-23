@@ -89,6 +89,7 @@ static unsigned rnd(unsigned n) {
 static u32 *s_fp;
 static u32 s_id; /* a primitive's number in its list, in its g and b */
 TerrainStats g_terrain_stats;
+int g_psx_own_noted;
 
 /* a packet of one or two polygons; kind in the colour word's low byte */
 static u32 *prim(int kind, int semi) {

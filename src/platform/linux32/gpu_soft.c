@@ -488,32 +488,33 @@ static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, co
 
 void gpu_soft_depth(int on) { s_depth_on = on && s_depth; }
 
-void gpu_soft_terrain(const TerrainPacket *p) {
+static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_CLASSES],
+                        uint32_t top[2][TERRAIN_CLASSES]) {
   static uint16_t *idx;
   static uint32_t cap;
   const TerrainLevelMesh *const l = p->mesh;
-  TerrainRange cls[TERRAIN_CLASSES];
-  uint32_t top[TERRAIN_CLASSES], i;
+  uint32_t i;
   TerrainView hp, lp;
-  int k, y;
+  int d, y;
   if (!s_depth && !(s_depth = malloc(VW * VH * sizeof *s_depth)))
-    return;
+    return 0;
   if (cap < l->n.indices) {
     uint16_t *const n = realloc(idx, l->n.indices * sizeof *n);
     if (!n)
-      return;
+      return 0;
     idx = n, cap = l->n.indices;
   }
   if (!terrain_indices(p, idx, cap, cls, top))
-    return;
+    return 0;
   for (y = s_clip_y0; y <= s_clip_y1; y++)
     memset(s_depth + y * VW, 0, VW * sizeof *s_depth);
   s_depth_on = 1;
   /* clip x = VRAM x / 65536, y the same way down */
   terrain_views(p, -(float)s_ofs_x, -(float)s_ofs_y, 65536.0f, -65536.0f, &hp, &lp);
-  for (k = 0; k < TERRAIN_CLASSES; k++)
-    for (i = 0; i < cls[k].count; i += 3) {
-      const uint16_t *const t = idx + cls[k].first + i;
+  for (d = 0; d < 2 * TERRAIN_CLASSES; d++)
+    for (i = 0; i < cls[d / TERRAIN_CLASSES][d % TERRAIN_CLASSES].count; i += 3) {
+      const int moved = d / TERRAIN_CLASSES, k = d % TERRAIN_CLASSES;
+      const uint16_t *const t = idx + cls[moved][k].first + i;
       const int flat = k >= TERRAIN_HP_FLAT, sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
       TerrainVsOut o;
       SoftVert v[3];
@@ -521,9 +522,9 @@ void gpu_soft_terrain(const TerrainPacket *p) {
       int n;
       for (n = 0; n < 3; n++) {
         if (TERRAIN_CLASS_IS_LP(k))
-          terrain_vs_lp(&lp, &l->m.lp[t[n]], &o);
+          terrain_vs_lp(&lp, &terrain_lp(p, moved)[t[n]], &o);
         else
-          terrain_vs_hp(&hp, &l->m.hp[t[n]], &o);
+          terrain_vs_hp(&hp, &terrain_hp(p, moved)[t[n]], &o);
         if (o.keep != 1.0f || o.pos[3] < 1.0f)
           break;
         soft_vert(&o, flat, &v[n]);
@@ -531,35 +532,51 @@ void gpu_soft_terrain(const TerrainPacket *p) {
       if (n < 3)
         continue;
       if (!flat)
-        tile = terrain_tile(l, l->m.hp[t[0]].tile);
+        tile = terrain_tile(p->tex[terrain_hp(p, moved)[t[0]].tile]);
       soft_tri(&v[0], &v[1], &v[2], flat ? NULL : &tile, sides);
     }
+  return 1;
+}
+
+void gpu_soft_terrain(const TerrainPacket *p) {
+  TerrainRange cls[2][TERRAIN_CLASSES];
+  uint32_t top[2][TERRAIN_CLASSES];
+  (void)soft_terrain(p, cls, top);
 }
 
 #ifndef GR_SetupClipMode
 /* the headless host: it "has the mesh" as soon as it sees it */
 static void draw_terrain(const GrVertex *v) {
-  static uint32_t serial;
-  const TerrainPacket *const p = terrain_packet(PSX_TERRAIN_ID(v));
+  static uint32_t serial, lists;
+  TerrainPacket *const p = terrain_packet(PSX_TERRAIN_ID(v));
+  TerrainRange cls[2][TERRAIN_CLASSES];
+  uint32_t top[2][TERRAIN_CLASSES];
   if (!p) {
-    g_terrain_stats.lost++;
+    __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
     return;
   }
   if (p->serial != serial) {
     serial = p->serial;
-    terrain_mesh_taken(p->mesh, serial, TERRAIN_READY);
+    terrain_mesh_taken(p->mesh, serial, terrain_pools() ? TERRAIN_READY : TERRAIN_FAILED);
     g_terrain_stats.uploads++;
   }
   terrain_marks(p);
-  if (++g_terrain_stats.packets == 300) {
+  terrain_place(p, ++lists, NULL); /* (nothing reads a pool after its picture) */
+  terrain_stats_of(p)->packets++;
+  if (!(p->id & TERRAIN_ID_PRES) && g_terrain_stats.packets == 300) {
     char line[1024];
-    terrain_stats_line(line, sizeof line);
-    host_log("%s", line);
-    psx_vc_notes_line(line, sizeof line);
-    host_log("%s", line);
+    int pres;
+    for (pres = 0; pres < 2; pres++) {
+      terrain_stats_line(pres, line, sizeof line);
+      if (*line)
+        host_log("%s", line);
+      psx_vc_notes_line(pres, line, sizeof line);
+      if (*line)
+        host_log("%s", line);
+    }
   }
-  if (p->nhp + p->nlp)
-    gpu_soft_terrain(p);
+  if (p->nhp + p->nlp && soft_terrain(p, cls, top))
+    terrain_stats_draw(p, cls, top);
 }
 #endif
 

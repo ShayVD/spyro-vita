@@ -1,5 +1,6 @@
-/* terrain_gpu=1 on the Vita (#357, docs/terrain-gpu.md): the level's terrain
- * from two vertex buffers, one indexed draw per class. What to draw comes in
+/* terrain_gpu=1 on the Vita (#357, #358, docs/terrain-gpu.md): the level's
+ * terrain from two vertex buffers, and the sectors the game moves from pools
+ * of two more, one indexed draw per class of each. What to draw comes in
  * a packet (psx_terrain.h) from gpu_gl.c, which has the target bound and the
  * depth test and write on, and which forgets the GL state it knows of
  * afterwards. The PC's is src/platform/pc/terrain_gl.c; the shader is the
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <psp2/kernel/sysmem.h>
 #include <vitaGL.h>
 
 #include "../common/psx_terrain.h"
@@ -33,13 +35,27 @@ typedef struct {
   GLint u[5];
 } Prog;
 static Prog s_prog[PROGS];
-static GLuint s_vbo[2], s_atlas; /* 0 HP, 1 LP */
+static GLuint s_vbo[2]; /* 0 HP, 1 LP */
+static GLuint s_pool[TERRAIN_POOLS][2];
 static uint32_t s_serial;        /* the mesh in the buffers */
-static const TerrainLevelMesh *s_mesh; /* (it isn't freed before the next one is here) */
 static int s_failed;
-static uint16_t *s_idx; /* room for the level's indices */
-static uint8_t s_dirty[TERRAIN_TILES];
-static int s_any_dirty;
+static uint16_t *s_idx;   /* room for the level's indices */
+static uint32_t s_swaps;  /* pictures shown, at the last packet */
+static TerrainTiles s_tiles;
+/* The textures as the CPU has them, and four atlases to draw from in turn.
+ * An atlas is written only when the last picture drawn from it is
+ * TERRAIN_FENCE swaps old, and then only the tiles that changed since it was
+ * last written. */
+enum { ATLASES = 4, ATLAS_BYTES = TERRAIN_ATLAS_W * TERRAIN_ATLAS_H * 4 };
+static uint8_t *s_px;
+static struct {
+  GLuint tex;
+  uint8_t *mem; /* its texels, where the CPU writes them; NULL: whole uploads (atlas_cpu=0) */
+  SceUID wb;    /* in cached memory: its block, written back after each row */
+  uint32_t ver[TERRAIN_TILES], used;
+  int drawn;
+} s_atlas[ATLASES];
+static int s_at; /* the one drawn from now */
 
 static const char *const k_uniform[5] = {"u_cam", "u_rx", "u_ry", "u_rw", "u_lim"};
 static const char k_vs_hp[] = TERRAIN_VS_HP, k_vs_lp[] = TERRAIN_VS_LP;
@@ -69,78 +85,185 @@ static void upload_lp(const TerrainLevelMesh *l) {
   glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(l->n.lp_verts * sizeof *l->m.lp), l->m.lp, GL_STATIC_DRAW);
 }
 
+/* Is there room for this much? Asked for and given back: Vita3K says 0 is
+ * free whatever is (D69), and glBufferData copies to address 0 when it finds
+ * no room */
+static int room(size_t bytes) {
+  void *p = vglAlloc(bytes, VGL_MEM_VRAM);
+  if (!p)
+    p = vglAlloc(bytes, VGL_MEM_RAM);
+  if (p)
+    vglFree(p);
+  return p != NULL;
+}
+
+/* New memory for pool k's buffers. vitaGL keeps what they had until four more
+ * swaps have gone by. The pointers stay good until the next glBufferData;
+ * they are never given back (glUnmapBuffer would forget which frame last read
+ * the buffer, and free it under that frame). */
+static int pool_memory(int k) {
+  TerrainPool *const o = &g_terrain_pool[k];
+  glBindBuffer(GL_ARRAY_BUFFER, s_pool[k][0]);
+  glBufferData(GL_ARRAY_BUFFER, TERRAIN_POOL_HP * sizeof *o->hp, NULL, GL_STATIC_DRAW);
+  o->hp = glMapBufferRange(GL_ARRAY_BUFFER, 0, TERRAIN_POOL_HP * sizeof *o->hp, GL_MAP_WRITE_BIT);
+  glBindBuffer(GL_ARRAY_BUFFER, s_pool[k][1]);
+  glBufferData(GL_ARRAY_BUFFER, TERRAIN_POOL_LP * sizeof *o->lp, NULL, GL_STATIC_DRAW);
+  o->lp = glMapBufferRange(GL_ARRAY_BUFFER, 0, TERRAIN_POOL_LP * sizeof *o->lp, GL_MAP_WRITE_BIT);
+  return o->hp && o->lp;
+}
+
+static int s_touched; /* pool_busy used GL */
+/* A pool that comes round while a picture on its way may read it: other
+ * memory, or without room for that the picture is waited for */
+static void pool_busy(int k) {
+  s_touched = 1;
+  if (room(TERRAIN_POOL_HP * sizeof(TerrainHpVertex) + TERRAIN_POOL_LP * sizeof(TerrainLpVertex) + (64 << 10)))
+    pool_memory(k);
+  else
+    glFinish();
+}
+static const TerrainPoolOps k_pool_ops = {NULL, pool_busy};
+
+/* Where the CPU writes atlas k's texels (as gpu_gl.c's atlas_memory, D79), or
+ * NULL when they aren't plain RGBA8 rows */
+static void atlas_memory(int k) {
+  const SceGxmTexture *const t = vglGetGxmTexture(GL_TEXTURE_2D);
+  uint8_t *const mem = vglGetTexDataPointer(GL_TEXTURE_2D);
+  SceKernelMemBlockInfo info = {.size = sizeof info};
+  s_atlas[k].mem = NULL;
+  s_atlas[k].wb = 0;
+  if (!g_vita_opts.atlas_cpu || !t || !mem || sceGxmTextureGetFormat(t) != SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR ||
+      sceGxmTextureGetWidth(t) != TERRAIN_ATLAS_W || sceGxmTextureGetType(t) != SCE_GXM_TEXTURE_LINEAR)
+    return;
+  if (sceKernelGetMemBlockInfoByAddr(mem, &info) < 0 || (info.type & 0xF000) != 0x8000)
+    s_atlas[k].wb = sceKernelFindMemBlockByAddr(mem, 0);
+  if (s_atlas[k].wb >= 0)
+    s_atlas[k].mem = mem;
+}
+
+/* All of s_px into atlas k's texture, in fresh storage: draws on their way
+ * keep the old one (as gpu_gl.c's upload_vram) */
+static void atlas_whole(int k) {
+  glBindTexture(GL_TEXTURE_2D, s_atlas[k].tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, TERRAIN_ATLAS_W, TERRAIN_ATLAS_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_px);
+  atlas_memory(k);
+  memcpy(s_atlas[k].ver, s_tiles.ver, sizeof s_atlas[k].ver);
+}
+
+/* The pools and the atlases: once, with the first mesh, and kept */
+static int once(void) {
+  int k;
+  if (s_px)
+    return 1;
+  if (!(s_px = calloc(ATLAS_BYTES, 1)))
+    return 0;
+  glActiveTexture(GL_TEXTURE1);
+  for (k = 0; k < ATLASES; k++) {
+    glGenTextures(1, &s_atlas[k].tex);
+    glBindTexture(GL_TEXTURE_2D, s_atlas[k].tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (k == 0 || g_vita_opts.atlas_cpu) /* (whole uploads need the one) */
+      atlas_whole(k);
+  }
+  for (k = 0; k < TERRAIN_POOLS; k++) {
+    glGenBuffers(2, s_pool[k]);
+    if (!pool_memory(k))
+      return 0;
+  }
+  vita_log("gpu: terrain: %d pools of %u KB for moving sectors, %d texture atlases of %u KB, %s (#358)", TERRAIN_POOLS,
+           (unsigned)((TERRAIN_POOL_HP * sizeof(TerrainHpVertex) + TERRAIN_POOL_LP * sizeof(TerrainLpVertex)) >> 10),
+           s_atlas[0].mem ? ATLASES : 1, (unsigned)(ATLAS_BYTES >> 10),
+           s_atlas[0].mem ? "written tile by tile" : "whole uploads");
+  return 1;
+}
+
 /* The mesh into the buffers, in place of the one there. 0: no room, and what
  * was there is gone */
 static int upload(const TerrainLevelMesh *l) {
   const size_t hp = l->n.hp_verts * sizeof *l->m.hp, lp = l->n.lp_verts * sizeof *l->m.lp;
-  enum { SPARE = 4 << 20 }; /* left free: the targets', the atlas's and the frames' own */
-  void *room;
+  enum { SPARE = 4 << 20 }; /* left free: the targets' and the frames' own */
+  const size_t own = s_px ? 0
+                          : ATLASES * ATLAS_BYTES + TERRAIN_POOLS * (TERRAIN_POOL_HP * sizeof(TerrainHpVertex) +
+                                                                     TERRAIN_POOL_LP * sizeof(TerrainLpVertex));
+  int fits;
   if (s_vbo[0])
     glDeleteBuffers(2, s_vbo); /* freed with their level */
   s_vbo[0] = s_vbo[1] = 0;
   free(s_idx);
   s_idx = NULL;
-  /* asked for and given back: Vita3K says 0 is free whatever is (D69), and
-   * glBufferData copies to address 0 when it finds no room */
-  if (!(room = vglAlloc(hp + lp + SPARE, VGL_MEM_VRAM)))
-    room = vglAlloc(hp + lp + SPARE, VGL_MEM_RAM);
+  fits = room(hp + lp + own + SPARE);
   vita_log("gpu: terrain mesh %u: %u KB of vertices, %u of indices, %u textures; free: VRAM %u KB, RAM %u KB; %s (#357)",
            (unsigned)l->serial, (unsigned)((hp + lp) >> 10), (unsigned)(l->n.indices * 2 >> 10), (unsigned)l->tiles,
            (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10), (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10),
-           room ? "room" : "no room");
-  if (!room)
+           fits ? "room" : "no room");
+  if (!fits)
     return 0;
-  vglFree(room);
   if (!(s_idx = malloc(l->n.indices * sizeof *s_idx + 2)))
     return 0;
   while (glGetError() != GL_NO_ERROR)
     ;
-  if (!s_atlas) {
-    glGenTextures(1, &s_atlas);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, s_atlas);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  }
+  if (!once())
+    return 0;
   glGenBuffers(2, s_vbo);
   glBindBuffer(GL_ARRAY_BUFFER, s_vbo[0]);
   glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)hp, l->m.hp, GL_STATIC_DRAW);
   upload_lp(l);
-  memset(s_dirty, 1, l->tiles);
-  s_any_dirty = 1;
+  terrain_tiles_new(&s_tiles, l);
   g_terrain_stats.uploads++;
   return glGetError() == GL_NO_ERROR;
 }
 
-void terrain_gl_vram(int x, int y, int w, int h) {
-  uint32_t k;
-  for (k = 0; s_mesh && k < s_mesh->tiles; k++)
-    if (!s_dirty[k] && terrain_tile_in(s_mesh, k, x, y, w, h))
-      s_dirty[k] = 1, s_any_dirty = 1;
+void terrain_gl_vram(int x, int y, int w, int h) { terrain_tiles_vram(&s_tiles, x, y, w, h); }
+
+static uint32_t atlas_at(uint32_t tile, int row) {
+  return ((tile / 16 * 32 + (uint32_t)row) * TERRAIN_ATLAS_W + tile % 16 * 32) * 4;
 }
 
-/* The atlas, whole and in fresh storage when any texture changed: draws on
- * their way keep the old one (as gpu_gl.c's upload_vram). A level's textures
- * change when it loads; the few the game writes later are the CPU's. */
-static void tiles(const TerrainLevelMesh *l, const uint16_t *vram) {
-  static uint8_t *px;
+/* The packet's textures, bound. The ones that changed are decoded once, and
+ * go into the next atlas with whatever it missed. */
+static void tiles(const TerrainPacket *p, const uint16_t *vram) {
+  TerrainStats *const st = terrain_stats_of(p);
+  const uint32_t n = terrain_tiles_packet(&s_tiles, p);
   uint32_t k;
+  int y;
   glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, s_atlas);
-  if (!s_any_dirty)
-    return;
-  if (!px && !(px = calloc(TERRAIN_ATLAS_W * TERRAIN_ATLAS_H, 4)))
-    return;
-  for (k = 0; k < l->tiles; k++)
-    if (s_dirty[k]) {
-      terrain_tile_decode(l, k, vram, px + (k / 16 * 32 * TERRAIN_ATLAS_W + k % 16 * 32) * 4, TERRAIN_ATLAS_W * 4);
-      s_dirty[k] = 0;
-      g_terrain_stats.tiles++;
+  for (k = 0; n && k < s_tiles.n; k++)
+    if (s_tiles.dirty[k]) {
+      terrain_tile_decode(s_tiles.rec[k], vram, s_px + atlas_at(k, 0), TERRAIN_ATLAS_W * 4);
+      s_tiles.dirty[k] = 0;
+      st->tiles++;
     }
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, TERRAIN_ATLAS_W, TERRAIN_ATLAS_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-  s_any_dirty = 0;
+  if (n && !s_atlas[s_at].mem) {
+    atlas_whole(s_at);
+    st->tile_bytes += ATLAS_BYTES;
+  } else if (n) {
+    s_at = (s_at + 1) % ATLASES;
+    if (!s_atlas[s_at].mem || (s_atlas[s_at].drawn && s_swaps - s_atlas[s_at].used < TERRAIN_FENCE)) {
+      if (!room(ATLAS_BYTES + (64 << 10)))
+        glFinish();
+      atlas_whole(s_at);
+      st->busy++;
+      st->tile_bytes += ATLAS_BYTES;
+    }
+    for (k = 0; k < s_tiles.n; k++) {
+      if (s_atlas[s_at].ver[k] == s_tiles.ver[k])
+        continue;
+      s_atlas[s_at].ver[k] = s_tiles.ver[k];
+      for (y = 0; y < 32; y++) {
+        uint8_t *const to = s_atlas[s_at].mem + atlas_at(k, y);
+        memcpy(to, s_px + atlas_at(k, y), 32 * 4);
+        if (s_atlas[s_at].wb)
+          sceKernelSyncVMDomain(s_atlas[s_at].wb, to, 32 * 4);
+      }
+      st->tile_bytes += 32 * 32 * 4;
+    }
+  }
+  glBindTexture(GL_TEXTURE_2D, s_atlas[s_at].tex);
+  s_atlas[s_at].used = s_swaps;
+  s_atlas[s_at].drawn = 1;
 }
 
 static void use(const Prog *p, const TerrainView *v, int lp) {
@@ -154,9 +277,9 @@ static void use(const Prog *p, const TerrainView *v, int lp) {
 }
 
 /* the vertices' attributes, 0 to 5 (0 to 3 the LP's) */
-static void attribs(int lp) {
+static void attribs(GLuint vbo, int lp) {
   int i;
-  glBindBuffer(GL_ARRAY_BUFFER, s_vbo[lp]);
+  glBindBuffer(GL_ARRAY_BUFFER, vbo);
   for (i = 0; i < TERRAIN_ATTRIBS; i++)
     if (i < TERRAIN_LP_ATTRIBS || !lp)
       glEnableVertexAttribArray(i);
@@ -315,7 +438,7 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
       glUniform4f(enc, scale, 0, 0, 0);
       glClearColor(0, 0, 0, 0);
       glClear(GL_COLOR_BUFFER_BIT);
-      attribs(lp);
+      attribs(s_vbo[lp], lp);
       glBindBuffer(GL_ARRAY_BUFFER, places);
       glEnableVertexAttribArray(6);
       glVertexAttribPointer(6, 2, GL_FLOAT, GL_FALSE, 0, NULL);
@@ -375,69 +498,75 @@ out:
   free(at);
 }
 
-int terrain_gl_take(const TerrainPacket *p) {
+int terrain_gl_take(TerrainPacket *p, uint32_t swaps) {
   TerrainLevelMesh *const l = p->mesh;
   static uint32_t checked;
-  int fresh = 0;
+  int did = 0;
+  s_swaps = swaps;
   if (p->serial != s_serial) {
     s_serial = p->serial;
-    s_mesh = l;
     s_failed = !upload(l);
     if (s_failed)
       vita_log("gpu: terrain mesh %u: refused, the CPU draws this level's terrain (#357)", (unsigned)s_serial);
     terrain_mesh_taken(l, s_serial, s_failed ? TERRAIN_FAILED : TERRAIN_READY);
+    did = TERRAIN_GL_STATE;
   }
-  if (!s_failed && g_terrain_check && checked != s_serial && p->nhp + p->nlp) {
+  if (s_failed)
+    return did;
+  if (terrain_marks(p)) {
+    upload_lp(l);
+    did = TERRAIN_GL_STATE;
+  }
+  s_touched = 0;
+  terrain_place(p, swaps, &k_pool_ops);
+  if (s_touched)
+    did = TERRAIN_GL_STATE;
+  if (g_terrain_check && checked != s_serial && p->nhp + p->nlp) {
     TerrainView v[2];
     terrain_views(p, 256, 120, 256, -120, &v[0], &v[1]);
     check(p, v);
     checked = s_serial;
-    fresh = 1; /* the caller's target and state are gone */
+    did = TERRAIN_GL_STATE | TERRAIN_GL_TARGET;
   }
-  return fresh;
+  return did;
 }
 
 int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float hh, const uint16_t *vram) {
   const TerrainLevelMesh *const l = p->mesh;
-  TerrainRange cls[TERRAIN_CLASSES];
-  uint32_t top[TERRAIN_CLASSES], total, copies = 0, draws = 0, verts = 0, i;
+  TerrainRange cls[2][TERRAIN_CLASSES];
+  uint32_t top[2][TERRAIN_CLASSES];
   TerrainView v[2];
-  int k, at = -1;
+  int d;
+  GLuint at = 0;
   if (s_failed || p->serial != s_serial)
     return 0;
-  if (terrain_marks(p))
-    upload_lp(l);
-  tiles(l, vram);
-  g_terrain_stats.packets++;
+  tiles(p, vram);
+  terrain_stats_of(p)->packets++;
   if (!(p->nhp + p->nlp) || !terrain_indices(p, s_idx, l->n.indices, cls, top))
     goto done;
   terrain_views(p, cx, cy, hw, hh, &v[0], &v[1]);
-  for (i = 0; i < p->nhp; i++)
-    verts += l->m.sec[p->hp[i]].hp.count;
-  for (i = 0; i < p->nlp; i++)
-    verts += l->m.sec[p->lp[i]].lp.count;
-  total = cls[TERRAIN_CLASSES - 1].first + cls[TERRAIN_CLASSES - 1].count;
   glDisable(GL_BLEND);
   glFrontFace(hh < 0 ? GL_CCW : GL_CW); /* (a picture whose first row is the bottom one) */
   glCullFace(GL_BACK);
-  for (k = 0; k < TERRAIN_CLASSES; k++) {
-    const int lp = TERRAIN_CLASS_IS_LP(k), two_sided = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
-    if (!cls[k].count)
+  for (d = 0; d < 2 * TERRAIN_CLASSES; d++) {
+    const int moved = d / TERRAIN_CLASSES, k = d % TERRAIN_CLASSES, lp = TERRAIN_CLASS_IS_LP(k);
+    const int two_sided = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
+    const TerrainRange r = cls[moved][k];
+    const GLuint vbo = moved ? s_pool[p->pool][lp] : s_vbo[lp];
+    if (!r.count)
       continue;
     use(&s_prog[lp ? P_LP : k >= TERRAIN_HP_FLAT ? P_HP_FLAT : P_HP], &v[lp], lp);
-    if (at != lp)
-      attribs(lp);
-    at = lp;
+    if (at != vbo)
+      attribs(vbo, lp);
+    at = vbo;
     if (two_sided)
       glDisable(GL_CULL_FACE);
     else
       glEnable(GL_CULL_FACE);
-    glDrawElements(GL_TRIANGLES, (GLsizei)cls[k].count, GL_UNSIGNED_SHORT, s_idx + cls[k].first);
-    draws++;
-    copies += (top[k] + 1) * (uint32_t)(lp ? sizeof *l->m.lp * TERRAIN_LP_ATTRIBS : sizeof *l->m.hp * TERRAIN_ATTRIBS);
+    glDrawElements(GL_TRIANGLES, (GLsizei)r.count, GL_UNSIGNED_SHORT, s_idx + r.first);
   }
   glDisable(GL_CULL_FACE);
-  terrain_stats_draw(draws, total, verts, copies);
+  terrain_stats_draw(p, cls, top);
 done:
   glActiveTexture(GL_TEXTURE0);
   return 1;
