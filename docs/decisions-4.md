@@ -531,3 +531,18 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - The Vita program is byte-identical with and without the module, since nothing calls it.
   - Gate: host tests ok (74/74, 258 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-356-1`.
 - **Not shown:** no frame has been drawn from these buffers, and nothing is known about speed.
+
+### D326. The in-between frame's four wrong blends (#353, 2026-12-23, after D306)
+
+- **Why:** the first in-between frame after a portal looked the wrong way, line sparks stretched across the screen in dragon rescues, the credits' letters moved at 30 fps, and Town Square's bulls were seen from behind for a frame.
+- **Chosen:** rules that follow from the data, in `src/game/pres/pres_blend.h`, on the presenter's own copies. No in-between frame is dropped and no game state is written.
+  - After an undrawn update, blend from the angles of the camera's sphere. This also fixes the first frame after arriving in a level and after both ways home. The audit had blamed the sky's pitch (`D_80075910`); that was wrong.
+  - A line particle moves both ends, and only if it is the same spark: a dying spark's slot can be taken in the same tick.
+  - Letters blend by record. A turn of a quarter or more made with a new pose isn't blended. Both methods are OpenPete's (a352fbde, acf96909); no code copied.
+- **Not chosen:** leaving out the portal's in-between frame (the right angles are known); blending the transition sky's pitch as OpenPete 70ed6554 does (the frames sat less evenly between their neighbours; not looked into why).
+- **Checked:**
+  - Same answers, strict, interpolation off, 7/7 routes: 0 changed (the eighth, Si, is S without interpolation). `--pres-check` on D and D60: records identical; 2 shots of each differ, both sparks. Sweep 5/5.
+  - Vita3K 796/796 shots identical (they read back the game's own frame); with `gpu=0`, only in-between frames of N, X and E differ. The bulls' fix was seen on the macOS host only.
+  - Unit test `pres_blend` and four mutants. Gate: host tests ok (1,407 s), `noassets` ok.
+  - Run folder: `runtime/autopilot/runs/vita/issue-353-1`. Nothing ran on a Vita, and speed is unmeasured.
+- **Left:** the transition sky's pitch, the flame and the HUD counters' spin still move once a tick. Particle types other than lines 1 and 4 weren't checked for reused slots.

@@ -756,3 +756,16 @@ No game function replaced; `func_800258F0` (`src/game/env_hand.c`) stays the ren
 | Function | Method | Verified by | Known differences |
 |---|---|---|---|
 | `terrain_mesh_count`, `terrain_mesh_build`, `terrain_mesh_refill`, `terrain_view_set`, `terrain_vs_hp`, `terrain_vs_lp` (`src/platform/common/terrain_mesh.c`, `psx_terrain.h`, new; not called by the game yet) | The port's own, written from `env_hand.c`: sectors decoded into HP and LP vertex buffers and one index buffer; the GTE's transform, slot, band, fade and fog row as float arithmetic a shader can do, with a constant for the GTE's truncation. No OpenPete code used | `tests/terrain`: synthetic sectors (14,991 checks); all 35 levels from the user's disc (497,001 checks, counts equal to the design's); the real `func_800258F0` with 30 random cameras a level (158,210 HP and 191,765 LP faces); 12 mutants, all caught | Slot one off in 0.61% of HP and 2.51% of LP faces, never more; fog row differs in 0.06% of HP faces; 2 HP faces at the far limit not drawn; quads culled per half (346 HP, 481 LP); about 7% more LP faces, where the game drops them for the HP in front; the game's 1-unit y borrow at negative x not copied; semi-transparent and cut-up faces left to the CPU |
+
+## Four wrong blends in the in-between frames (2026-12-23, issue #353)
+
+No game function translated; rules in the 60 fps presenter, for bugs the OpenPete audit (#352) found.
+
+| Function | Method | Verified by | Known differences |
+|---|---|---|---|
+| `pres_sphere_angles` (`src/game/pres/pres_blend.h`, new), `camera_angles` (`src/game/present.c`) | The port's own. Restates `func_800342F8`'s angles from `m_Sphere`; used when the last update drew nothing (`g_StateSwitch`) and the camera is on its sphere (`func_80034204`) | `tests/pres` `pres_blend` (five traced switches), `pres_blend_mutant_1`; shots of entry, arrival and two ways home; Vita3K `gpu=0` | The transition sky's pitch (`D_80075910`) still moves once a tick |
+| `pres_line_same`, `pres_blend_line` (`pres_blend.h`), `blend_particles` (`present.c`) | The port's own, from how `particle_update.c` classes 65, 70-72, 77, 79 and 80 move a line | `pres_blend`, `pres_blend_mutant_2`; Lateef's rescue at 30 Hz, 60 Hz and by time | A spark in its first tick isn't blended |
+| `pres_blend_letter`, `port_present_letters`, `port_present_blend_letters`, the copy in `pres_snap_take` | The method (blend by record, not across its reuse) follows **OpenPete** (D306, MIT; notice in `THIRD_PARTY_NOTICES.md`): `games/spyro-1/spyro_interp_regions.c` at commit `a352fbde`. No code copied | `pres_blend`, `pres_blend_mutant_3`; the credits at 60 Hz and by time | A letter's first tick isn't blended |
+| `pres_reversal`, the moby loop of `blend_on` | The method (no blended turn in the tick of a new pose) follows **OpenPete** (D306, MIT): `games/common/renderer/moby.c` at commit `acf96909`. No code copied; the quarter-turn limit is the port's | `pres_blend`, `pres_blend_mutant_4`; Town Square's bull at 30 Hz and by time | The turn shows this tick's pose for that frame |
+
+`CreditsLetter` moved from `src/game/credits_hand.c` to `src/game/pres/credits_letter.h`, unchanged.
