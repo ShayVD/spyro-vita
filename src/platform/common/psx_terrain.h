@@ -351,7 +351,7 @@ void terrain_stats_draw(uint32_t draws, uint32_t indices, uint32_t verts, uint32
   "  float qfade = u_cam.w + a_far.w * 8192.0;\n"                              \
   "  float qn = clamp((qfade - dot(u_rw.xyz, qd)) * (1.0 / 4096.0), 0.0, 1.0);\n" \
   "  float qr = clamp((qz * 0.25 - qfade + 4096.0) * (1.0 / 4096.0), 0.0, 1.0);\n" \
-  "  qr = min(floor(qr * 16.0), 15.0) * (1.0 / 15.0);\n"                       \
+  "  qr = max(min(floor(qr * 16.0), 15.0) * 0.0625 - 0.03125, 0.0);\n"        \
   "  vec3 qc = a_far.xyz + (a_near.xyz - a_far.xyz) * qn;\n"                   \
   "  gl_Position = finish(qd, qslot, qkeep);\n"                                \
   TERRAIN_VS_HP_OUT                                                            \

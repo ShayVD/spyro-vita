@@ -345,8 +345,10 @@ static void check_stage(void) {
       }
       w = d < 0x1000 ? 1 : d > 0x2000 ? 0 : (float)(0x2000 - d) / 4096;
       CHECK(fabsf(o.rgb[0] * 255 - (61 + (1 - 61) * w)) < 0.01f, "stage: colour %g", o.rgb[0] * 255);
-      CHECK(fabsf(o.a[0] - o.rgb[0] * 255 / 128 * (15 - o.row) / 15) < 1e-5f &&
-                fabsf(o.b[0] - o.rgb[0] * 255 / 128 * o.row / 15 * v.fog) < 1e-5f, "stage: fog");
+      /* row k is (k - 1/2) / 16 of the way to level 16 (128 of 255) */
+      const float r = o.row > 0 ? (o.row * 2 - 1) / 32 : 0;
+      CHECK(fabsf(o.a[0] - o.rgb[0] * 255 / 128 * (1 - r)) < 1e-5f && fabsf(o.b[0] - o.rgb[0] * r) < 1e-5f,
+            "stage: fog");
     } else {
       CHECK(o.pos[0] == 2 && o.pos[1] == 2 && o.pos[2] == 2 && o.pos[3] == 1, "stage: a dropped vertex's place");
     }

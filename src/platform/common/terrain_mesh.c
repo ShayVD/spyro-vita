@@ -453,7 +453,7 @@ void terrain_view_set(TerrainView *v, const TerrainCamera *c) {
   v->lp_far = (float)(c->cull >> 7) + 0.125f;
   v->lp_near1 = (float)((c->lod1 >> 7) - 0x3F) - 0.125f;
   v->fade = (float)c->lod * 0.25f;
-  v->fog = 16.0f / 31.0f;
+  v->fog = 128.0f / 255.0f; /* the palettes' level 16, as terrain_tile_decode gives it */
   v->borrow = 1.0f;
 }
 
@@ -511,7 +511,11 @@ void terrain_vs_hp(const TerrainView *v, const TerrainHpVertex *in, TerrainVsOut
   /* the palette row: one for the face, over the last 0x4000 of zsum */
   r = clamp01((o->zsum * 0.25f - fade + 4096.0f) * (1.0f / 4096.0f));
   o->row = minf(floor_pos(r * 16.0f), 15.0f);
-  r = o->row * (1.0f / 15.0f);
+  /* What the row's palette holds of the fog: k / 16, each entry rounded
+   * towards the texture's own colour, half a row's worth on average (a dark
+   * or light texture would be 0.7 of a level off without it, #357) */
+  r = o->row * (1.0f / 16.0f) - (1.0f / 32.0f);
+  r = r > 0.0f ? r : 0.0f;
   for (a = 0; a < 3; a++) {
     const float n = (float)in->near_c[a] * UNORM, f = (float)in->far_c[a] * UNORM;
     o->rgb[a] = f + (n - f) * near_w;
