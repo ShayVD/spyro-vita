@@ -17,6 +17,7 @@
 #include "psx/types.h"
 #include "psx/libgte.h"
 #include "psx/libgpu.h"
+#include "credits_letter.h"
 
 /* whether this build has the presenter (not with the moved arena) */
 extern const int g_pres_built;
@@ -74,6 +75,9 @@ int (**pres_letters(void))(char *);
 int port_present_blend_to(void *camera, void *spyro, void *mobys, void *particles);
 /* and on the letterbox bars' height, which the draw steps itself (#335) */
 void port_present_blend_border(int *h, int on, int dt, int blend);
+/* the credits' letters (#353): copied to out, how many; and the blend on them */
+int port_present_letters(CreditsLetter *out);
+void port_present_blend_letters(CreditsLetter *l, int n);
 
 /* --pres-check (present.c): the presenter's frame against another drawn
  * from the same state, record for record: since D129 its frame from the

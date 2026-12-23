@@ -63,3 +63,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D323 #352 OpenPete audit (2026-12-22T14:39:46Z)
 - D324 #335 letterbox bars (2026-12-23T00:31:16Z)
 - D325 #356 GPU terrain buffers (2026-12-23T00:31:47Z; first claimed twice for #335 by mistake)
+- D326 #353 in-between blends (2026-12-23T02:31:16Z)

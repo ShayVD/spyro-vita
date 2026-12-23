@@ -25,6 +25,7 @@
 #include "psx_walk.h"
 #include "psx_libgpu.h"
 #include "psx_gpu.h" /* the GPU state (gpu_walk.c) */
+#include "pres/pres_blend.h" /* what has a place between two ticks (#353) */
 #if SPYRO_PRESENTER
 #include "pres/pres_draw.h" /* stage 7e-7g (D125, D126, D128): the presenter */
 #include "native_draw.h"    /* stage 7f (D126): g_nd_ranges_walk */
@@ -34,6 +35,7 @@
 #endif
 
 #include <assert.h> /* PsyCross headers use C11 static_assert */
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -741,6 +743,8 @@ static struct {
   MobyXf mobys[MAX_MOBYS];
   int have_particles;
   Particle particles[MAX_PARTICLES];
+  int nletters; /* the credits' letters (#353) */
+  CreditsLetter letters[LETTER_SLOTS];
   int border; /* the letterbox bars' height the last tick's draw left (#335) */
   int cut_t6; /* PAL at US timing: the cutscene's time at that tick, or -1 (D156) */
 } s_prev;
@@ -854,6 +858,40 @@ static int count_mobys_at(const Moby *mobys) {
 
 static int count_mobys(void) { return count_mobys_at(P32_GET(g_LevelMobys)); }
 
+/* The camera's angles as the last tick left them (#353): after an update that
+ * drew nothing (g_StateSwitch) and put the camera on its sphere, the
+ * sphere's, if they aren't (pres_blend.h) */
+static Vector3D16 camera_angles(void) {
+  Vector3D16 rot = g_Camera.m_Rotation;
+  Vector3D at;
+  if (!g_StateSwitch)
+    return rot;
+  func_80034204(&at); /* reads the sphere, writes only at */
+  if (at.x + g_Spyro.m_Position.x == g_Camera.m_Position.x && at.y + g_Spyro.m_Position.y == g_Camera.m_Position.y &&
+      at.z + g_Spyro.m_Position.z == g_Camera.m_Position.z) {
+    const int off[3] = {g_Camera.m_Sphere.m_Offset.azimuth, g_Camera.m_Sphere.m_Offset.elevation,
+                        g_Camera.m_Sphere.m_Offset.radius};
+    short r[3] = {rot.x, rot.y, rot.z};
+    if (pres_sphere_angles(r, g_Camera.m_Sphere.m_Coords.azimuth, g_Camera.m_Sphere.m_Coords.elevation, off))
+      rot.x = r[0], rot.y = r[1], rot.z = r[2];
+  }
+  return rot;
+}
+
+/* The credits' letters in use, copied to out (LETTER_SLOTS of them); 0 when
+ * there are none, or before the first part sets them up (#353) */
+extern P32F(CreditsLetter *) D_8007589C;
+extern int D_800756E4;
+int port_present_letters(CreditsLetter *out) {
+  const CreditsLetter *l = P32_GET(D_8007589C);
+  const int n = D_800756E4;
+  if (g_Gamestate != GS_Credits || g_CreditsStage < 0 || n <= 0 || n > LETTER_SLOTS ||
+      !in_arena(l, (uint32_t)n * sizeof *l))
+    return 0;
+  memcpy(out, l, (size_t)n * sizeof *l);
+  return n;
+}
+
 static long long s_t_update;
 
 void PortPresentBeforeUpdate(void) {
@@ -876,7 +914,7 @@ void PortPresentBeforeUpdate(void) {
   s_prev.level = g_LevelId;
   s_prev.border = D_800756C0;
   s_prev.cam_pos = g_Camera.m_Position;
-  s_prev.cam_rot = g_Camera.m_Rotation;
+  s_prev.cam_rot = camera_angles();
   s_prev.spyro_pos = g_Spyro.m_Position;
   for (i = 0; i < 3; i++) {
     s_prev.spyro_rot[i] = *spyro_rot(&g_Spyro, i);
@@ -891,6 +929,7 @@ void PortPresentBeforeUpdate(void) {
     s_prev.mobys[i].rot = m->m_Rotation;
     s_prev.mobys[i].track = moby_track(m);
   }
+  s_prev.nletters = port_present_letters(s_prev.letters);
   s_prev.have_particles = g_present.interp_anim &&
                           in_arena(P32_GET(g_Particles), sizeof s_prev.particles);
   if (s_prev.have_particles)
@@ -903,7 +942,7 @@ void PortPresentBeforeUpdate(void) {
  * game's own range). Jumps (teleports, respawns, camera cuts) are not
  * blended. */
 #define JUMP 0x2000
-static int back(int d) { return d * s_wn / s_wd; } /* d / 2 at 1/2 */
+static int back(int d) { return pres_back(d, s_wn, s_wd); } /* d / 2 at 1/2 */
 static int mid_i(int prev, int cur, int *ok) {
   int d = cur - prev;
   if (d > JUMP || d < -JUMP)
@@ -940,7 +979,9 @@ static void mid_rot8(Vector3D8 *cur, const Vector3D8 *prev) {
 
 /* Particles keep their slot for life (particle_alloc.s); a slot whose class
  * and render type match and whose timer moved on a little is the same
- * particle one tick later. A reused slot starts its timer again. */
+ * particle one tick later. A reused slot starts its timer again (not every
+ * line's: pres_line_same). */
+static_assert(offsetof(ParticleData, m_Line.m_End) == 6, "a line's ends are 6 shorts from m_Position");
 #define PARTICLE_JUMP 0x800
 static void blend_particles(Particle *parts) {
   int i, k;
@@ -953,6 +994,13 @@ static void blend_particles(Particle *parts) {
     if (c->m_Class != p->m_Class || c->m_RenderType != p->m_RenderType ||
         c->m_Timer < p->m_Timer || c->m_Timer - p->m_Timer > 16)
       continue;
+    if (pres_is_line(c->m_RenderType)) { /* both ends, or neither (pres_blend.h, #353) */
+      if (pres_line_same(cp, pp, c->m_Timer - p->m_Timer)) {
+        pres_blend_line(cp, pp, s_wn, s_wd);
+        g_present_stats.particles_blended++;
+      }
+      continue;
+    }
     for (k = 0; k < 3; k++) {
       d[k] = cp[k] - pp[k];
       if (d[k] > PARTICLE_JUMP || d[k] < -PARTICLE_JUMP)
@@ -1014,9 +1062,15 @@ static int blend_on(Camera *camera, Spyro *sp, Moby *mobys, Particle *parts) {
       continue;
     if (mid_vec(&m->m_Position, &p->pos, &m->m_Position)) {
       Track t = moby_track(m);
+      const int blended = mid_track(&t, &p->track, MOBY_FRAME);
+      if (pres_reversal(&p->rot.x, &m->m_Rotation.x, !blended || m->m_AnimationState.m_Animation != p->track.anim)) {
+        if (g_present.interp_anim) /* this tick's pose, so its turn too (pres_blend.h, #353) */
+          count_track(0);
+        continue;
+      }
       mid_rot8(&m->m_Rotation, &p->rot);
       if (g_present.interp_anim) {
-        count_track(mid_track(&t, &p->track, MOBY_FRAME));
+        count_track(blended);
         set_moby_track(m, &t);
       }
     }
@@ -1041,6 +1095,15 @@ int port_present_blend_to(void *camera, void *spyro, void *mobys, void *particle
  * presenter's copy, given the border's switch and the tick's vblanks */
 void port_present_blend_border(int *h, int on, int dt, int blend) {
   *h = present_border_from(*h, blend, s_time_frame, s_prev.border, on, dt, s_wn, s_wd);
+}
+
+/* The credits' letters, the presenter's copy (pres_blend.h, #353) */
+void port_present_blend_letters(CreditsLetter *l, int n) {
+  int i;
+  if (!g_present.interp_mobys)
+    return;
+  for (i = 0; i < n && i < s_prev.nletters; i++)
+    pres_blend_letter(&l[i], &s_prev.letters[i], s_wn, s_wd);
 }
 #endif
 

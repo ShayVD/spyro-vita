@@ -46,50 +46,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md"
       ],
       "started_at": "2026-12-22T14:45Z"
-    },
-    {
-      "issue": 356,
-      "attempt": 1,
-      "agent": "aedd25ec8936c496b",
-      "branch": "feat/356-gpu-terrain-step-2-decode-the-level-s",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-356",
-      "files": [
-        "src/platform/common/terrain_mesh.c",
-        "src/platform/common/psx_terrain.h",
-        "tests/terrain/",
-        "tests/CMakeLists.txt",
-        "CMakeLists.txt"
-      ],
-      "started_at": "2026-12-22T15:23Z",
-      "reported": true
-    },
-    {
-      "issue": 363,
-      "attempt": 1,
-      "agent": "af5d86b65782d5ee0",
-      "branch": "fix/363-the-pc-build-doesn-t-link-on-develop-g",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-363",
-      "files": [
-        "src/platform/pc/vblank.c"
-      ],
-      "started_at": "2026-12-22T22:27Z",
-      "reported": true
-    },
-    {
-      "issue": 353,
-      "attempt": 1,
-      "agent": "acfe5c4609af9bb53",
-      "branch": "fix/353-in-between-frames-portal-entry-s-wrong",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-353",
-      "files": [
-        "src/game/present.c",
-        "src/game/credits_hand.c",
-        "src/game/pres/",
-        "tests/pres/",
-        "docs/presentation.md",
-        "docs/openpete-audit.md"
-      ],
-      "started_at": "2026-12-23T00:32Z"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -983,3 +939,7 @@ continue.
 - 2026-12-23T00:13Z #363 reported (0aa0e09, reports/363-1.md): the PC links on macOS, Linux and Windows. Gate it after #335 merges, with develop merged in. #336: ctest 60 of 60, its other linux32 jobs queued. Follow-up to weigh: the local gate never links the PC build; the macOS one is native and takes under 10 min.
 - 2026-12-23T00:27Z #356 reported (1dbf7b6, reports/356-1.md): decoder and C vertex stage, all 35 levels, slot never more than one off. Gates one at a time, each after the last merge: #335 (running), #356, #363. #357 waits for #355's verdict; its brief takes 'What step 3 should know' from 356-1.md.
 - 2026-12-23T00:33Z merged #335 (D324; gate PASS, host tests 259 s at -j3 against 1,045 s serial). D325 is #356's (claimed twice by mistake: claim-decision prints the previous highest number too, read only its first line). Started #353. Gates: #356 then #363, back to back (no shared files).
+- 2026-12-23T00:49Z merged #356 (D325) and #363; both gates PASS (74/74, 59/59).
+- 2026-12-23T00:50Z started #354 stage 1 (search only, no code: is the hole reachable in play?); it doesn't need #340's verdict. The fix, if any, does.
+- 2026-12-23T03:32+01:00 #354 stage 1: YES, the missing land shows in normal play (Stone Hill hilltops, 2x and 4x; reports/354-1.md). Stage 2 (brief-354-2.md) goes after #355 and before #357. Filed #364 (sweep step 62 with fewer options; out of scope, held). #353 reported, diff reviewed, gate running. brief-357.md written.
+- 2026-12-23T03:31+01:00 merged #353 (D326; gate 59+ tests ok, 1,407 s). Filed the particle-slot check as its own issue (held, out of scope). Running: #336, #355.

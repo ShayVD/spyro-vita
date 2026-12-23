@@ -521,3 +521,28 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Unit test `pres_border` and its mutant. Gate: host tests ok (59/59, 259 s), `noassets` ok.
   - Run folder: `runtime/autopilot/runs/vita/issue-335-1`. Nothing ran on a Vita.
 - **Left:** on PAL (50 Hz ticks on a 60 Hz display) every fifth step holds and then moves two lines, because the height is a whole PS1 line; the cause wasn't tested.
+
+### D325. The GPU terrain's buffers hold whole faces in level coordinates, and the vertex stage exists in C first (#356, step 2 of #340's trial, 2026-12-23)
+
+- **Chosen:** Each face has its own vertices, carrying its centroid, because the centroid decides the slot, the depth band and the fog row. One draw per class then needs no per-sector constants. The buffers average 864 KB a level (worst 1,160 KB) plus 82 KB of indices, and u16 indices are enough in every level. The C stage (`terrain_vs_hp`, `terrain_vs_lp`) is the reference the shader must follow. Against `func_800258F0`'s integers the slot is never more than one off (HP 0.61%, LP 2.51% of faces), and the tests hold it there. The bands overlap by 4 units of zsum, so a face at the cut-up edge is drawn twice rather than missed. Semi-transparent faces, faces the game cuts up and malformed sectors stay with the CPU. Nothing calls the module until #357.
+- **Checked:**
+  - All 35 levels from the user's disc: 497,001 checks, 0 failed; counts equal to the design's. Synthetic sectors: 14,991 checks. 12 mutants, all caught.
+  - 30 random cameras a level against the real `func_800258F0`: 0 faces in a wrong place, colour or texture corner; 2 HP faces at the far limit not drawn. Not compared on recorded play.
+  - The Vita program is byte-identical with and without the module, since nothing calls it.
+  - Gate: host tests ok (74/74, 258 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-356-1`.
+- **Not shown:** no frame has been drawn from these buffers, and nothing is known about speed.
+
+### D326. The in-between frame's four wrong blends (#353, 2026-12-23, after D306)
+
+- **Why:** the first in-between frame after a portal looked the wrong way, line sparks stretched across the screen in dragon rescues, the credits' letters moved at 30 fps, and Town Square's bulls were seen from behind for a frame.
+- **Chosen:** rules that follow from the data, in `src/game/pres/pres_blend.h`, on the presenter's own copies. No in-between frame is dropped and no game state is written.
+  - After an undrawn update, blend from the angles of the camera's sphere. This also fixes the first frame after arriving in a level and after both ways home. The audit had blamed the sky's pitch (`D_80075910`); that was wrong.
+  - A line particle moves both ends, and only if it is the same spark: a dying spark's slot can be taken in the same tick.
+  - Letters blend by record. A turn of a quarter or more made with a new pose isn't blended. Both methods are OpenPete's (a352fbde, acf96909); no code copied.
+- **Not chosen:** leaving out the portal's in-between frame (the right angles are known); blending the transition sky's pitch as OpenPete 70ed6554 does (the frames sat less evenly between their neighbours; not looked into why).
+- **Checked:**
+  - Same answers, strict, interpolation off, 7/7 routes: 0 changed (the eighth, Si, is S without interpolation). `--pres-check` on D and D60: records identical; 2 shots of each differ, both sparks. Sweep 5/5.
+  - Vita3K 796/796 shots identical (they read back the game's own frame); with `gpu=0`, only in-between frames of N, X and E differ. The bulls' fix was seen on the macOS host only.
+  - Unit test `pres_blend` and four mutants. Gate: host tests ok (1,407 s), `noassets` ok.
+  - Run folder: `runtime/autopilot/runs/vita/issue-353-1`. Nothing ran on a Vita, and speed is unmeasured.
+- **Left:** the transition sky's pitch, the flame and the HUD counters' spin still move once a tick. Particle types other than lines 1 and 4 weren't checked for reused slots.
