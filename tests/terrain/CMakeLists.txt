@@ -26,8 +26,8 @@ add_test(NAME terrain_synth COMMAND test_terrain synth)
 add_test(NAME terrain_levels COMMAND test_terrain levels "${TERRAIN_WAD}")
 set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
 # 1 winding, 2 OT bias, 3 colour number, 4 centroid, 5 texture rotation,
-# 6 the bounds check
-foreach(m 1 2 3 4 5 6)
+# 6 the bounds check, 8 marks that come after the mesh (#357)
+foreach(m 1 2 3 4 5 6 8)
   add_test(NAME terrain_synth_mutant${m} COMMAND test_terrain synth -m ${m})
 endforeach()
 spyro_mutant_test(terrain_synth_mutant1 "terrain FAIL: winding: .*terrain synth: [0-9]+ checks, [1-9]")
@@ -36,6 +36,7 @@ spyro_mutant_test(terrain_synth_mutant3 "terrain FAIL: [a-z]*: corner . colour .
 spyro_mutant_test(terrain_synth_mutant4 "terrain FAIL: triangle, rotation .: corner . centroid .*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant5 "terrain FAIL: triangle, rotation .: corner . texture place .*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant6 "terrain FAIL: bounds: read past the end of the block")
+spyro_mutant_test(terrain_synth_mutant8 "terrain FAIL: marks: finished after the mesh, not taken.*terrain synth: [0-9]+ checks, [1-9]")
 
 # As tests/m2c_diff: the game's libraries, which refer to each other
 add_executable(test_terrain_env test_terrain_env.c "${TERRAIN_C}")

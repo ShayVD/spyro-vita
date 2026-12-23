@@ -1,6 +1,7 @@
 /* The level's terrain as GPU buffers, and the vertex stage in C (#356; step 2
- * of the GPU terrain trial, docs/terrain-gpu.md). Nothing in the game calls
- * this yet.
+ * of the GPU terrain trial, docs/terrain-gpu.md); below them what
+ * terrain_gpu=1 draws a frame with (#357, step 3): the level's buffers, the
+ * frame's claim, the shader's text and the two renderers' interface.
  *
  * A level's sectors, as func_800258F0 (src/game/env_hand.c) reads them,
  * become two vertex buffers (high-poly, HP; low-poly, LP) and one index
@@ -61,7 +62,9 @@ typedef struct {
   int16_t centre[3];
   uint8_t near_bias;  /* the face's own shift of the LP's near limit, in
                          eights of a slot's depth (0..31) */
-  uint8_t pad;
+  uint8_t mark;       /* 0, or 255: no HP lies over it, so it keeps the near
+                         limit of the game's own distance (#354,
+                         terrain_fill.h). 0 from the decoder. */
 } TerrainLpVertex;
 
 /* The draws: one program and one cull setting each. */
@@ -146,18 +149,26 @@ typedef struct {
   float ofx, ofy, h;    /* SetGeomOffset, SetGeomScreen: 256, 120, 341 */
   float cx, cy, hw, hh; /* the picture's centre and half size, game pixels */
   int32_t lod, cull;    /* m_LodDistance, m_CullingDistance */
+  int32_t lod1;         /* m_LodDistance as the game has it, when lod is a
+                           longer one; else the same */
 } TerrainCamera;
 
 /* The shader's constants. */
 typedef struct {
   float cam[3];
   float rx[3], ry[3], rw[3]; /* clip x, y and w from position - cam */
-  float key_mul, key_add;    /* depth = slot * key_mul + key_add; the default
-                                puts slots 0..2047 over -1..1 */
+  float key_mul, key_add;    /* depth = s * key_mul + key_add, from the slot
+                                squeezed (terrain_mesh.c finish) */
   float hp_near, hp_far;     /* the bands drawn, on zsum: near <= z < far */
   float lp_near, lp_far;     /* ... in slots */
+  float lp_near1;            /* the near limit of the marked faces (lod1) */
   float fade;                /* view z where the fade reaches its far end */
   float fog;                 /* the colour every fog palette ends in, 0..1 */
+  float borrow;              /* the game packs a vertex as x + (y << 16), so a
+                                negative x takes one unit from y: how much a
+                                unit is here (HP 1, LP 4). Without it a GPU
+                                face's edge lies up to 0.2 PS1 pixels off its
+                                CPU neighbour's. */
 } TerrainView;
 
 void terrain_view_set(TerrainView *v, const TerrainCamera *c);
@@ -183,5 +194,247 @@ void terrain_vs_lp(const TerrainView *v, const TerrainLpVertex *in, TerrainVsOut
  * edge is drawn twice, never missed. */
 #define TERRAIN_CUT 0x2000
 #define TERRAIN_BAND_SLACK 4
+
+
+/* The depth is terrain_gpu=3's key (psx_gpu.h): 1 - key / 65536, with key =
+ * 2 * (TERRAIN_KEY_SLOT0 - slot) for whatever is in the slot. A face here
+ * goes up to TERRAIN_KEY_IN of a key farther with its place inside its slot,
+ * so terrain of one slot is ordered by its depth; it stays nearer than what
+ * went into the slot before the terrain (a whole key farther), and farther
+ * than all the rest of its slot. */
+#define TERRAIN_KEY_SLOT0 2050
+#define TERRAIN_KEY_IN 0.75f
+
+/* ---- terrain_gpu=1 (#357, step 3) ---- */
+
+/* The game thread builds a level's mesh from its data and claims sectors for
+ * the GPU each frame (env_hand.c). What the renderer needs goes to it in a
+ * packet, in the list's walk as a split of its own (psx_gpu.h
+ * PSX_TERRAIN_TEXTURE). Nothing is claimed until the renderer has the mesh
+ * in its buffers, and a sector whose data changes after the build stays with
+ * the CPU for the rest of the level. */
+
+enum { TERRAIN_SECTORS = 255, TERRAIN_TILES = 128 };
+
+typedef struct {
+  uint32_t serial; /* 1 up, a new one each build; 0: nothing built */
+  TerrainCounts n;
+  TerrainMesh m;        /* lp[].mark is the renderer's to write */
+  uint8_t *lp_face;     /* per LP vertex, its face's number in its sector */
+  uint32_t tex[TERRAIN_TILES][4]; /* each texture's record: uv | CLUT, uv | page, fogged and not */
+  uint32_t tiles;
+  uint32_t sum[TERRAIN_SECTORS];  /* of each sector's data */
+  uint16_t reach[TERRAIN_SECTORS]; /* from the sphere's centre to the farthest vertex, LP units */
+  uint8_t cpu[TERRAIN_SECTORS];   /* 1: the CPU's for the rest of the level */
+  uint8_t tile_cpu[TERRAIN_TILES]; /* 1: so are the sectors that use it */
+  size_t bytes;                   /* all of the arrays */
+  int state;          /* TERRAIN_WAITING, _READY, _FAILED: the renderer writes it */
+  const void *marks;  /* the renderer's: the marks its buffer has */
+} TerrainLevelMesh;
+enum { TERRAIN_WAITING, TERRAIN_READY, TERRAIN_FAILED };
+
+/* A frame's claim. The sectors are in the order the game lists them. */
+typedef struct {
+  uint32_t id;     /* 1 up, 24 bits */
+  uint32_t serial; /* its mesh's */
+  TerrainLevelMesh *mesh;
+  TerrainCamera cam; /* the HP's; cx, cy, hw, hh are the renderer's to set */
+  float lp_pos[3];   /* the LP's coarser camera */
+  const void *fill;  /* TerrainFill, or NULL: no marked faces this frame */
+  uint32_t nhp, nlp;
+  uint8_t hp[TERRAIN_SECTORS], lp[TERRAIN_SECTORS]; /* sector numbers */
+  uint8_t lp_only[TERRAIN_SECTORS]; /* 1: only that LP's marked faces */
+} TerrainPacket;
+
+/* The game thread's side. */
+
+/* This draw's packet, to be filled in, or NULL: all of the terrain is the
+ * CPU's. *claim: 0 when the packet only takes the mesh to the renderer.
+ * textures: the game address of the texture records (m_LQTexturePointer).
+ * tick: g_GameTick, which starts again with each level. Reads the level's
+ * data, so it goes before the frame's animations. */
+TerrainPacket *terrain_frame(const TerrainLevel *lv, uint32_t textures, int level, int tick, int *claim);
+/* Sector s has changed or is about to: the CPU's from now on. */
+void terrain_sector_cpu(uint32_t s);
+/* The packet is filled in: its number for the list (native_draw.h OtSlots) */
+uint32_t terrain_frame_end(TerrainPacket *p);
+
+/* The renderer's side. */
+
+/* Packet id, or NULL when it is too old to be there still */
+const TerrainPacket *terrain_packet(uint32_t id);
+/* The renderer has taken up mesh `serial` (state then says if it can draw
+ * it), and keeps nothing of any older one: they can be freed. */
+void terrain_mesh_taken(TerrainLevelMesh *l, uint32_t serial, int state);
+/* The packet's indices, class by class, into out (cap of them); 0 when they
+ * don't fit. top: each class's highest index. */
+int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[TERRAIN_CLASSES],
+                    uint32_t top[TERRAIN_CLASSES]);
+/* lp[].mark brought up to the packet's marks; 1 if any changed */
+int terrain_marks(const TerrainPacket *p);
+/* The two views, for a picture whose centre and half size are these (game
+ * pixels; hh < 0: its first row is the bottom one). A vertex lands where the
+ * renderers draw a CPU one with subpixel=1. */
+void terrain_views(const TerrainPacket *p, float cx, float cy, float hw, float hh, TerrainView *hp, TerrainView *lp);
+/* Texture `tile`'s place in the PS1 VRAM: its first texel in its page, the
+ * page and the CLUT (words, lines); fmt 0 4-bit, 1 8-bit, 2 15-bit */
+typedef struct {
+  int u, v, px, py, fmt, cx, cy;
+} TerrainTile;
+TerrainTile terrain_tile(const TerrainLevelMesh *l, uint32_t tile);
+/* Texture `tile`'s 32x32 pixels from the PS1 VRAM (1024 words a row), as the
+ * renderers' textures hold a 15-bit colour (8 * c, alpha 255); row_bytes from
+ * one row of out to the next. */
+void terrain_tile_decode(const TerrainLevelMesh *l, uint32_t tile, const uint16_t *vram, uint8_t *out, size_t row_bytes);
+/* Does VRAM's rectangle hold pixels or colours of texture `tile`? */
+int terrain_tile_in(const TerrainLevelMesh *l, uint32_t tile, int x, int y, int w, int h);
+
+/* The atlas: 16 x 8 tiles. */
+#define TERRAIN_ATLAS_W 512
+#define TERRAIN_ATLAS_H 256
+
+/* The log line's numbers since the last call; the game thread's and the
+ * renderer's parts are each written by one thread. */
+typedef struct {
+  /* the game thread's */
+  uint32_t builds, refused, frames, waited, hp_sectors, lp_sectors, whole, cpu_close, cpu_level, faces;
+  /* the renderer's */
+  uint32_t packets, lost, draws, indices, verts, verts_max, uploads, tiles, copies_max, index_max, draws_max;
+} TerrainStats;
+extern TerrainStats g_terrain_stats;
+/* 1: the renderer places the CPU's vertices as finely as the GPU's (the
+ * vertex cache, subpixel=1). Without it nothing is claimed: faces side by
+ * side would leave gaps between them. */
+extern int g_terrain_exact;
+void terrain_stats_line(char *out, size_t len);
+/* one picture's: copies in bytes, Vita3K's by docs/terrain-gpu.md 5b */
+void terrain_stats_draw(uint32_t draws, uint32_t indices, uint32_t verts, uint32_t copies);
+
+/* ---- the shader (GLSL ES 1.00; the C stage above, line for line) ----
+ * No division, no mod(), no branch. u_cam: the camera, w the fade's end.
+ * u_rx, u_ry, u_rw: the clip rows, w key_mul, key_add, fog. u_lim: HP near
+ * and far, or LP near, far and the marked faces' near; w the borrow. */
+#define TERRAIN_VS_PLACE                                                       \
+  "attribute vec3 a_pos;\n"                                                    \
+  "attribute vec3 a_centre;\n"                                                 \
+  "uniform vec4 u_cam;\n"                                                      \
+  "uniform vec4 u_rx;\n"                                                       \
+  "uniform vec4 u_ry;\n"                                                       \
+  "uniform vec4 u_rw;\n"                                                       \
+  "uniform vec4 u_lim;\n"                                                      \
+  "vec4 finish(vec3 qd, float qs, float qkeep) {\n"                            \
+  "  float qin = max(qs, 0.0);\n"                                              \
+  "  float qk = min((qin - 0.625 * (qin - floor(qin))) * u_rx.w + u_ry.w, 65535.0 * (1.0 / 65536.0));\n" \
+  "  float qw = dot(u_rw.xyz, qd);\n"                                          \
+  "  vec4 qp = vec4(dot(u_rx.xyz, qd), dot(u_ry.xyz, qd), qk * qw, qw);\n"     \
+  "  return qp * qkeep + vec4(2.0, 2.0, 2.0, 1.0) * (1.0 - qkeep);\n"          \
+  "}\n"
+
+/* a_near: near colour, OT bias. a_far: far colour, no fade. a_tile: the
+ * texture, never cut. a_uv: the corner. */
+#define TERRAIN_VS_HP                                                          \
+  TERRAIN_VS_PLACE                                                             \
+  "attribute vec4 a_near;\n"                                                   \
+  "attribute vec4 a_far;\n"                                                    \
+  "attribute vec2 a_tile;\n"                                                   \
+  "attribute vec2 a_uv;\n"                                                     \
+  "varying vec2 v_uv;\n"                                                       \
+  "varying vec3 v_a;\n"                                                        \
+  "varying vec3 v_b;\n"                                                        \
+  "void main() {\n"                                                            \
+  "  vec3 qd = a_pos - u_cam.xyz;\n"                                           \
+  "  qd.z += step(0.5, qd.y) * u_lim.w;\n"                                    \
+  "  float qz = dot(u_rw.xyz, a_pos + a_centre - u_cam.xyz) * 4.0 - 2.0;\n"    \
+  "  float qslot = qz * (1.0 / 128.0) + floor(a_near.w * 255.0 + 0.5);\n"      \
+  "  float qcut = 1.0 - a_tile.y * (1.0 / 255.0);\n"                           \
+  "  float qkeep = step(u_lim.x * qcut, qz) * (1.0 - step(u_lim.y, qz));\n"    \
+  "  float qfade = u_cam.w + a_far.w * 8192.0;\n"                              \
+  "  float qn = clamp((qfade - dot(u_rw.xyz, qd)) * (1.0 / 4096.0), 0.0, 1.0);\n" \
+  "  float qr = clamp((qz * 0.25 - qfade + 4096.0) * (1.0 / 4096.0), 0.0, 1.0);\n" \
+  "  qr = max(min(floor(qr * 16.0), 15.0) * 0.0625 - 0.03125, 0.0);\n"        \
+  "  vec3 qc = a_far.xyz + (a_near.xyz - a_far.xyz) * qn;\n"                   \
+  "  gl_Position = finish(qd, qslot, qkeep);\n"                                \
+  TERRAIN_VS_HP_OUT                                                            \
+  "}\n"
+
+#define TERRAIN_VS_HP_OUT                                                      \
+  "#ifdef FLAT\n"                                                              \
+  "  v_uv = vec2(0.0, 0.0);\n"                                                 \
+  "  v_a = qc;\n"                                                              \
+  "  v_b = vec3(0.0, 0.0, 0.0);\n"                                             \
+  "#else\n"                                                                    \
+  "  float qty = floor(a_tile.x * 0.0625 + 0.001);\n"                          \
+  "  vec2 qt = vec2(a_tile.x - qty * 16.0, qty);\n"                            \
+  "  v_uv = (qt * 32.0 + a_uv + 0.002) * vec2(1.0 / 512.0, 1.0 / 256.0);\n"    \
+  "  v_a = qc * (255.0 / 128.0) * (1.0 - qr);\n"                               \
+  "  v_b = qc * (255.0 / 128.0) * qr * u_rw.w;\n"                              \
+  "#endif\n"
+
+/* a_near: colour, OT bias. a_tile: the near limit's shift, marked. */
+#define TERRAIN_VS_LP                                                          \
+  TERRAIN_VS_PLACE                                                             \
+  "attribute vec4 a_near;\n"                                                   \
+  "attribute vec2 a_tile;\n"                                                   \
+  "varying vec3 v_a;\n"                                                        \
+  "void main() {\n"                                                            \
+  "  vec3 qd = a_pos - u_cam.xyz;\n"                                           \
+  "  qd.z += step(0.5, qd.y) * u_lim.w;\n"                                    \
+  "  float qs = (dot(u_rw.xyz, a_pos + a_centre - u_cam.xyz) * 4.0 - 8.0) * (1.0 / 128.0);\n" \
+  "  float qnear = u_lim.x + (u_lim.z - u_lim.x) * (a_tile.y * (1.0 / 255.0));\n" \
+  "  float qkeep = step(qnear, qs + a_tile.x * 8.0) * (1.0 - step(u_lim.y, qs));\n" \
+  "  v_a = a_near.xyz;\n"                                                      \
+  "  gl_Position = finish(qd, qs + floor(a_near.w * 255.0 + 0.5) * 8.0 + 64.0, qkeep);\n" \
+  "}\n"
+
+#define TERRAIN_FS_TEX                                                         \
+  "varying vec2 v_uv;\n"                                                       \
+  "varying vec3 v_a;\n"                                                        \
+  "varying vec3 v_b;\n"                                                        \
+  "uniform sampler2D s_tex;\n"                                                 \
+  "void main() {\n"                                                            \
+  "  gl_FragColor = vec4(texture2D(s_tex, v_uv).xyz * v_a + v_b, 1.0);\n"      \
+  "}\n"
+#define TERRAIN_FS_FLAT                                                        \
+  "varying vec3 v_a;\n"                                                        \
+  "void main() {\n"                                                            \
+  "  gl_FragColor = vec4(v_a, 1.0);\n"                                         \
+  "}\n"
+
+/* The attributes, in the order of their locations: what terrain_gl.c points
+ * at the buffers' starts. LP has no a_far and no a_uv. */
+enum { TERRAIN_A_POS, TERRAIN_A_CENTRE, TERRAIN_A_NEAR, TERRAIN_A_TILE, TERRAIN_A_FAR, TERRAIN_A_UV, TERRAIN_ATTRIBS };
+#define TERRAIN_LP_ATTRIBS 4
+
+/* The stage's constants as the shader's five vec4s: u_cam, u_rx, u_ry, u_rw,
+ * u_lim */
+void terrain_uniforms(const TerrainView *v, int lp, float u[5][4]);
+
+/* ---- the renderers (vita/terrain_gl.c, pc/terrain_gl.c) ---- */
+
+/* The programs; 0: they don't build, and terrain_gpu=1 can't be on. */
+int terrain_gl_init(void);
+/* The Vita's: takes up the packet's mesh, before anything of the picture is
+ * bound (the PC's terrain_gl_draw does it itself). 1: the bound target and
+ * its state are gone (terrain_check=1's work). */
+int terrain_gl_take(const TerrainPacket *p);
+extern int g_terrain_check;
+/* Draws the packet into the bound target, depth test and write already set.
+ * vram: the CPU's. Returns 1 if it drew (or had nothing to), 0 if it can't. */
+int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float hh, const uint16_t *vram);
+/* The CPU wrote this rectangle of VRAM. */
+void terrain_gl_vram(int x, int y, int w, int h);
+/* The mesh in its buffers, 0 none: a log's packet of another can't be
+ * replayed any more. */
+uint32_t terrain_gl_serial(void);
+
+/* ---- the software rasterizer (linux32/gpu_soft.c) ---- */
+
+/* The packet through the C stage above into the rasterizer's VRAM, at the
+ * split's draw offset and inside its clip (GR_SetupClipMode). The triangles
+ * after it are held to its depths until the next GR_UpdateVertexBuffer;
+ * gpu_soft_depth(1) takes them up again. For the headless host, and for the
+ * renderers' replay of their draws. */
+void gpu_soft_terrain(const TerrainPacket *p);
+void gpu_soft_depth(int on);
 
 #endif

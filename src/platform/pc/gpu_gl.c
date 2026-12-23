@@ -41,6 +41,7 @@
 #include "pc.h"
 #include "host.h"
 #include "pc_gl.h"
+#include "../common/psx_terrain.h"
 
 #include "encore/platform.h"
 
@@ -77,7 +78,7 @@ typedef struct { /* the walk's PsxGpuSplit starts like this (psx_gpu.h, gpu_soft
 /* What has been drawn into a target since its log began (when it was made,
  * or last cleared whole). Replayed through the software rasterizer, it gives
  * s_vram the target's pixels as the PS1 (and gpu=0) would have drawn them. */
-enum { LOG_DRAW, LOG_COPY, LOG_CLEAR };
+enum { LOG_DRAW, LOG_COPY, LOG_CLEAR, LOG_TERRAIN /* terrain_gpu=1's: a TerrainPacket */ };
 typedef struct {
   int kind;
   SplitHead head;   /* LOG_DRAW: the split's environments */
@@ -88,6 +89,7 @@ typedef struct {
   int x, y, w, h;   /* LOG_COPY, LOG_CLEAR: VRAM rect */
   uint16_t color;   /* LOG_CLEAR */
   int n;            /* LOG_DRAW: vertices */
+  unsigned part;    /* LOG_DRAW, LOG_TERRAIN: those of one part share a depth */
   size_t off;       /* LOG_DRAW, LOG_COPY: into data */
 } LogEntry;
 #define LOG_MAX_DATA (8 << 20)
@@ -134,7 +136,7 @@ typedef struct {
 static Pending s_pending[MAX_PENDING];
 static int s_npending;
 
-enum { P_UNTEX, P_T4, P_T8, P_T16, P_VRAM15, P_TEX, P_COUNT };
+enum { P_UNTEX, P_T4, P_T8, P_T16, P_VRAM15, P_TEX, P_COUNT, P_TERRAIN /* terrain_gl.c's */ };
 typedef struct {
   GLuint prog;
   GLint xf, semi, vram, tex;
@@ -148,7 +150,7 @@ static int s_down_w, s_down_h;
 static Target *s_cur;
 static int s_org_x, s_org_y;
 static int s_clip_x0, s_clip_y0, s_clip_x1, s_clip_y1; /* VRAM, exclusive end */
-static int s_texmode = P_UNTEX; /* P_UNTEX..P_T16, or -1: not drawn */
+static int s_texmode = P_UNTEX; /* P_UNTEX..P_T16, P_TERRAIN, or -1: not drawn */
 static BlendMode s_blend;
 static GLuint s_bound_fbo = (GLuint)-1;
 static unsigned s_use;
@@ -420,6 +422,10 @@ static int link(Prog *p, const char *const *vs, int nvs, const char *const *fs, 
   return 0;
 }
 
+unsigned pc_gl_compile(unsigned type, const char *const *src, int n, const char *what) { /* terrain_gl.c */
+  return compile(type, src, n, what);
+}
+
 static int build_programs(void) {
   static const char *const fmt_def[3] = {"#define FMT 0\n", "#define FMT 1\n", "#define FMT 2\n"};
   const char *qvs[1] = {k_vs_quad};
@@ -659,9 +665,14 @@ static LogEntry *log_add(Target *t, int kind, size_t bytes) {
 static int replay(Target *t) {
   const TargetLog *l = &t->log;
   uint16_t *sv = soft_host_vram();
+  unsigned part = 0;
   int i, k;
   if (!l->ok)
     return -1;
+  for (k = 0; k < l->nents; k++) /* a level's terrain whose buffers are gone */
+    if (l->ents[k].kind == LOG_TERRAIN &&
+        ((const TerrainPacket *)(l->data + l->ents[k].off))->serial != terrain_gl_serial())
+      return -1;
   memcpy(sv, s_vram, sizeof s_vram);
   for (i = 0; i < t->h; i++)
     if (l->solid)
@@ -676,7 +687,13 @@ static int replay(Target *t) {
       soft_GR_SetTexture(e->tex, e->fmt);
       soft_GR_SetBlendMode(e->blend);
       soft_GR_UpdateVertexBuffer((const GrVertex *)(l->data + e->off), e->n);
+      gpu_soft_depth(part && e->part == part);
       soft_GR_DrawTriangles(0, e->n / 3);
+      break;
+    case LOG_TERRAIN:
+      soft_GR_SetupClipMode(&e->head.drawenv.clip, e->enable);
+      gpu_soft_terrain((const TerrainPacket *)(l->data + e->off));
+      part = e->part;
       break;
     case LOG_COPY:
       for (i = 0; i < e->h; i++)
@@ -937,7 +954,7 @@ void gl_GR_SetTexture(TextureID texture, TexFormat texFormat) {
   else if (texture == g_vramTexture)
     s_texmode = texFormat == TF_4_BIT ? P_T4 : texFormat == TF_8_BIT ? P_T8 : P_T16;
   else
-    s_texmode = -1;
+    s_texmode = texture == PSX_TERRAIN_TEXTURE ? P_TERRAIN : -1;
 }
 
 void gl_GR_SetBlendMode(BlendMode blendMode) { s_blend = blendMode; }
@@ -1043,6 +1060,7 @@ typedef struct {
   int texmode;
   BlendMode blend;
   int start, n;
+  const TerrainPacket *terrain; /* P_TERRAIN's */
 } Draw;
 
 /* which triangles draw() sends: all (-1), or with terrain_gpu=2, 3 (#355) a
@@ -1070,10 +1088,17 @@ static void draw(const Prog *p, const Draw *d, float scale, float alpha, float s
 
 static void issue(const Draw *d) {
   const Prog *p = &s_prog[d->texmode];
+  if (d->texmode == P_TERRAIN && s_pass != 1)
+    return;
   bind_fbo(d->t->fbo);
   glViewport(0, 0, d->t->pw, d->t->ph);
   glEnable(GL_SCISSOR_TEST);
   glScissor(d->x0, d->y0, d->x1 - d->x0, d->y1 - d->y0);
+  if (d->texmode == P_TERRAIN) { /* its picture's centre and half size, from the vertices' xf */
+    const float hw = 1.0f / d->xf[2], hh = 1.0f / d->xf[3];
+    terrain_gl_draw(d->terrain, hw - d->xf[0], hh - d->xf[1], hw, -hh, s_vram);
+    return;
+  }
   glUseProgram(p->prog);
   glUniform4f(p->xf, d->xf[0], d->xf[1], d->xf[2], d->xf[3]);
   if (d->texmode != P_UNTEX) {
@@ -1120,6 +1145,7 @@ enum { MAX_HELD = 1024 };
 static Draw s_held[MAX_HELD];
 static int s_nheld;
 static unsigned s_parts;
+static unsigned s_part = 1; /* for the logs: the draws until the next flush */
 /* the only GL calls the renderer without a depth doesn't use */
 static __typeof__(glDepthFunc) *s_depth_func;
 static __typeof__(glDepthMask) *s_depth_mask;
@@ -1128,6 +1154,7 @@ static void draws_flush(void) {
   int i, k, terrain = 0;
   if (!s_nheld)
     return;
+  s_part++;
   for (i = 0; i < s_nheld && !terrain; i++)
     if (s_held[i].blend == BM_NONE)
       for (k = 0; k < s_held[i].n && !terrain; k += 3)
@@ -1157,9 +1184,13 @@ static void draws_flush(void) {
 extern int g_native_draw; /* native_draw.c, D82 */
 
 static int depth_init(void) {
-  const char *const e = getenv("SPYRO_TERRAIN_GPU"); /* the trial's switch: 2 or 3 */
+  const char *const e = getenv("SPYRO_TERRAIN_GPU"); /* the trial's switch: 1, 2 or 3 */
   if (!e || !psx_terrain_gpu(atoi(e)))
     return 0;
+  if (g_terrain_gpu == 1 && !terrain_gl_init()) {
+    host_log("gpu: terrain_gpu=1: its programs don't build; off");
+    return psx_terrain_gpu(0);
+  }
   s_depth_func = (__typeof__(s_depth_func))g_pc_gl_proc("glDepthFunc");
   s_depth_mask = (__typeof__(s_depth_mask))g_pc_gl_proc("glDepthMask");
   if (!s_depth_func || !s_depth_mask)
@@ -1169,6 +1200,24 @@ static int depth_init(void) {
     g_native_draw = 1; /* the slots go to the walk with the records' mode; before nd_init */
   host_log("gpu: terrain_gpu=%d (#355)", g_terrain_gpu);
   return 0;
+}
+
+/* The packet's textures lie in VRAM: what a target drew over one comes back
+ * first (none does in play) */
+static void terrain_ready(const TerrainPacket *p) {
+  int i;
+  for (i = 0; i < s_ntargets; i++) {
+    const Target *const t = &s_targets[i];
+    uint32_t k;
+    if (!t->cpu_stale)
+      continue;
+    for (k = 0; k < p->mesh->tiles && !terrain_tile_in(p->mesh, k, t->x, t->y, t->w, t->h); k++)
+      ;
+    if (k < p->mesh->tiles) {
+      sync_rect(t->x, t->y, t->w, t->h);
+      terrain_gl_vram(t->x, t->y, t->w, t->h);
+    }
+  }
 }
 
 void gl_GR_DrawTriangles(int start_vertex, int triangles) {
@@ -1183,10 +1232,19 @@ void gl_GR_DrawTriangles(int start_vertex, int triangles) {
       host_log("gpu: PsyX custom textures (DR_PSYX_TEX) are not drawn");
     return;
   }
-  if (s_texmode != P_UNTEX && any_stale())
+  d.terrain = NULL;
+  if (s_texmode == P_TERRAIN) {
+    d.terrain = terrain_packet(PSX_TERRAIN_ID(&s_vbuf[start_vertex]));
+    if (!d.terrain) {
+      g_terrain_stats.lost++;
+      return;
+    }
+    terrain_ready(d.terrain);
+  } else if (s_texmode != P_UNTEX && any_stale()) {
     sync_pages(start_vertex, n);
+  }
   flush_pending();
-  if (s_texmode != P_UNTEX)
+  if (s_texmode != P_UNTEX && s_texmode != P_TERRAIN)
     upload_vram();
 
   d.t = t;
@@ -1196,8 +1254,8 @@ void gl_GR_DrawTriangles(int start_vertex, int triangles) {
   d.y1 = (int)((s_clip_y1 - t->y) * s_sy + 0.5f);
   /* VRAM x = vertex x + org; + half a target pixel: the PS1 samples at the
    * pixel's corner, GL at its centre */
-  d.xf[0] = (float)(s_org_x - t->x) + 0.5f / s_sx;
-  d.xf[1] = (float)(s_org_y - t->y) + 0.5f / s_sy;
+  d.xf[0] = (float)((d.terrain ? s_head.drawenv.ofs[0] : s_org_x) - t->x) + 0.5f / s_sx;
+  d.xf[1] = (float)((d.terrain ? s_head.drawenv.ofs[1] : s_org_y) - t->y) + 0.5f / s_sy;
   d.xf[2] = 2.0f / t->w;
   d.xf[3] = 2.0f / t->h;
   d.texmode = s_texmode, d.blend = s_blend;
@@ -1209,9 +1267,18 @@ void gl_GR_DrawTriangles(int start_vertex, int triangles) {
   } else {
     issue(&d);
   }
-  {
+  if (d.terrain) {
+    LogEntry *e = log_add(t, LOG_TERRAIN, sizeof *d.terrain);
+    if (e) {
+      e->head = s_head;
+      e->enable = s_head_enable;
+      e->part = s_part;
+      memcpy(t->log.data + e->off, d.terrain, sizeof *d.terrain);
+    }
+  } else {
     LogEntry *e = log_add(t, LOG_DRAW, (size_t)n * sizeof(GrVertex));
     if (e) {
+      e->part = s_part;
       e->head = s_head;
       e->enable = s_head_enable;
       e->tex = s_texid;
@@ -1237,6 +1304,8 @@ static int s_move_dx, s_move_dy;
 static void wrote_rect(int x, int y, int w, int h) {
   int i;
   s_vram_dirty = 1;
+  if (g_terrain_gpu == 1)
+    terrain_gl_vram(x, y, w, h);
   for (i = 0; i < s_ntargets; i++) {
     Target *t = &s_targets[i];
     int x0 = x > t->x ? x : t->x, y0 = y > t->y ? y : t->y;
@@ -1331,7 +1400,11 @@ static void clear_targets(int x, int y, int w, int h) {
   }
 }
 
-static void clear_piece(int x, int y, int w, int h) { psx_fill_rect(s_vram, x, y, w, h, s_clear15); }
+static void clear_piece(int x, int y, int w, int h) {
+  psx_fill_rect(s_vram, x, y, w, h, s_clear15);
+  if (g_terrain_gpu == 1)
+    terrain_gl_vram(x, y, w, h);
+}
 
 void gl_GR_ClearVRAM(int x, int y, int w, int h, unsigned char r, unsigned char g,
                      unsigned char b) {
@@ -1615,7 +1688,7 @@ int pc_gpu_set_options(int persp, int subpixel) {
   if (!s_vc)
     return 0;
   s_persp = persp != 0;
-  s_subpixel = subpixel != 0;
+  s_subpixel = g_terrain_exact = subpixel != 0;
   host_log("gpu: persp=%d subpixel=%d", s_persp, s_subpixel);
   return 1;
 }
@@ -1634,7 +1707,7 @@ int pc_gpu_init(void) {
   if (pc_gl_load() != 0)
     return -1;
   s_persp = g_pc_opts.persp != 0;
-  s_subpixel = g_pc_opts.subpixel != 0;
+  s_subpixel = g_terrain_exact = g_pc_opts.subpixel != 0;
   s_vc = s_persp || s_subpixel;
   s_res = g_pc_opts.res;
   if (depth_init() != 0 || build_programs() != 0)
@@ -1701,5 +1774,12 @@ void pc_gpu_report(int vblank) {
              vblank, g_terrain_gpu, k.lists, k.plain, k.terrain, k.semi, k.other, k.before, k.ties,
              s_parts);
     s_parts = 0;
+  }
+  if (g_terrain_gpu == 1) {
+    char line[1024];
+    terrain_stats_line(line, sizeof line);
+    host_log("gpu %d: %s", vblank, line);
+    psx_vc_notes_line(line, sizeof line);
+    host_log("gpu %d: %s", vblank, line);
   }
 }

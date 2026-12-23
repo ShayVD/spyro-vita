@@ -467,13 +467,14 @@ static void level(FILE *f, int li, int cameras) {
     memset(&cam, 0, sizeof cam);
     memcpy(cam.r, g_Camera, sizeof cam.r);
     cam.ofx = cam.cx = 256, cam.ofy = cam.cy = 120, cam.h = 341, cam.hw = 256, cam.hh = 120;
-    cam.lod = 0x8000, cam.cull = 0x40000;
+    cam.lod = cam.lod1 = 0x8000, cam.cull = 0x40000;
     for (a = 0; a < 3; a++)
       cam.pos[a] = (float)(cam_hp[a] = pos[a] >> 2);
     terrain_view_set(&v, &cam);
     for (a = 0; a < 3; a++)
       cam.pos[a] = (float)((cam_lp[a] = pos[a] >> 4) * 4); /* the LP's coarser camera */
     terrain_view_set(&vl, &cam);
+    vl.borrow = 4;
     for (i = 0; i < n.sectors; i++) {
       const TerrainSector *const s = &m.sec[i];
       const u32 at = le32(data + l.table + i * 4);

@@ -160,9 +160,10 @@ typedef struct PsxGpuWalk {
   const uint32_t *nd_pool; /* with own: its records' pool (native_draw.c), nd_pool_cap words */
   uint32_t nd_pool_cap;
   int keyed; /* terrain_gpu=2, 3 (#355): the vertices so far have depth keys */
+  int noted; /* the list being walked has a packet for the GPU (psx_vcache.h's notes) */
 } PsxGpuWalk;
 
-/* terrain_gpu=2 and 3 (#355, docs/terrain-gpu.md; config, default 0): each
+/* terrain_gpu=1, 2 and 3 (#355, docs/terrain-gpu.md; config, default 0): each
  * vertex a list's walk makes carries its triangle's depth key, 16 bits in
  * the two bytes no GPU renderer reads: dither (high) and a (low). The low
  * bit is 0 for an opaque terrain triangle, 1 for any other, and a larger key
@@ -173,10 +174,16 @@ typedef struct PsxGpuWalk {
  *  3: from its OT slot. What was put into the OT before the terrain counts
  *     as one slot farther, so it stays under the terrain of its own slot,
  *     and what came after it over it. The HUD's chain is over everything.
+ *  1: 3's keys, and the GPU draws the far and middle opaque terrain from the
+ *     level's buffers (#357, psx_terrain.h). Such a list begins with a split
+ *     of texture PSX_TERRAIN_TEXTURE: one triangle, a point, whose r, g and
+ *     b are the packet's number, low byte first.
  * Vertices the walk left without keys (mode 0, a list it can't key) have
  * a = 255: not terrain. */
 #define PSX_KEY_OF(v) ((unsigned)(v)->dither << 8 | (v)->a)
 #define PSX_KEY_TERRAIN(v) (!((v)->a & 1))
+#define PSX_TERRAIN_TEXTURE ((TextureID)0x7E22A115u)
+#define PSX_TERRAIN_ID(v) ((uint32_t)(v)->r | (uint32_t)(v)->g << 8 | (uint32_t)(v)->b << 16)
 extern int g_terrain_gpu;
 /* The mode, before the first list; returns the mode now on (0 if there is no
  * memory for its tables, or it isn't one) */

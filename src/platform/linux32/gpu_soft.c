@@ -8,12 +8,15 @@
 #include "host.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "psx_gpu.h"
 #include "psx_fill.h"
+#include "psx_terrain.h"
+#include <stdlib.h>
 
 #define VW 1024
 #define VH 512
@@ -40,6 +43,13 @@ static TexFormat s_fmt;
 static BlendMode s_blend;
 static int s_clip_x0, s_clip_y0, s_clip_x1, s_clip_y1; /* inclusive */
 static int s_org_x, s_org_y; /* VRAM position of vertex (0,0) */
+static int s_ofs_x, s_ofs_y; /* ... of the GTE's (0,0) */
+
+/* terrain_gpu=1 (#357): the depths, eight times the keys (psx_gpu.h; 0: none),
+ * for the triangles that share a list with the terrain the GPU draws. The
+ * terrain tests and writes, everything else tests. */
+static uint16_t *s_depth;
+static int s_depth_on;
 
 /* The walk's draw_split passes &split.drawenv.clip, and PsxGpuSplit
  * (psx_gpu.h, PsyCross's GPUDrawSplit before D117) starts with
@@ -62,6 +72,8 @@ void GR_SetupClipMode(const RECT16 *rect, int enable) {
     s_org_x = sp->drawenv.ofs[0];
     s_org_y = sp->drawenv.ofs[1];
   }
+  s_ofs_x = sp->drawenv.ofs[0];
+  s_ofs_y = sp->drawenv.ofs[1];
   s_clip_x0 = rect->x < 0 ? 0 : rect->x;
   s_clip_y0 = rect->y < 0 ? 0 : rect->y;
   s_clip_x1 = rect->x + rect->w - 1;
@@ -96,6 +108,17 @@ void GR_ReadFramebufferDataToVRAM(void) {}
 void GR_UpdateVertexBuffer(const GrVertex *vertices, int count) {
   s_verts = vertices;
   s_nverts = count;
+  s_depth_on = 0;
+#ifndef GR_SetupClipMode /* the headless host itself, not a renderer's replay */
+  {
+    static int asked;
+    const char *const e = asked++ ? NULL : getenv("SPYRO_TERRAIN_GPU");
+    if (e && *e) {
+      host_log("gpu: terrain_gpu=%d", psx_terrain_gpu(atoi(e)));
+      g_terrain_exact = 1;
+    }
+  }
+#endif
 }
 
 /* ---- VRAM transfers (coordinates wrap like the PS1's) ---- */
@@ -215,6 +238,8 @@ static void raster_tri(const GrVertex *v0, const GrVertex *v1,
   int textured = s_tex == g_vramTexture;
   int dither = g_host_opts.dither && v0->dither;
   int fmt = 0, bx = 0, by = 0, cx = 0, cy = 0;
+  const unsigned key = s_depth_on ? PSX_KEY_OF(v0) * 8 : 0;
+  const int terrain = s_blend == BM_NONE && PSX_KEY_TERRAIN(v0);
   int32_t drdx, drdy, dgdx, dgdy, dbdx, dbdy, dudx, dudy, dvdx, dvdy;
 
   v[0] = v0;
@@ -322,6 +347,8 @@ static void raster_tri(const GrVertex *v0, const GrVertex *v1,
       int r = R >> 16, g = G >> 16, b = B >> 16;
       int semi = s_blend != BM_NONE;
       uint16_t out, stp = 0;
+      if (s_depth_on && key < s_depth[py * VW + px])
+        continue;
       if (textured) {
         uint16_t t = texel(fmt, bx, by, cx, cy, (U >> 16) & 0xFF,
                            (V >> 16) & 0xFF);
@@ -363,9 +390,178 @@ static void raster_tri(const GrVertex *v0, const GrVertex *v1,
       }
       out = (uint16_t)(r | g << 5 | b << 10 | stp);
       row[px] = out;
+      if (s_depth_on && terrain)
+        s_depth[py * VW + px] = (uint16_t)key;
     }
   }
 }
+
+/* ---- terrain_gpu=1's own faces (#357) ---- */
+
+/* One corner on the screen: sixteenths of a pixel, 1 / w, and what the
+ * fragment stage gets, over w */
+typedef struct {
+  int32_t x, y;
+  float key, iw, at[8]; /* a, b, u, v */
+} SoftVert;
+
+static void soft_vert(const TerrainVsOut *o, int flat, SoftVert *v) {
+  const float iw = 1.0f / o->pos[3];
+  int k;
+  /* (65536: terrain_views' half size) on the GTE's whole pixel, as the CPU's
+   * polygons beside it are here */
+  v->x = (int32_t)floorf(o->pos[0] * iw * 65536.0f + 0.5f) * 16;
+  v->y = (int32_t)floorf(o->pos[1] * iw * 65536.0f + 0.5f) * 16;
+  v->key = (1.0f - o->pos[2] * iw) * 65536.0f * 8.0f;
+  v->iw = iw;
+  for (k = 0; k < 3; k++) {
+    v->at[k] = (flat ? o->rgb[k] * 255.0f : o->a[k]) * iw;
+    v->at[3 + k] = (flat ? 0.0f : o->b[k] * 255.0f) * iw;
+  }
+  v->at[6] = o->uv[0] * iw;
+  v->at[7] = o->uv[1] * iw;
+}
+
+/* t: its texture, or NULL. The pixel is sampled at its corner and a face's
+ * right and bottom edges aren't drawn, as raster_tri's. */
+static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, const TerrainTile *t, int two_sided) {
+  int64_t area = (int64_t)(b->x - a->x) * (c->y - a->y) - (int64_t)(c->x - a->x) * (b->y - a->y);
+  const SoftVert *v[3] = {a, b, c};
+  int64_t ea[3], eb[3], at[3];
+  int32_t x0, y0, x1, y1;
+  const unsigned key = a->key > 65535.0f ? 65535 : a->key < 1.0f ? 1 : (unsigned)a->key;
+  float inv;
+  int i, px, py;
+  if (area == 0 || (area < 0 && !two_sided)) /* (clockwise is positive: y runs down) */
+    return;
+  if (area < 0)
+    v[1] = c, v[2] = b, area = -area;
+#define LEAST(m) (a->m < b->m ? (a->m < c->m ? a->m : c->m) : b->m < c->m ? b->m : c->m)
+#define MOST(m) (a->m > b->m ? (a->m > c->m ? a->m : c->m) : b->m > c->m ? b->m : c->m)
+  x0 = (LEAST(x) + 15) >> 4, y0 = (LEAST(y) + 15) >> 4, x1 = MOST(x) >> 4, y1 = MOST(y) >> 4;
+#undef LEAST
+#undef MOST
+  if (x0 < s_clip_x0) x0 = s_clip_x0;
+  if (y0 < s_clip_y0) y0 = s_clip_y0;
+  if (x1 > s_clip_x1) x1 = s_clip_x1;
+  if (y1 > s_clip_y1) y1 = s_clip_y1;
+  if (x0 > x1 || y0 > y1)
+    return;
+  inv = 1.0f / (float)area;
+  for (i = 0; i < 3; i++) { /* edge i is across from corner i */
+    const SoftVert *const p = v[(i + 1) % 3], *const q = v[(i + 2) % 3];
+    ea[i] = p->y - q->y;
+    eb[i] = q->x - p->x;
+    at[i] = ea[i] * (x0 * 16 - p->x) + eb[i] * (y0 * 16 - p->y);
+    if (!(ea[i] > 0 || (ea[i] == 0 && eb[i] > 0)))
+      at[i]--;
+    ea[i] *= 16, eb[i] *= 16;
+  }
+  for (py = y0; py <= y1; py++) {
+    int64_t e0 = at[0], e1 = at[1], e2 = at[2];
+    for (px = x0; px <= x1; px++, e0 += ea[0], e1 += ea[1], e2 += ea[2]) {
+      const int pixel = py * VW + px;
+      float w0, w1, w2, w;
+      int k, out[3];
+      if ((e0 | e1 | e2) < 0 || key < s_depth[pixel])
+        continue;
+      w0 = (float)e0 * inv, w1 = (float)e1 * inv, w2 = (float)e2 * inv;
+      w = 1.0f / (w0 * v[0]->iw + w1 * v[1]->iw + w2 * v[2]->iw);
+#define AT(k) ((w0 * v[0]->at[k] + w1 * v[1]->at[k] + w2 * v[2]->at[k]) * w)
+      if (t) {
+        const uint16_t c = texel(t->fmt, t->px, t->py, t->cx, t->cy, (t->u + (int)(AT(6) + 0.002f)) & 0xFF,
+                                 (t->v + (int)(AT(7) + 0.002f)) & 0xFF);
+        for (k = 0; k < 3; k++)
+          out[k] = (int)((float)((c >> (5 * k) & 31) << 3) * AT(k) + AT(3 + k));
+      } else {
+        for (k = 0; k < 3; k++)
+          out[k] = (int)AT(k);
+      }
+#undef AT
+      s_vram[pixel] = (uint16_t)(clamp8(out[0]) >> 3 | clamp8(out[1]) >> 3 << 5 | clamp8(out[2]) >> 3 << 10);
+      s_depth[pixel] = (uint16_t)key;
+    }
+    for (i = 0; i < 3; i++)
+      at[i] += eb[i];
+  }
+}
+
+void gpu_soft_depth(int on) { s_depth_on = on && s_depth; }
+
+void gpu_soft_terrain(const TerrainPacket *p) {
+  static uint16_t *idx;
+  static uint32_t cap;
+  const TerrainLevelMesh *const l = p->mesh;
+  TerrainRange cls[TERRAIN_CLASSES];
+  uint32_t top[TERRAIN_CLASSES], i;
+  TerrainView hp, lp;
+  int k, y;
+  if (!s_depth && !(s_depth = malloc(VW * VH * sizeof *s_depth)))
+    return;
+  if (cap < l->n.indices) {
+    uint16_t *const n = realloc(idx, l->n.indices * sizeof *n);
+    if (!n)
+      return;
+    idx = n, cap = l->n.indices;
+  }
+  if (!terrain_indices(p, idx, cap, cls, top))
+    return;
+  for (y = s_clip_y0; y <= s_clip_y1; y++)
+    memset(s_depth + y * VW, 0, VW * sizeof *s_depth);
+  s_depth_on = 1;
+  /* clip x = VRAM x / 65536, y the same way down */
+  terrain_views(p, -(float)s_ofs_x, -(float)s_ofs_y, 65536.0f, -65536.0f, &hp, &lp);
+  for (k = 0; k < TERRAIN_CLASSES; k++)
+    for (i = 0; i < cls[k].count; i += 3) {
+      const uint16_t *const t = idx + cls[k].first + i;
+      const int flat = k >= TERRAIN_HP_FLAT, sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
+      TerrainVsOut o;
+      SoftVert v[3];
+      TerrainTile tile;
+      int n;
+      for (n = 0; n < 3; n++) {
+        if (TERRAIN_CLASS_IS_LP(k))
+          terrain_vs_lp(&lp, &l->m.lp[t[n]], &o);
+        else
+          terrain_vs_hp(&hp, &l->m.hp[t[n]], &o);
+        if (o.keep != 1.0f || o.pos[3] < 1.0f)
+          break;
+        soft_vert(&o, flat, &v[n]);
+      }
+      if (n < 3)
+        continue;
+      if (!flat)
+        tile = terrain_tile(l, l->m.hp[t[0]].tile);
+      soft_tri(&v[0], &v[1], &v[2], flat ? NULL : &tile, sides);
+    }
+}
+
+#ifndef GR_SetupClipMode
+/* the headless host: it "has the mesh" as soon as it sees it */
+static void draw_terrain(const GrVertex *v) {
+  static uint32_t serial;
+  const TerrainPacket *const p = terrain_packet(PSX_TERRAIN_ID(v));
+  if (!p) {
+    g_terrain_stats.lost++;
+    return;
+  }
+  if (p->serial != serial) {
+    serial = p->serial;
+    terrain_mesh_taken(p->mesh, serial, TERRAIN_READY);
+    g_terrain_stats.uploads++;
+  }
+  terrain_marks(p);
+  if (++g_terrain_stats.packets == 300) {
+    char line[1024];
+    terrain_stats_line(line, sizeof line);
+    host_log("%s", line);
+    psx_vc_notes_line(line, sizeof line);
+    host_log("%s", line);
+  }
+  if (p->nhp + p->nlp)
+    gpu_soft_terrain(p);
+}
+#endif
 
 /* --tri-dump V: one log line per triangle drawn after vblank V (DrawOTag
  * runs between vblanks; the next shot or two shows that frame). */
@@ -385,6 +581,12 @@ void GR_DrawTriangles(int start_vertex, int triangles) {
   int i;
   if (!s_verts || start_vertex < 0 || start_vertex + triangles * 3 > s_nverts)
     return;
+#ifndef GR_SetupClipMode
+  if (s_tex == PSX_TERRAIN_TEXTURE && triangles > 0) {
+    draw_terrain(s_verts + start_vertex);
+    return;
+  }
+#endif
   if (s_tex != g_vramTexture && s_tex != g_whiteTexture) {
     static int warned;
     if (!warned++)

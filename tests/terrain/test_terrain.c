@@ -12,6 +12,7 @@
  *
  * test_terrain_env.c compares the same code with the game's renderer. */
 #include "psx_terrain.h"
+#include "../../src/game/terrain_fill.h"
 #include "wad.h"
 
 #include <math.h>
@@ -173,8 +174,9 @@ static TerrainView view(int behind, int dist) {
   c.pos[2] = (3000 + 120) * 4;
   c.ofx = 256, c.ofy = 120, c.h = 341;
   c.cx = 256, c.cy = 120, c.hw = 256, c.hh = 120;
-  c.lod = 0x8000, c.cull = 0x40000;
+  c.lod = c.lod1 = 0x8000, c.cull = 0x40000;
   terrain_view_set(&v, &c);
+  v.borrow = 0; /* exact places here; test_terrain_env has the game's */
   return v;
 }
 
@@ -338,11 +340,16 @@ static void check_stage(void) {
       if (!near_edge)
         CHECK(o.row == (float)row, "stage: row %g, want %d", o.row, row);
       CHECK(o.pos[3] == (float)d, "stage: w %g at %d", o.pos[3], d);
-      CHECK(fabsf(o.pos[2] / o.pos[3] - (o.slot / 1024 - 1)) < 1e-5f, "stage: depth");
+      { /* terrain_gpu=3's key, less than TERRAIN_KEY_IN farther (psx_terrain.h) */
+        const float key = (1 - o.pos[2] / o.pos[3]) * 65536, at = 2 * (TERRAIN_KEY_SLOT0 - floorf(o.slot));
+        CHECK(key < at + 0.02f && key > at - TERRAIN_KEY_IN - 0.02f, "stage: key %g in slot %g", key, o.slot);
+      }
       w = d < 0x1000 ? 1 : d > 0x2000 ? 0 : (float)(0x2000 - d) / 4096;
       CHECK(fabsf(o.rgb[0] * 255 - (61 + (1 - 61) * w)) < 0.01f, "stage: colour %g", o.rgb[0] * 255);
-      CHECK(fabsf(o.a[0] - o.rgb[0] * 255 / 128 * (15 - o.row) / 15) < 1e-5f &&
-                fabsf(o.b[0] - o.rgb[0] * 255 / 128 * o.row / 15 * v.fog) < 1e-5f, "stage: fog");
+      /* row k is (k - 1/2) / 16 of the way to level 16 (128 of 255) */
+      const float r = o.row > 0 ? (o.row * 2 - 1) / 32 : 0;
+      CHECK(fabsf(o.a[0] - o.rgb[0] * 255 / 128 * (1 - r)) < 1e-5f && fabsf(o.b[0] - o.rgb[0] * r) < 1e-5f,
+            "stage: fog");
     } else {
       CHECK(o.pos[0] == 2 && o.pos[1] == 2 && o.pos[2] == 2 && o.pos[3] == 1, "stage: a dropped vertex's place");
     }
@@ -396,6 +403,45 @@ static void check_refill(void) {
   CHECK(terrain_mesh_refill(&lv, &b.m, 0, hp, lp) == TERRAIN_CHANGED, "refill: another shape");
   drop(&b);
   drop(&c);
+}
+
+/* The fill rule's marks (#354) are ready some 48 draws after the mesh: the
+ * renderer brings its LP vertices up to them then, once */
+static void check_marks(void) {
+  static TerrainFill fill, other;
+  Parts p = parts();
+  TerrainLevel lv;
+  TerrainLevelMesh l;
+  TerrainPacket k;
+  Built b;
+  uint8_t face[10] = {0, 0, 0, 0, 1, 1, 1, 2, 2, 2};
+  int i, v;
+  add_lp(&p, lp_v(0, 1, 3, 2), lp_v(0, 1, 2, 3));
+  add_lp(&p, lp_v(0, 1, 3, 3), lp_v(0, 1, 2, 2));
+  add_lp(&p, lp_v(1, 2, 3, 3), lp_v(0, 1, 2, 2));
+  lv = one(&p);
+  b = build(&lv);
+  CHECK(b.r == TERRAIN_OK && b.n.lp_verts == 10, "marks: %u LP vertices", (unsigned)b.n.lp_verts);
+  if (b.r != TERRAIN_OK || b.n.lp_verts != 10)
+    return;
+  memset(&l, 0, sizeof l), memset(&k, 0, sizeof k);
+  l.n = b.n, l.m = b.m, l.lp_face = face, k.mesh = &l;
+  CHECK(terrain_marks(&k) == 0, "marks: something to do before there are any");
+  fill.n = 1, fill.first[1] = 3, fill.any[0] = 1, fill.keep[0] = 1 << 1; /* the second face */
+  k.fill = &fill;
+  CHECK(terrain_marks(&k) == 1, "marks: finished after the mesh, not taken");
+  for (v = 0; v < 10; v++)
+    CHECK(b.m.lp[v].mark == (face[v] == 1 ? 255 : 0), "marks: vertex %d has %d", v, b.m.lp[v].mark);
+  CHECK(terrain_marks(&k) == 0, "marks: taken twice");
+  k.fill = NULL; /* a draw at 1x */
+  CHECK(terrain_marks(&k) == 0 && b.m.lp[4].mark == 255, "marks: lost at 1x");
+  other.n = 1, other.first[1] = 3; /* no marked face */
+  k.fill = &other;
+  CHECK(terrain_marks(&k) == 1, "marks: other ones not taken");
+  for (i = v = 0; v < 10; v++)
+    i += b.m.lp[v].mark;
+  CHECK(i == 0, "marks: old ones left");
+  drop(&b);
 }
 
 static void on_fault(int sig) {
@@ -644,6 +690,7 @@ int main(int argc, char **argv) {
     check_winding();
     check_stage();
     check_refill();
+    check_marks();
     check_malformed();
   } else if (argc > 2 && strcmp(argv[1], "levels") == 0) {
     r = levels(argv[2]);

@@ -247,6 +247,16 @@
  *                       rect anyway; the same pixels). 1: the fills only.
  *                       3: 2's audit, poison where 2 writes nothing (a
  *                       picture that differs shows a reader; diagnostic)
+ *       terrain_gpu=1   with gpu=1, native_draw 1 or 2, subpixel=1 and
+ *                       tex_filter=0: the GPU draws the far and middle opaque
+ *                       terrain from the level's own buffers, and the CPU
+ *                       skips those faces (#357, docs/terrain-gpu.md step 3;
+ *                       a trial, default 0, not in the options menu). A mesh
+ *                       with no room, a sector the game animates and near
+ *                       faces stay the CPU's
+ *       terrain_check=1 with terrain_gpu=1: each level's vertices through the
+ *                       real vertex shader and through the C stage it copies,
+ *                       the differences logged (diagnostic; default 0)
  *       terrain_gpu=2   with gpu=1 and native_draw 1 or 2: the opaque terrain
  *                       drawn first with a depth, then the rest of the walk
  *                       in its order, testing it (#355, docs/terrain-gpu.md;
@@ -474,7 +484,8 @@ extern int g_nd_ab; /* D91 */
 extern int g_nd_direct; /* D99 */
 extern int g_gpu_clear; /* gpu_soft.c, D111 */
 int psx_terrain_gpu(int mode); /* gpu_walk.c (#355) */
-static int s_terrain_gpu;      /* terrain_gpu= (#355): 0, 2 or 3 */
+extern int g_terrain_check;    /* terrain_gl.c (#357) */
+static int s_terrain_gpu;      /* terrain_gpu= (#355, #357): 0 to 3 */
 extern int g_vita_pres_prio; /* pres_thread.c, pres_prio= (#195) */
 static int s_vc_lazy = 0;    /* vc_lazy= (#195): psx_vcache_set_lazy (#193); off since #198 */
 static int s_vc_lazy_logic = 1; /* vc_lazy_logic= (#196): psx_vcache_set_lazy_logic (D188) */
@@ -734,8 +745,10 @@ static void read_config(void) {
       g_vita_opts.gpu_parts = atoi(v);
     else if (!strcmp(line, "gpu_clear"))
       g_gpu_clear = atoi(v);
-    else if (!strcmp(line, "terrain_gpu")) /* #355: 0, 2 or 3 */
+    else if (!strcmp(line, "terrain_gpu")) /* #355, #357: 0 to 3 */
       s_terrain_gpu = atoi(v);
+    else if (!strcmp(line, "terrain_check")) /* #357 */
+      g_terrain_check = atoi(v);
     else if (!strcmp(line, "parse_thread"))
       g_vita_opts.parse_thread = atoi(v);
     else if (!strcmp(line, "native_draw"))
@@ -1242,9 +1255,10 @@ int main(int argc, char **argv) {
   }
   if (s_terrain_gpu) /* before the shaders and the first list */
     vita_log("terrain_gpu=%d: %s (#355)", s_terrain_gpu,
-             psx_terrain_gpu(s_terrain_gpu) ? "the opaque terrain first, with a depth from its "
-                                              "place in the OT walk (2) or its OT slot (3)"
-                                            : "not a mode: off");
+             !psx_terrain_gpu(s_terrain_gpu) ? "not a mode: off"
+             : s_terrain_gpu == 1 ? "far and middle opaque terrain from the GPU's own buffers"
+                                  : "the opaque terrain first, with a depth from its "
+                                    "place in the OT walk (2) or its OT slot (3)");
   if (vita_video_init() != 0) {
     /* once vitaGL has the display, SDL's renderer can't take it */
     vita_log("video: renderer set-up failed%s", g_vita_gpu ? " (try gpu=0 in config.txt)" : "");

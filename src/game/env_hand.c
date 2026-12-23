@@ -46,12 +46,18 @@
 #include "native_draw.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
 #include "terrain_fill.h"
+#include "../platform/common/psx_arena.h" /* PSX_MEM_SIZE */
+#include "../platform/common/psx_terrain.h"
+#include "../platform/common/psx_vcache.h"
 
 extern char g_Camera[];
 extern char g_Environment[];
 extern char g_EnvironmentAnimations[];
 extern char g_SkipLowPolyWorld[];
 extern char g_WorldOT[];
+extern int g_GameTick, g_LevelId, g_LoadStage, g_Gamestate;
+extern int g_terrain_gpu; /* gpu_walk.c */
+extern int g_nd_ab;
 extern char D_8006FCF4[]; /* the sector and polygon lists, polygon flags */
 extern char D_800757B0[]; /* the primitive buffer's next free byte */
 extern char D_800771C8[]; /* a byte per sector, 0xFF when it was visible */
@@ -390,7 +396,43 @@ u32 pres_sector_copy(u32 sec);
 #define LOW_ONLY_FILL 0x100u
 enum { LOW_SECTORS = TF_SECTORS + 1 };
 
-static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector) {
+/* terrain_gpu=1 (#357, docs/terrain-gpu.md section 4): the GPU draws a sector's
+ * opaque faces from the level's buffers (terrain_mesh.c), its high-poly ones
+ * from zsum 0x2000 on. gpu is this draw's packet, or NULL: everything here
+ * then goes as it always did. SectorLists decides which sectors may go, in
+ * low_sector and in high_sector, beside the high-poly list; the two passes
+ * put each in the packet where they would have drawn it, and leave out just
+ * those faces. A sector stays the CPU's when it is close, when the game
+ * animates it, or when its data isn't what the buffers were built from. */
+#define LOW_GPU 0x200u
+/* where the corners of the terrain the CPU still draws come from
+ * (psx_vcache.h); the in-between frames have no GPU terrain beside them */
+#if RENDER_PRES
+#define NOTES(gpu) ((VcNotes *)NULL)
+#define GPU_STAT(field) ((void)0)
+#else
+#define NOTES(gpu) ((gpu) ? g_vc_note : NULL)
+#define GPU_STAT(field) ((void)g_terrain_stats.field++)
+#endif
+#define HIGH_GPU 0x200u
+#define HIGH_FAR 0x400u /* no vertex nearer than the faces the game cuts up */
+enum { HIGH_SECTORS = 0x200 / 4 };
+
+/* May the GPU draw sector num, its sphere's centre depth away? */
+static int GpuSector(const TerrainPacket *gpu, u32 num, u32 depth) {
+  const TerrainLevelMesh *const l = gpu->mesh;
+  if (num >= l->n.sectors || l->cpu[num]) {
+    GPU_STAT(cpu_level);
+    return 0;
+  }
+  if ((s32)(depth - l->reach[num]) < 0x20) { /* a vertex near the camera or behind it */
+    GPU_STAT(cpu_close);
+    return 0;
+  }
+  return 1;
+}
+
+static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector, u16 *high_sector, const TerrainPacket *gpu) {
   const u32 env = ADDR(g_Environment);
   const TerrainFill *const fill = port_terrain_fill();
   const u32 lod = PORT_LOD_ENV(AT32(env + 0x24)) >> 4; /* m_LodDistance */
@@ -465,6 +507,8 @@ static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector) {
     if ((s32)(((sy - rc) << 5) - (v + (v << 4))) >= 0)
       continue; /* off the top or bottom */
     anims = SEC_ANIMS_OF(sec, seen);
+    if (gpu && anims != 0xFFFFFFFFu)
+      terrain_sector_cpu(seen - ADDR(D_800771C8));
     if ((s32)(depth - r) > 0) {
       v = depth - rb;
       if ((s32)(((sx + ra) << 2) - (v + (v << 1))) < 0) {
@@ -486,6 +530,11 @@ static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector) {
           low_sector[at] = (u16)(num | (far ? 0 : LOW_ONLY_FILL));
         far = far || (tf_sector(fill, num) && (s32)(lod1 - (depth + r + 0x100)) < 0);
       }
+      if (gpu && far) {
+        const u32 num = seen - ADDR(D_800771C8), at = (low - LIST_LOW) >> 2;
+        if (at < LOW_SECTORS)
+          low_sector[at] = (u16)((fill ? low_sector[at] : num) | (GpuSector(gpu, num, depth) ? LOW_GPU : 0));
+      }
       if (far) {
         low += 4;
         mask <<= 16;
@@ -498,6 +547,16 @@ static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector) {
         if ((s32)(near_edge - 0x100) < 0)
           entry += 2; /* close: subdivide */
         if (!PORT_LOD_NEAR_FULL(high)) {
+          if (gpu) {
+            const u32 num = seen - ADDR(D_800771C8), at = (high - LIST_HIGH) >> 2;
+            if (at < HIGH_SECTORS) {
+              high_sector[at] = (u16)num;
+              if (entry & 2)
+                GPU_STAT(cpu_close);
+              else if (GpuSector(gpu, num, depth)) /* 8 units: the culling's depth is cut to whole ones */
+                high_sector[at] |= HIGH_GPU | ((s32)(depth - gpu->mesh->reach[num]) >= 0x208 ? HIGH_FAR : 0);
+            }
+          }
           AT32(high) = entry;
           high += 4;
         }
@@ -541,6 +600,18 @@ static inline u32 LowVXY(u32 w, u32 ox, u32 oy) {
   return ox - ((w >> 10) & 0x7FF) + ((oy - (w & 0x3FF)) << 16);
 }
 
+/* A face the CPU draws whole beside the GPU's (NOTES): its corners in its
+ * record's order */
+static void NoteLow(VcNotes *note, const u32 *r, u32 sec, u32 w0, int n, u32 ox, u32 oy, u32 oz) {
+  struct VcNote *const f = psx_vc_note_face(note, r + 3);
+  int k;
+  for (k = 0; f && k < n; k++) {
+    const u32 w = AT32(sec + SEC_DATA + ((w0 >> (24 - 6 * k)) & 0xFC));
+    f->vxy[k] = LowVXY(w, ox, oy);
+    f->vz[k] = (s16)LowVZ(w, oz);
+  }
+}
+
 /* The 3-word primitive that sets a semi-transparent polygon's blend mode
  * (the tpage bits from the polygon's colour word), before the polygon. */
 static inline u32 EmitBlendMode(u32 fp, u32 slot, u32 w1) {
@@ -556,12 +627,13 @@ static inline u32 EmitBlendMode(u32 fp, u32 slot, u32 w1) {
  * the scratchpad), double-sided (0x80) and a depth bias (0x1F); word 1 the
  * four colours (6 bits each, x4), an OT bias (0xF8), semi-transparent (4)
  * and its blend mode (3). Quads are POLY_G4, triangles POLY_G3. */
-static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sector) {
+static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sector, TerrainPacket *gpu) {
   const u32 env = ADDR(g_Environment);
   const u32 cull = AT32(env + 0x28) >> 7; /* m_CullingDistance */
   const u32 lod = (PORT_LOD_ENV(AT32(env + 0x24)) >> 7) - 0x20;
   const u32 lod1 = (AT32(env + 0x24) >> 7) - 0x20; /* the original's */
   const TerrainFill *const fill = port_terrain_fill();
+  VcNotes *const note = NOTES(gpu);
   u32 list = LIST_LOW;
   const NgteProj P = s_proj;
   NgteSync sync;
@@ -570,7 +642,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
   for (;;) {
     u32 entry, clip, sec, w, oz, ox, oy, counts, vp, vend, next, scr, all, cols, poly, pend;
     u32 num = 0, face0; /* the sector's number, when it has faces that stay (#354) */
-    int filled = 0, only = 0;
+    int filled = 0, only = 0, claimed = 0; /* claimed: its opaque faces are the GPU's */
     const u32 at = (list - LIST_LOW) >> 2;
     entry = AT32(list);
     list += 4;
@@ -583,6 +655,16 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
       only = (num & LOW_ONLY_FILL) != 0;
       num &= 0xFF;
       filled = tf_sector(fill, num);
+    }
+    if (gpu && at < LOW_SECTORS && (low_sector[at] & LOW_GPU) && gpu->nlp < TERRAIN_SECTORS) {
+      const u32 s = low_sector[at] & 0xFF;
+      gpu->lp_only[gpu->nlp] = only != 0;
+      gpu->lp[gpu->nlp++] = (u8)s;
+      if (!gpu->mesh->m.sec[s].lp_semi.count) {
+        GPU_STAT(whole);
+        continue;
+      }
+      claimed = 1;
     }
     clip = entry & 1;
     sec = MIPS_KUSEG(entry ^ clip);
@@ -637,6 +719,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
       const u32 two_sided = w0 & 0x80, bias8 = (w0 & 0x1F) << 3;
       u32 xy0, xy1, xy2, z0, z1, z2, depth, fade, c0, slot, code;
       u32 near = lod;
+      if (claimed && !(w1 & 4))
+        continue;
       if (filled && tf_face(fill, num, (poly - face0) >> 3))
         near = lod1; /* nothing stands in for this face */
       else if (only)
@@ -698,6 +782,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
           {
             u32 *r = nd_open(4);
             if (r) { /* D86: the record from the values, the stores skipped */
+              if (note)
+                NoteLow(note, r, sec, w0, 4, ox, oy, oz);
               nd_mk_g4(r, c0 + code, xy0, c1, xy1, c2, xy2, c3, xy3);
               nd_put(r, slot, fp);
               fp += 0x24;
@@ -758,6 +844,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
           {
             u32 *r = nd_open(3);
             if (r) {
+              if (note)
+                NoteLow(note, r, sec, w0, 3, ox, oy, oz);
               nd_mk_g3(r, c0 + code, xy0, c1, xy1, c2, xy2);
               nd_put(r, slot, fp);
               fp += 0x1C;
@@ -792,6 +880,18 @@ static inline u32 HighVertexXY(u32 w, u32 oy, u32 oz) {
   u32 x = oy - ((w >> 8) & 0x1FFC);
   u32 y = oz - ((w << 2) & 0xFFC);
   return x + (y << 16);
+}
+/* NoteLow's for a high-poly face: a quad's record has corners 0, 1, 3, 2 */
+static void NoteHigh(VcNotes *note, const u32 *r, u32 sec, u32 counts, u32 w0, int n, u32 ox, u32 oy, u32 oz) {
+  const u32 vbase = sec + SEC_DATA + ((counts >> 22) & 0x3FC);
+  struct VcNote *const f = psx_vc_note_face(note, r + 3);
+  int k;
+  for (k = 0; f && k < n; k++) {
+    const int c = n == 4 && k > 1 ? 5 - k : k;
+    const u32 w = AT32(vbase + (w0 >> (24 - 8 * c) & 0xFF) * 4);
+    f->vxy[k] = HighVertexXY(w, oy, oz);
+    f->vz[k] = (s16)HighVertexZ(w, ox);
+  }
 }
 
 /* A vertex's colour faded from its near colour to its far one: F is 0x1000
@@ -925,12 +1025,19 @@ static inline u32 HighTriRecord(NgteSync *sp, u32 *r, u32 fp, u32 slot, u32 poly
   return fp + 0x28;
 }
 
-static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
+/* A face drawn whole that the GPU draws in a claimed sector: opaque, and not
+ * one of the few that are whole though nearer than the cut (0x40), where the
+ * shader draws nothing */
+#define GPU_FACE(zsum, w3, poly)                                               \
+  (((zsum) >= 0x2000 || ((w3) & 0x80)) && (AT8((poly) + 8) < 0x80 || AT8((poly) + 8) == 0xFF))
+
+static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_sector, TerrainPacket *gpu) {
   const u32 env = ADDR(g_Environment);
   const u32 lod = PORT_LOD_ENV(AT32(env + 0x24));
   const u32 lqtex = AT32(env + 0x18); /* m_LQTexturePointer */
   u32 list = LIST_HIGH, l2x2 = LIST_LOW, l4x4 = LIST_4X4;
   const NgteProj P = s_proj;
+  VcNotes *const note = NOTES(gpu);
   NgteSync sync;
   ngte_sync_init(&sync);
   {
@@ -943,8 +1050,9 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
   for (;;) {
     u32 entry, mode, sraw, sec, kdelta, w, w3, ox, oy, oz, pf, counts, vp, vend, next, all, vz, vxy;
     u32 scr, sz16, near_t, far_t, poly, pend;
-    int clip_tests = 1;
+    int clip_tests = 1, claimed = 0; /* claimed: its opaque faces past the cut are the GPU's */
     u32 *r;
+    const u32 at = (list - LIST_HIGH) >> 2;
     entry = AT32(list);
     list += 4;
     if (PORT_LOD_ENV_FULL(fp, 1))
@@ -962,6 +1070,16 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
     oz = CFC2(C_BBK) - (w3 >> 14);
     pf = LISTS + (w3 & 0xFFFF); /* this sector's polygon flags */
     counts = AT32(sec + SEC_HIGH);
+    if (gpu && at < HIGH_SECTORS && (high_sector[at] & HIGH_GPU) && gpu->nhp < TERRAIN_SECTORS) {
+      const u32 s = high_sector[at] & 0xFF;
+      if ((high_sector[at] & HIGH_FAR) && !gpu->mesh->m.sec[s].hp_semi.count) {
+        gpu->hp[gpu->nhp++] = (u8)s;
+        memset(P32_DEC(pf), 1, counts >> 16 & 0xFF); /* drawn whole: their neighbours' edges look here */
+        GPU_STAT(whole);
+        continue;
+      }
+      claimed = 1;
+    }
 
     /* Transform: SXY (or flags) to the scratchpad's words, SZ to its
      * halves from 0x2A8. */
@@ -1033,6 +1151,8 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
         clip_tests = 0;
       }
     }
+    if (claimed)
+      gpu->hp[gpu->nhp++] = (u8)high_sector[at];
 
     near_t = vend - 8;
     far_t = near_t + ((counts >> 6) & 0x3FC);
@@ -1090,12 +1210,19 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
             goto queue_2x2;
         }
         /* draw it */
+        if (claimed && GPU_FACE(zsum, w3p, poly)) {
+          AT8(pf) = 1;
+          GPU_STAT(faces);
+          continue;
+        }
         w1 = AT32(poly + 4);
         zavg = zsum >> 7;
         slot = ((zavg + ((w3p & 0x38) >> 1)) << 3);
         if ((r = nd_open(4)) != NULL) {
           /* native_draw (D86): the record from the values below, in the
            * primitive's vertex order (0, 1, 3, 2); its stores skipped */
+          if (note)
+            NoteHigh(note, r, sec, counts, w0, 4, ox, oy, oz);
           fp = HighQuadRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                               far_t, xy0, xy1, xy2, xy3, z0, z1, z2, z3);
           continue;
@@ -1196,10 +1323,17 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
         if (!(w3p & 0x40))
           goto queue_2x2;
       }
+      if (claimed && GPU_FACE(zsum, w3p, poly)) {
+        AT8(pf) = 1;
+        GPU_STAT(faces);
+        continue;
+      }
       w1 = AT32(poly + 4);
       zavg = zsum >> 7;
       slot = ((zavg + ((w3p & 0x38) >> 1)) << 3);
       if ((r = nd_open(3)) != NULL) {
+        if (note)
+          NoteHigh(note, r, sec, counts, w0, 3, ox, oy, oz);
         fp = HighTriRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                            far_t, xy0, xy1, xy2, z0, z1, z2);
         continue;
@@ -2357,6 +2491,55 @@ static u32 SplitLast(u32 fp, u32 ot) {
 
 /* ===================================================================== */
 
+/* This draw's packet for the GPU, or NULL (terrain_gpu=1). A list takes one:
+ * a second EnvDraw into it is the CPU's. Not while a level loads, and not in
+ * the title, cutscenes and credits: those stay as they are. The buffers are built from the level
+ * as it is here, before SectorLists animates it. */
+static TerrainPacket *GpuBegin(int *claim) {
+  *claim = 0;
+#if RENDER_PRES
+  return NULL; /* the in-between frames are the CPU's until step 4 */
+#else
+  const u32 env = ADDR(g_Environment);
+  const OtSlots *const t = OT_SLOTS_NOW();
+  TerrainLevel lv;
+  if (g_terrain_gpu != 1 || !t || (!t->linked && (t->gpu || t->lo != t->hi)) || !g_nd.on || g_nd_ab ||
+      g_LoadStage >= 0 || g_Gamestate >= 13 /* GS_TitleScreen, common.h */)
+    return NULL;
+  lv.mem = (const u8 *)g_psx_arena_base;
+  lv.addr = ADDR(lv.mem);
+  lv.size = PSX_MEM_SIZE;
+  lv.sectors = AT32(env + 0x0);
+  lv.count = AT32(env + 0x4);
+  lv.tiles = AT32(env + 0x20); /* m_TextureCount */
+  return terrain_frame(&lv, AT32(env + 0x18), g_LevelId, g_GameTick, claim);
+#endif
+}
+
+/* The camera and the marks, and the packet's number for the list */
+static u32 GpuEnd(TerrainPacket *gpu) {
+  const u32 cam = ADDR(g_Camera), env = ADDR(g_Environment);
+  const NgteProj P = s_proj;
+  TerrainCamera *const c = &gpu->cam;
+  const int r[9] = {P.r11, P.r12, P.r13, P.r21, P.r22, P.r23, P.r31, P.r32, P.r33};
+  int k;
+  for (k = 0; k < 9; k++)
+    c->r[k / 3][k % 3] = (int16_t)r[k];
+  for (k = 0; k < 3; k++) {
+    const s32 p = (s32)AT32(cam + 0x28 + (u32)k * 4);
+    c->pos[k] = (float)(p >> 2);
+    gpu->lp_pos[k] = (float)((p >> 4) * 4);
+  }
+  c->ofx = (float)P.ofx * (1.0f / 65536.0f);
+  c->ofy = (float)P.ofy * (1.0f / 65536.0f);
+  c->h = (float)P.h;
+  c->lod = (s32)PORT_LOD_ENV(AT32(env + 0x24));
+  c->lod1 = (s32)AT32(env + 0x24);
+  c->cull = (s32)AT32(env + 0x28);
+  gpu->fill = port_terrain_fill();
+  return terrain_frame_end(gpu);
+}
+
 static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   const u32 cam = ADDR(g_Camera);
   u32 r1112 = AT32(cam + 0x14), r1321 = AT32(cam + 0x18);
@@ -2364,12 +2547,16 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   u32 fp, ot;
   CamPos pos;
   SubdivLists lists;
-  u16 low_sector[LOW_SECTORS];
+  u16 low_sector[LOW_SECTORS], high_sector[HIGH_SECTORS];
+  int claim;
+  TerrainPacket *packet, *gpu;
   (void)a1;
   (void)a2;
   (void)a3;
 
   nd_begin();
+  packet = GpuBegin(&claim);
+  gpu = claim ? packet : NULL;
   /* the view matrix, no translation: for the sector culling */
   CTC2(r1112, 0);
   PORT_WS_VIEW_ROW0(r1112, r1321);
@@ -2383,7 +2570,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   pos.x = (s32)AT32(cam + 0x28) >> 4;
   pos.y = (s32)AT32(cam + 0x2C) >> 4;
   pos.z = (s32)AT32(cam + 0x30) >> 4;
-  SectorLists((s32)a0, &pos, low_sector);
+  SectorLists((s32)a0, &pos, low_sector, high_sector, gpu);
 
   /* the projection matrix for drawing */
   CTC2(AT32(cam + 0x0), 0);
@@ -2394,10 +2581,18 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   s_proj = ngte_proj_get();
   fp = AT32(ADDR(D_800757B0));
   ot = MIPS_KUSEG(AT32(ADDR(g_WorldOT)));
-  ot_slots_terrain_begin(); /* terrain_gpu=2, 3 (#355) */
+  ot_slots_terrain_begin(); /* terrain_gpu=1, 2, 3 (#355) */
+#if !RENDER_PRES /* the open set is the game thread's: a presenter's call would close it */
+  if (packet) { /* without a claim too: the pool's last notes are of another list */
+    const NdPool *const pool = &g_nd_pool[g_nd_cur];
+    const int rows[9] = {s_proj.r11, s_proj.r12, s_proj.r13, s_proj.r21, s_proj.r22,
+                         s_proj.r23, s_proj.r31, s_proj.r32, s_proj.r33};
+    psx_vc_notes_begin(pool->w, pool->cap * sizeof *pool->w, g_nd.wp, rows, s_proj.ofx, s_proj.ofy, s_proj.h);
+  }
+#endif
   if (!AT32(ADDR(g_SkipLowPolyWorld)))
-    fp = DrawLowSectors(fp, ot, &pos, low_sector);
-  fp = DrawHighSectors(fp, ot, &lists);
+    fp = DrawLowSectors(fp, ot, &pos, low_sector, gpu);
+  fp = DrawHighSectors(fp, ot, &lists, high_sector, gpu);
   AT32(lists.l2x2) = 0;
   AT32(lists.l4x4) = 0;
   fp = Subdiv2x2Pass(fp, ot);
@@ -2406,7 +2601,10 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   fp = Subdiv4x4Pass(fp, ot, 1);
   fp = SplitLast(fp, ot);
   PORT_LOD_ENV_END(fp);
-  ot_slots_terrain_end(AT32(ADDR(D_800757B0)), fp);
+#if !RENDER_PRES
+  psx_vc_notes_end(g_nd.wp);
+#endif
+  ot_slots_terrain_end(AT32(ADDR(D_800757B0)), fp, packet ? GpuEnd(packet) : 0);
   AT32(ADDR(D_800757B0)) = fp;
   nd_end();
   return 0; /* v0 is dead at every caller (tools/oracle/ignore_ranges.txt) */

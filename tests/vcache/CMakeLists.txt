@@ -93,3 +93,20 @@ foreach(m 4 5)
   set_tests_properties(vcache_near_mutant${m} PROPERTIES ENVIRONMENT VC_NEAR_MUTANT=${m})
   spyro_mutant_test(vcache_near_mutant${m} "test_vcache_near: FAILED")
 endforeach()
+
+# #357: terrain_gpu=1's CPU faces beside the GPU's (psx_vcache.h's notes): two
+# points on one pixel, each drawn at its own place. The mutant leaves them on
+# the whole pixel, as every other list's are.
+add_executable(test_vcache_seam test_vcache_seam.c
+  "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
+  "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
+target_link_libraries(test_vcache_seam PRIVATE spyro_platform_common m pthread)
+target_include_directories(test_vcache_seam PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_vcache_seam PRIVATE VH_TEST=1)
+target_compile_options(test_vcache_seam PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_vcache_seam PRIVATE -m32 -no-pie)
+add_test(NAME vcache_seam COMMAND test_vcache_seam)
+add_test(NAME vcache_seam_mutant6 COMMAND test_vcache_seam)
+set_tests_properties(vcache_seam_mutant6 PROPERTIES ENVIRONMENT VC_SEAM_MUTANT=6)
+spyro_mutant_test(vcache_seam_mutant6 "test_vcache_seam: FAILED")
