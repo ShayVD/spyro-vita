@@ -160,6 +160,7 @@ typedef struct PsxGpuWalk {
   const uint32_t *nd_pool; /* with own: its records' pool (native_draw.c), nd_pool_cap words */
   uint32_t nd_pool_cap;
   int keyed; /* terrain_gpu=2, 3 (#355): the vertices so far have depth keys */
+  int noted; /* the list being walked has a packet for the GPU (psx_vcache.h's notes) */
 } PsxGpuWalk;
 
 /* terrain_gpu=1, 2 and 3 (#355, docs/terrain-gpu.md; config, default 0): each

@@ -555,6 +555,8 @@ static void draw_terrain(const GrVertex *v) {
     char line[1024];
     terrain_stats_line(line, sizeof line);
     host_log("%s", line);
+    psx_vc_notes_line(line, sizeof line);
+    host_log("%s", line);
   }
   if (p->nhp + p->nlp)
     gpu_soft_terrain(p);

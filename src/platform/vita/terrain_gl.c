@@ -184,7 +184,9 @@ static void attribs(int lp) {
  * through the C stage (terrain_mesh.c), and what differs ----
  *
  * The vertex shader's own text, with its position kept back and one of its
- * outputs written into a pixel per vertex, 24 bits of it. An output a time;
+ * outputs written into a pixel per vertex, 24 bits of it. An output a time,
+ * each vertex three times, as a triangle over its pixel's centre alone (Vita3K
+ * draws no points);
  * a fixed place on the scale, so 1/64 of a clip unit (under 0.01 pixel at
  * the depths the GPU draws), 1/4 of a depth unit, 1/2^22 of a colour. */
 
@@ -199,7 +201,6 @@ static GLuint check_prog(int kind, GLint *pick, GLint *scale) {
       "  float q1 = floor(qe * 256.0);\n"
       "  float q2 = floor((qe * 256.0 - q1) * 256.0);\n"
       "  v_pix = vec4(q0, q1, q2, 255.0) * (1.0 / 255.0);\n"
-      "  gl_PointSize = 1.0;\n"
       "  gl_Position = vec4(a_at, 0.0, 1.0);\n"
       "}\n";
   static const char head[] = "attribute vec2 a_at;\nuniform vec4 u_p0;\nuniform vec4 u_p1;\nuniform vec4 u_p2;\n"
@@ -236,15 +237,16 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
   static const char *const name[12] = {"x", "y", "z", "w", "r", "g", "b", "u", "fog r", "fog g", "fog b", "v"};
   const TerrainLevelMesh *const l = p->mesh;
   uint8_t *const px = malloc(CW * CH * 4);
-  float *const at = malloc(CW * CH * 2 * sizeof *at);
+  float *const at = malloc(CW * CH * 6 * sizeof *at);
   GLuint tex = 0, fbo = 0, places = 0;
   GLint view[4], was = 0;
   int kind, k, i;
   if (!px || !at)
     goto out;
-  for (i = 0; i < CW * CH; i++) {
-    at[i * 2] = ((float)(i % CW) + 0.5f) * (2.0f / CW) - 1.0f;
-    at[i * 2 + 1] = ((float)(i / CW) + 0.5f) * (2.0f / CH) - 1.0f;
+  for (i = 0; i < CW * CH * 3; i++) {
+    static const float corner[3][2] = {{0.1f, 0.1f}, {0.9f, 0.1f}, {0.5f, 0.9f}};
+    at[i * 2] = ((float)(i / 3 % CW) + corner[i % 3][0]) * (2.0f / CW) - 1.0f;
+    at[i * 2 + 1] = ((float)(i / 3 / CW) + corner[i % 3][1]) * (2.0f / CH) - 1.0f;
   }
   glGetIntegerv(GL_VIEWPORT, view);
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &was);
@@ -264,17 +266,34 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
   glDisable(GL_CULL_FACE);
   glGenBuffers(1, &places);
   glBindBuffer(GL_ARRAY_BUFFER, places);
-  glBufferData(GL_ARRAY_BUFFER, CW * CH * 2 * sizeof *at, at, GL_STATIC_DRAW);
+  glBufferData(GL_ARRAY_BUFFER, CW * CH * 6 * sizeof *at, at, GL_STATIC_DRAW);
   for (kind = 0; kind < PROGS; kind++) {
     const int lp = kind == P_LP;
     const uint32_t n = lp ? l->n.lp_verts : l->n.hp_verts;
+    const size_t each = lp ? sizeof *l->m.lp : sizeof *l->m.hp;
+    const uint8_t *const from = lp ? (const uint8_t *)l->m.lp : (const uint8_t *)l->m.hp;
+    const GLuint own = s_vbo[lp];
+    uint8_t *const thrice = malloc(n * each * 3);
+    uint32_t t;
     GLint pick[3], enc;
     Prog q;
     q.prog = check_prog(kind, pick, &enc);
     if (!q.prog) {
       vita_log("terrain check: kind %d: its program doesn't build", kind);
+      free(thrice);
       continue;
     }
+    if (!thrice) {
+      vita_log("terrain check: kind %d: no memory", kind);
+      glDeleteProgram(q.prog);
+      continue;
+    }
+    for (t = 0; t < n * 3; t++)
+      memcpy(thrice + t * each, from + t / 3 * each, each);
+    glGenBuffers(1, &s_vbo[lp]);
+    glBindBuffer(GL_ARRAY_BUFFER, s_vbo[lp]);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(n * each * 3), thrice, GL_STATIC_DRAW);
+    free(thrice);
     uniforms_of(&q);
     use(&q, &v[lp], lp);
     for (k = 0; k < (kind == P_HP ? 12 : 7); k++) {
@@ -298,7 +317,8 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
       glBindBuffer(GL_ARRAY_BUFFER, places);
       glEnableVertexAttribArray(6);
       glVertexAttribPointer(6, 2, GL_FLOAT, GL_FALSE, 0, NULL);
-      glDrawArrays(GL_POINTS, 0, (GLsizei)(n < CW * CH ? n : CW * CH));
+      glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(n < CW * CH ? n : CW * CH) * 3);
+      glFinish(); /* glReadPixels reads the memory as it is */
       glReadPixels(0, 0, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, px);
       for (j = 0; j < n && j < CW * CH; j++) {
         const uint8_t *const g = px + j * 4;
@@ -336,6 +356,8 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
                (double)limit, (double)worst, (unsigned)lost);
     }
     glDeleteProgram(q.prog);
+    glDeleteBuffers(1, &s_vbo[lp]);
+    s_vbo[lp] = own;
   }
   glDisableVertexAttribArray(6);
   glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)was);

@@ -48,6 +48,7 @@
 #include "terrain_fill.h"
 #include "../platform/common/psx_arena.h" /* PSX_MEM_SIZE */
 #include "../platform/common/psx_terrain.h"
+#include "../platform/common/psx_vcache.h"
 
 extern char g_Camera[];
 extern char g_Environment[];
@@ -404,6 +405,13 @@ enum { LOW_SECTORS = TF_SECTORS + 1 };
  * those faces. A sector stays the CPU's when it is close, when the game
  * animates it, or when its data isn't what the buffers were built from. */
 #define LOW_GPU 0x200u
+/* where the corners of the terrain the CPU still draws come from
+ * (psx_vcache.h); the in-between frames have no GPU terrain beside them */
+#if RENDER_PRES
+#define NOTES(gpu) ((VcNotes *)NULL)
+#else
+#define NOTES(gpu) ((gpu) ? g_vc_note : NULL)
+#endif
 #define HIGH_GPU 0x200u
 #define HIGH_FAR 0x400u /* no vertex nearer than the faces the game cuts up */
 enum { HIGH_SECTORS = 0x200 / 4 };
@@ -611,7 +619,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
   const u32 lod = (PORT_LOD_ENV(AT32(env + 0x24)) >> 7) - 0x20;
   const u32 lod1 = (AT32(env + 0x24) >> 7) - 0x20; /* the original's */
   const TerrainFill *const fill = port_terrain_fill();
-  u32 list = LIST_LOW;
+  VcNotes *const note = NOTES(gpu);
+  u32 list = LIST_LOW, first = 0; /* first: the sector's first vertex noted */
   const NgteProj P = s_proj;
   NgteSync sync;
   ngte_sync_init(&sync);
@@ -683,6 +692,11 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
       vend = v0 + nv * 4 + 8;
       if (clip && (all & 0xF))
         continue;
+      if (note)
+        for (first = note->nv, k = 0; k < nv; k++) {
+          const u32 wk = AT32(v0 + k * 4);
+          psx_vc_note_vertex(note, LowVXY(wk, ox, oy), LowVZ(wk, oz));
+        }
     }
 
     cols = vend - 8;
@@ -759,6 +773,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
           {
             u32 *r = nd_open(4);
             if (r) { /* D86: the record from the values, the stores skipped */
+              if (note)
+                psx_vc_note_face(note, r + 3, first, w0 >> 26, w0 >> 20 & 63, i2 >> 3, i3 >> 3);
               nd_mk_g4(r, c0 + code, xy0, c1, xy1, c2, xy2, c3, xy3);
               nd_put(r, slot, fp);
               fp += 0x24;
@@ -819,6 +835,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
           {
             u32 *r = nd_open(3);
             if (r) {
+              if (note)
+                psx_vc_note_face(note, r + 3, first, w0 >> 26, w0 >> 20 & 63, i2 >> 3, i2 >> 3);
               nd_mk_g3(r, c0 + code, xy0, c1, xy1, c2, xy2);
               nd_put(r, slot, fp);
               fp += 0x1C;
@@ -998,6 +1016,8 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
   const u32 lqtex = AT32(env + 0x18); /* m_LQTexturePointer */
   u32 list = LIST_HIGH, l2x2 = LIST_LOW, l4x4 = LIST_4X4;
   const NgteProj P = s_proj;
+  VcNotes *const note = NOTES(gpu);
+  u32 first = 0; /* the sector's first vertex noted */
   NgteSync sync;
   ngte_sync_init(&sync);
   {
@@ -1110,6 +1130,11 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       } else {
         clip_tests = 0;
       }
+      if (note)
+        for (first = note->nv, k = 0; k < nv; k++) {
+          const u32 wk = AT32(vbase + k * 4);
+          psx_vc_note_vertex(note, HighVertexXY(wk, oy, oz), HighVertexZ(wk, ox));
+        }
     }
     if (claimed)
       gpu->hp[gpu->nhp++] = (u8)high_sector[at];
@@ -1181,6 +1206,8 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
         if ((r = nd_open(4)) != NULL) {
           /* native_draw (D86): the record from the values below, in the
            * primitive's vertex order (0, 1, 3, 2); its stores skipped */
+          if (note)
+            psx_vc_note_face(note, r + 3, first, i0 >> 2, i1 >> 2, i3 >> 2, i2 >> 2);
           fp = HighQuadRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                               far_t, xy0, xy1, xy2, xy3, z0, z1, z2, z3);
           continue;
@@ -1290,6 +1317,8 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       zavg = zsum >> 7;
       slot = ((zavg + ((w3p & 0x38) >> 1)) << 3);
       if ((r = nd_open(3)) != NULL) {
+        if (note)
+          psx_vc_note_face(note, r + 3, first, i0 >> 2, i1 >> 2, i2 >> 2, i2 >> 2);
         fp = HighTriRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                            far_t, xy0, xy1, xy2, z0, z1, z2);
         continue;
@@ -2538,6 +2567,12 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   fp = AT32(ADDR(D_800757B0));
   ot = MIPS_KUSEG(AT32(ADDR(g_WorldOT)));
   ot_slots_terrain_begin(); /* terrain_gpu=1, 2, 3 (#355) */
+  if (packet) { /* without a claim too: the pool's last notes are of another list */
+    const NdPool *const pool = &g_nd_pool[g_nd_cur];
+    const int rows[9] = {s_proj.r11, s_proj.r12, s_proj.r13, s_proj.r21, s_proj.r22,
+                         s_proj.r23, s_proj.r31, s_proj.r32, s_proj.r33};
+    psx_vc_notes_begin(pool->w, pool->cap * sizeof *pool->w, g_nd.wp, rows, s_proj.ofx, s_proj.ofy, s_proj.h);
+  }
   if (!AT32(ADDR(g_SkipLowPolyWorld)))
     fp = DrawLowSectors(fp, ot, &pos, low_sector, gpu);
   fp = DrawHighSectors(fp, ot, &lists, high_sector, gpu);
@@ -2549,6 +2584,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   fp = Subdiv4x4Pass(fp, ot, 1);
   fp = SplitLast(fp, ot);
   PORT_LOD_ENV_END(fp);
+  psx_vc_notes_end(g_nd.wp);
   ot_slots_terrain_end(AT32(ADDR(D_800757B0)), fp, packet ? GpuEnd(packet) : 0);
   AT32(ADDR(D_800757B0)) = fp;
   nd_end();

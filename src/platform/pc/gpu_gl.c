@@ -1779,5 +1779,7 @@ void pc_gpu_report(int vblank) {
     char line[1024];
     terrain_stats_line(line, sizeof line);
     host_log("gpu %d: %s", vblank, line);
+    psx_vc_notes_line(line, sizeof line);
+    host_log("gpu %d: %s", vblank, line);
   }
 }

@@ -4945,6 +4945,8 @@ void gl_report(int vblank) {
     char line[1024];
     terrain_stats_line(line, sizeof line);
     vita_log("gpu %d: %s (#357)", vblank, line);
+    psx_vc_notes_line(line, sizeof line);
+    vita_log("gpu %d: %s (#357)", vblank, line);
   }
   vita_log("gpu %d: %u draws, %u triangles, %u presents, %u VRAM uploads (%u.%02u ms), "
            "%u copies into targets (%u moves between them), %u readbacks (%u replayed; "
