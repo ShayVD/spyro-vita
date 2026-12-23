@@ -558,4 +558,4 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Vita3K window grabs (`CAPTURE=1`): gems and sheep match the PS1-style picture; in normal play 6 of 32 (Artisans) and 2 of 31 (Dark Hollow) changed. Two of the Artisans grabs were held against the CPU's replay of the same frames: the same shape.
   - Unit test `vcache_near` and two mutants. Vita3K 796/796 usual shots identical; those replay the primitives on the CPU, so they can neither show this bug nor prove the fix.
   - Gate: host tests ok (1,206 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-336-1`. Nothing ran on a Vita, and speed is unmeasured.
-- **Left:** a very near model is flattened as on the PS1 while the ground under it stays exact. A renderer's range that crosses a 16 MB boundary is lost, and then the rule doesn't apply (#366).
+- **Left:** a very near model is flattened as on the PS1 while the ground under it stays exact. A renderer's range that crosses a 16 MB boundary was lost, and then the rule didn't apply; fixed in #366 the same day.
