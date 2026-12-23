@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** steps 1 to 3 are built (#355, section 5a; #356; #357, section 5c). With `terrain_gpu=1` the GPU draws the far and middle opaque terrain from buffers. Its cost on the Vita isn't measured, so the switch stays 0 by default.
+**Status:** steps 1 to 4 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d). With `terrain_gpu=1` the GPU draws the far and middle opaque terrain from buffers, moving terrain and the in-between frame included. Its cost on the Vita isn't measured, so the switch stays 0 by default.
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -180,19 +180,16 @@ A sector's opaque faces are drawn by the GPU or by the CPU walk. The unit is a s
 - **Fragment shader:** one texture read, `texel * A + B`. A second, untextured program for LP and plain faces.
 - **One merged draw per class.** A draw per visible sector would add up to 114 to today's 104 a picture, and on the SGX the draw count drove GPU time (D74). So the visible sectors' indices are copied into one small index buffer per frame: at most 32 KB in the worst level measured. Every level has under 65,536 buffer vertices, so 16-bit indices are enough. `glDrawElements` with the indices in client memory (section 5b).
 - **Winding** is fixed when the buffer is built. Double-sided faces get their own range with culling off.
-- **LP** may be drawn a little inside the HP's range. It sits at least 0x40 slots behind, so the HP covers it.
+- **LP** may be drawn a little inside the HP's range. It sits at least 0x40 slots behind, so the HP covers it, except where the LP's outline is the wider one (5d).
 
 ### Near plane
 In steps 3 and 4 no GPU face can reach the camera: close sectors stay on the CPU, so `w` is always positive. Step 5 removes that and relies on the hardware's clipping. vitaGL's W-clamp setting must be tested then.
 
 ### Animated sectors
-`env_update_hand.c` rewrites vertices, colours, texture records and scroll offsets in the level data.
-- Moving vertices and colours: a small dynamic buffer per animated sector, holding the previous and current values. The shader blends them.
-- Changing textures: the tile's atlas position is looked up again.
-- Scrolling: a vertical offset per tile.
+The plan was a dynamic buffer per animated sector with two values a vertex, blended in the shader. **Step 4 built something smaller (5d):** only the faces that changed are sent, and nothing is blended, because the CPU path shows moving vertices at the game tick's place too.
 
 ### 60 fps
-With 60 Hz logic (`interp=4`, the default) most pictures are real frames. The in-between frame comes from the presenter (`src/game/pres/`), which draws from a snapshot on its own core. It uses the same static buffers with its own blended camera and visible-sector list, and a blend factor of one half for animated sectors. The buffers are read-only, so the two draws share them safely.
+With 60 Hz logic (`interp=4`, the default) most pictures are real frames. The in-between frame comes from the presenter (`src/game/pres/`), which draws from a snapshot on its own core. It uses the same buffers with its own blended camera and visible-sector list (5d).
 
 ### Longer draw distance
 `lod.c` lengthens the HP range today by filling more of the primitive buffer. On the GPU path the limit is a shader value, so the primitive buffer isn't used. Culling, "was drawn" and the fog levels' 1× rule (D320) stay as they are. The game must not see a different distance (D30, D49).
@@ -329,8 +326,8 @@ Ranges (`glMultiDrawArrays`) would also be right, but each range is a GXM draw: 
 | Sectors with the "close" flag, whole | they can reach the camera |
 | HP faces under 0x2000 that the game may cut up | step 5 |
 | Semi-transparent faces | they blend in the walk's order |
-| Sectors whose data changed since the mesh was built, for the rest of the level | step 4 |
-| The presenter's in-between frame | step 4 |
+| Sectors whose data changed since the mesh was built, for the rest of the level | done in step 4 (5d) |
+| The presenter's in-between frame | done in step 4 (5d) |
 | Everything while a level loads, on the title, in cutscenes and in the credits | the data isn't settled |
 | Everything with `subpixel=0`, and on the Vita with `tex_filter=1` | the GPU's faces have exact places and exact texels only |
 | Everything when the mesh is refused (malformed sector, no room) | never a hole |
@@ -345,7 +342,7 @@ Ranges (`glMultiDrawArrays`) would also be right, but each range is a GXM draw: 
 
 **The seam** (`VcNotes` in `psx_vcache.h`). In a list with GPU terrain, each terrain face the CPU still draws leaves a note: where its record is and its corners as the GTE took them, 28 bytes. The walk uses it only for a corner that the vertex cache couldn't place, and works that one out exactly. Corners behind the eye or clamped stay as they were.
 - With `terrain_gpu` 0, 2 or 3 nothing is noted and the walk takes its old path.
-- The notes live in two sets, one per native-draw record pool, with the records' own rule: a pool isn't written while its list is walked. The presenter has no notes: its copy of `env_hand.c` compiles them out, and its walk never reads the game's. `tests/render_ctx` (`render_ctx_link`, linux32) holds the first half; it caught a presenter's call that could close the game's open set.
+- The notes live in two sets, one per native-draw record pool, with the records' own rule: a pool isn't written while its list is walked. In step 3 the presenter had no notes; since step 4 it has a set of its own (5d). `tests/render_ctx` (`render_ctx_link`, linux32) holds the first half; it caught a presenter's call that could close the game's open set.
 - `tests/vcache/test_vcache_seam.c` holds two vertices on one pixel. Its mutant is the old behaviour, and it fails.
 
 **Counters.** Mode 0 against 1 on the headless host, 270 lists a level from each level's start (Artisans: 7,400), draw distance held at 4x. "Net" counts the seam notes as cost. No times.
@@ -396,6 +393,79 @@ Where nothing is claimed (the title, menus) mode 1 isn't identical to mode 0 eit
 
 **A check that needs hardware:** `terrain_check=1` draws every vertex of a level through the shader and compares it with the C stage. On the PC 0 differ. Vita3K reads back zeros (D35), so there it checks nothing and says so.
 
+### 5d. Step 4 as built (#358)
+
+**New on the GPU with `terrain_gpu=1`:** sectors the game moves, recolours or retextures, and the presenter's in-between frame. **Still on the CPU:** the rest of 5c's table, and a sector whose *faces* changed (none in the 35 levels' tour).
+
+**Changed sectors**
+- `SectorLists` tells the mesh which sectors it has just animated. Six more sectors a frame are compared with what was built, in case something else writes them; after a jump in the game's tick (a loaded state) all are. An earlier tick or another level builds a new mesh.
+- A sector that may have moved is compared word by word with what its mesh was built from. The faces that name a changed vertex or colour are decoded again. The renderer draws those from a small dynamic buffer and the sector's other faces from the static one, in the same class draws' two halves.
+- **Why only the changed faces:** the first version sent whole sectors. In Tree Tops and Metalhead it sent more bytes than it saved (net -53% and -46%). A light changes the colours of 3 to 24% of a sector's vertices in most levels.
+- The near test uses the reach of the vertices as they are now, so a face that moves towards the camera goes back to the CPU in the same frame.
+- **Textures:** each packet carries its frame's texture records. A tile whose record or pixels changed is decoded again, alone.
+
+**No buffer in flight is written**
+- There are four pools of 4,096 HP and 1,024 LP vertices (152 KB each). A pool is only appended to, each picture starting on a fresh 64-byte line, and it is refilled only when its last picture is at least 3 swaps old.
+- **Vita:** 3 swaps is what vitaGL's own circular pool relies on. If a pool is due earlier, it gets new memory; if there is none, the renderer waits for the GPU. This never happened in Vita3K. The atlas has four copies under the same rule.
+- **PC:** `glBufferSubData` and `glTexSubImage2D`, which OpenGL orders after earlier draws.
+- A frame's data waits in a 512 KB ring per side until the renderer has placed it. No room means the CPU draws that sector (0 times in every run).
+
+**The in-between frame**
+- The game thread checks before the presenter starts that the mesh is this level's and ready. The presenter then claims sectors with its own camera, from its snapshot, and keeps its own packets, notes and counters.
+- Moving vertices are drawn at the game tick's place, as on the CPU path.
+- Both frames share the pools. A version is sent once, so the game's frame after an in-between one usually sends nothing.
+
+**Counters, game frame**, as in 5c (host, 60 Hz logic, 4x held, 270 lists a level). "Sent" counts the uploads as cost too.
+
+| | Bytes gone | Net of the notes | Net of the notes and what is sent | Records gone | Step 3, net |
+|---|---|---|---|---|---|
+| Tree Tops | 40% | 38% | **22%** | 26% | -7% |
+| Twilight Harbor | 35% | 30% | **30%** | 8% | 5% |
+| Metalhead | 66% | 64% | **56%** | 47% | 7% |
+| Artisans | 62% | 60% | **60%** | 53% | 54% |
+| Toasty | 68% | 67% | **67%** | 58% | 67% |
+| All 35 levels | 69% | 67% | **66%** | 59% | 59% |
+
+- Most sent a list: 15.4 KB on average in Peace Keepers, then 12.5 in Terrace Village, 9.3 in Tree Tops, 7.5 in Metalhead.
+
+Vita3K, the owner's routes at 60 Hz logic (`dd_budget=0`), windows with GPU terrain:
+
+| | Bytes gone | Net of the notes | Records gone (step 3) | Most vertices |
+|---|---|---|---|---|
+| Artisans, moving | 60% | 58% | 42% (36%) | 4,757 |
+| Toasty | 65% | 63% | 53% (52%) | 4,934 |
+| Stone Hill | 69% | 67% | 61% (58%) | 9,607 |
+| Dark Hollow | 65% | 63% | 49% (44%) | 4,722 |
+
+Artisans' records are still under the 45% aim: its near and wall faces are step 5's.
+
+- **Draws:** at most 4 (Jacques, Icy Flight). **Vita3K's copies:** at most 10.4 MB a picture over all levels at 1x, 2x and 4x.
+- **Vertices over 12,000 in a picture:** Gnasty's Loot 12,167 (1x) and 12,213 (2x), Sunny Flight 13,469 (2x) and 14,236 (4x), Ice Cavern 12,288 (2x) and **15,049** (4x), Crystal Flight 12,956 (4x). New, because their moving sectors now count: Dream Weavers 12,996 (2x) and 12,622 (4x), Lofty Castle 12,199 (2x) and 12,299 (4x).
+- **Memory in the worst level:** 1,386 KB of vertices and indices, 608 KB of pools and 2 MB of atlases: 3.9 MB of video memory.
+
+**Pictures**
+- **Compare the same moment.** A PC shot isn't tied to a tick: two runs of mode 0 can differ by 1.8 million pixels while the camera moves. The log gives the vblank each shot was really taken at. The figures below are from pairs taken at the same moment.
+- Pixels of 2,088,960 on the PC, over 0 / 8 / 32 steps, mode 0 against 1 at 2x:
+
+| Shot | Differs | Cause |
+|---|---|---|
+| Tree Tops 8105 | 172,697 / 52,695 / 31,744 | wobble removed: the CPU's faces at exact places give the same |
+| Metalhead 8100 | 87,144 / 6,375 / 1,248 | wobble removed about half. The rest, by the pattern: step 3's faint colours, corners of the CPU's own terrain, and the LP's outline beside a far tower |
+| Metalhead 8100, in-between | 41,122 / 6,072 / 1,132 | the same |
+| Metalhead 8580, in-between | 14,553 / 2,522 / 1,238 | the LP's outline |
+| Gnasty Gnorc, most in a level shot | 582 / 280 / 30 | corners of mobys |
+| Gnasty Gnorc 7700, in-between | 13,945 / 540 / 5 | corners of the CPU's own terrain, by the pattern (the door before the camera) |
+| Blowhard 7700 | 30,429 / 3,297 / 557 | corners of the CPU's own terrain (below) |
+| Blowhard 8100 | 58,315 / 30,755 / 113 | the same; no GPU face is in view |
+
+- **Corners of the CPU's own terrain.** When two terrain vertices share a pixel, the wobble fix leaves a CPU corner on the whole pixel. If the other vertex is in a claimed sector, the CPU no longer transforms it, so the corner gets its exact place and its face's texels move by up to a pixel. In a dump of Blowhard's CPU corners, 1,217 of the 1,239 that changed did so this way. Mode 1 is the more exact one. Step 3's build gives the same pictures at 8100, bit for bit.
+- Measured with a diagnostic build: wobble removed, Blowhard's corners, and the LP's outline (gone when the LP isn't drawn). The others are read from the pictures.
+- Vita3K shows the same classes in Tree Tops, Metalhead and Gnasty Gnorc, real and in-between frames. Nothing is missing.
+
+**A difference that step 3 has too** (the same at 20a98ba4): far, small things such as Metalhead's towers get a strip up to two PS1 pixels wide beside them. It is the LP model. The game drops an LP face when all its corners are too near; the shader knows only the centroid, so it draws faces up to 0x20 slots inside the HP's range. 5c took them to be covered by the HP, but the LP's outline can be the wider one.
+
+**Checks for stale terrain.** A diagnostic build compared every sector taken as unmoved with the game's data, in the tour of all levels, over a level change, two deaths and three loaded states: 1.6 million comparisons in the tour, 0 stale. `tests/terrain` (`check_moving`, `check_parts`) moves random words and compares every triangle with a fresh mesh's. Mutants 9 to 14 cover a stale version, the fence, the ring, the near test, a texture record and the runs of moved faces.
+
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
 
@@ -404,6 +474,7 @@ Each needs the owner's yes. The step's report leaves the script, the VPK and its
 | **#367** | `tools/vita/drawpath`, a program of its own | Right or wrong per path; time a frame for 1 and 6 indexed draws against 114 ranges | Does the SGX draw indexed triangles right, as 5b expects? |
 | **Step 1** | `terrain_gpu` 0, 2, 3 on Artisans and Toasty | GPU ms per picture, render thread ms, late vblanks; window captures | Does the depth test cost anything on the SGX, and is the order right there too? |
 | **Step 3** (the main one) | `terrain_gpu` 0 and 1, same routes, distance 1× and maximum | The same, plus game thread, terrain, walk and `expand` ms; free video memory | Is it faster, and by how much? |
+| **Step 4** | 0 and 1 in Metalhead, Tree Tops, Artisans and Toasty; Artisans also at 30 Hz logic with every in-between frame | The same, plus the presenter's thread | Does moving terrain stay whole on the SGX (the pools' fence), and what does the presenter's core gain? |
 | **Step 5** | 0 and 1, routes with walls at the camera | The same; captures of clipped faces | Does the SGX clip as Vita3K does? |
 
 Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps 3 to 6 change. Steps 2 and 3 can go on meanwhile, at the risk of that rework.
