@@ -39,3 +39,6 @@
 {"date": "2026-12-23", "id": "vita-present-counters-follow-display-clock", "note": "judged the Vita3K runs by pictures only, never by the presenter's counters", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#353"}
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "led me to check the GPU's picture with window grabs and to compare the vertex-cache counters", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#336"}
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "compared the vertex-cache counters and the per-polygon answers, since the pictures can't show this bug", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#366"}
+{"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "ran the vertex-cache route set as well as the byte checks`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#355"}
+{"date": "2026-12-23", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "draw logs stay in walk order, so the CPU replays are unchanged`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#355"}
+{"date": "2026-12-23", "id": "same-answers-hash-per-polygon", "note": "base against fix, per polygon`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#355"}
