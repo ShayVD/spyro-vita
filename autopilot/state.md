@@ -9,7 +9,45 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 358,
+      "attempt": 1,
+      "agent": "a8287914db46ed980",
+      "branch": "feat/358-gpu-terrain-step-4-animated-sectors-and",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-358",
+      "files": [
+        "src/game/pres/",
+        "src/game/render_ctx.c",
+        "src/game/env_hand.c",
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/pc/terrain_gl.c",
+        "tests/terrain/",
+        "src/game/order_table.c",
+        "src/game/native_draw.h",
+        "src/platform/common/psx_terrain.h",
+        "src/platform/common/psx_gpu.h",
+        "src/platform/common/gpu_walk.c",
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/platform/linux32/gpu_soft.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/vita/main.c",
+        "src/platform/vita/CMakeLists.txt",
+        "src/platform/pc/CMakeLists.txt",
+        "src/platform/linux32/CMakeLists.txt",
+        "tests/pres/",
+        "tests/walk/",
+        "tests/vcache/",
+        "tests/render_ctx/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-23T13:50Z"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -207,6 +245,16 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "logs": "runtime/autopilot/runs/vita/install-aeb666f/put.log",
       "yes": "stop loop and put the most up to date port on vita",
       "result": "eboot installed to ux0:app/SPYV00001, read back identical"
+    },
+    {
+      "date": "2026-12-23",
+      "target": "vita",
+      "issue": "355, 354, 259",
+      "vpk": "355-2 (9afc42f8), 57c8c6d9 (ead188b1), 354-2 (ba56cd0c), ab225 base (bc6dcbac) and fix (ab10aa9c)",
+      "routes": "Artisans, Stone Hill, Toasty",
+      "logs": "logs/hw-vh355*, hw-vh354*, hw-vh259*; runs/vita/hw-1223/session.log",
+      "yes": "Test on vita 192.168.2.20",
+      "result": "D332: depth order passes (GPU -0.27 ms), fill rule +0.5 ms a vblank (#368), #225 no gain; the installed eboot ee6917ac put back"
     }
   ],
   "perf_candidates": [
@@ -356,18 +404,20 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "expected": "Artisans game + OT ms per vblank lower with the fix by more than either side spread; Toasty late vblanks no worse",
       "issue": 259,
       "needs": "hardware",
-      "status": "queued",
+      "status": "no-gain",
       "target": "vita",
-      "ab": "runs/vita/issue-259-2/hw-session-259-2.sh (SHA-1 9622a736): base 3cbbb8a (VPK bc6dcbac) vs fix d561282 (VPK ab10aa9c), Artisans x3 each, Toasty x2 each, ~50 min; read with read-259-2.py. D322 is merged and has no switch: its speed is measured in Vita3K counters only"
+      "ab": "runs/vita/issue-259-2/hw-session-259-2.sh (SHA-1 9622a736): base 3cbbb8a (VPK bc6dcbac) vs fix d561282 (VPK ab10aa9c), Artisans x3 each, Toasty x2 each, ~50 min; read with read-259-2.py. D322 is merged and has no switch: its speed is measured in Vita3K counters only",
+      "result": "2026-12-23 hw (D332): Artisans 9.74 to 9.79 ms a vblank (+0.05, spread 0.00), Toasty late no better; revert to weigh on #259 after #358"
     },
     {
       "title": "Hardware A/B of #355 (D328: terrain ordered by depth, terrain_gpu 0, 2, 3)",
       "expected": "GPU ms a picture up by at most 1.0 (drop above 2.0), captures of mode 2 the same as mode 0",
       "issue": 355,
       "needs": "hardware",
-      "status": "queued",
+      "status": "gain",
       "target": "vita",
-      "ab": "runs/vita/issue-355-1/hw-session-355-2.sh (SHA-1 cdcfd878), VPK spyro-vita-355-2.vpk (9afc42f8), Artisans and Toasty, ~60 min; read with read-355-1.py; not the .broken files"
+      "ab": "runs/vita/issue-355-1/hw-session-355-2.sh (SHA-1 cdcfd878), VPK spyro-vita-355-2.vpk (9afc42f8), Artisans and Toasty, ~60 min; read with read-355-1.py; not the .broken files",
+      "result": "2026-12-23 hw (D332): GPU 6.88 to 6.60 ms a picture in Artisans, 6.37 to 6.09 in Toasty; passes; no default changed"
     },
     {
       "title": "Hardware check of #367 (indexed draws on the SGX)",
@@ -383,9 +433,10 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "expected": "cost of building the marks in the 48 draws after a load, cost of the extra low-poly faces, and the scale dd_budget=auto holds",
       "issue": 354,
       "needs": "hardware",
-      "status": "queued",
+      "status": "no-gain",
       "target": "vita",
-      "ab": "runs/vita/issue-354-2/hw-session-354-2.sh (SHA-1 7d571adb), ~40 min; base-57c8c6d9.vpk (ead188b1) against spyro-vita-354-2.vpk (ba56cd0c)"
+      "ab": "runs/vita/issue-354-2/hw-session-354-2.sh (SHA-1 7d571adb), ~40 min; base-57c8c6d9.vpk (ead188b1) against spyro-vita-354-2.vpk (ba56cd0c)",
+      "result": "2026-12-23 hw (D332): env +0.5 ms a vblank in Artisans at 4x, +1.4 ms a draw on the title; the rule stays, #368 makes it cheaper"
     },
     {
       "title": "Hardware A/B of #357 (D331: terrain_gpu=1, the far and middle land from GPU buffers)",
@@ -527,12 +578,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": {
-    "target": "vita",
-    "since": "2026-12-23T10:46:00Z",
-    "commit": "2cd562d1",
-    "step": "waiting for kh1, then runs/vita/hw-1223/session.sh"
-  },
+  "hardware_pending": null,
   "job": null,
   "batch": null,
   "lanes": [
@@ -954,3 +1000,5 @@ continue.
 - 2026-12-23T07:47+0100 #357: seam where CPU and GPU sectors meet (cache key shared by two points, vertex at the whole pixel). Allowed vcache.c/psx_vcache.h for a mode-1-only fix, ~2 h cap, else counted and handed over.
 - 2026-12-23 11:46: owner: "Test on vita 192.168.2.20". Queued A/Bs #355, #354, #259 run by runs/vita/hw-1223/session.sh after kh1's session; #367 (second app) and #288 (owner at the power button) not in it.
 - 2026-12-23T14:49+0100 merged #357 (D331, terrain_gpu=1 draws the far and middle land; hardware A/B queued, asked the owner). Its gate waited an hour in the Docker queue behind kh1. Lesson: a presenter copy of env_hand.c must not touch the game's note sets or counters; render_ctx_link (linux32 only) catches it. Starting #358.
+- 2026-12-23T15:22+0100 hw session (partial): #355 GPU -0.27 ms Artisans; #354 costs env +0.5 ms a vblank in play at 4x, +1.4 ms a draw on the title (filed #368, after #358: both edit env_hand.c); #225/#259 Artisans +0.05 ms with the fix (no gain), Toasty still running.
+- 2026-12-23T15:45+0100 Vita session done (D332), hardware_pending cleared. When #358 merges: put #355's measured cost into docs/terrain-gpu.md (status line and 5a), then start #368.
