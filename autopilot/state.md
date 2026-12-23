@@ -9,7 +9,42 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 357,
+      "attempt": 1,
+      "agent": "a70158e483b4f1494",
+      "branch": "feat/357-gpu-terrain-step-3-far-and-middle-opaque",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-357",
+      "files": [
+        "src/game/env_hand.c",
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/common/psx_terrain.h",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/pc/terrain_gl.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/linux32/gpu_soft.c",
+        "CMakeLists.txt",
+        "src/platform/common/gpu_walk.c",
+        "src/platform/common/psx_gpu.h",
+        "src/game/order_table.c",
+        "src/game/native_draw.h",
+        "src/platform/vita/main.c",
+        "src/platform/vita/CMakeLists.txt",
+        "src/platform/pc/CMakeLists.txt",
+        "src/platform/linux32/CMakeLists.txt",
+        "tests/walk/",
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "tests/vcache/",
+        "tests/terrain/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-23T06:06Z"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -518,7 +553,12 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     "investigated": true
   },
   "rounds_without_gain": 0,
-  "hardware_pending": null,
+  "hardware_pending": {
+    "target": "vita",
+    "since": "2026-12-23T10:46:00Z",
+    "commit": "2cd562d1",
+    "step": "waiting for kh1, then runs/vita/hw-1223/session.sh"
+  },
   "job": null,
   "batch": null,
   "lanes": [
@@ -937,3 +977,5 @@ continue.
 - 2026-12-23T04:46+0100 merged #355 with #340's design (D328): GO for the slot as depth, terrain_gpu 0 by default; hardware A/B queued. Filed #367 (glDrawElements draws wrong triangles in Vita3K; #357 waits for it). Started #354 stage 2 and #367.
 - 2026-12-23T05:38+0100 merged #367 (D329: Vita3K's 64 MB ring, step 3 keeps glDrawElements; hardware check queued). Kit candidate: kb vita3k-macos-indexed-draws-overrun-64mb-vertex-ring (text in reports/367-1.md). Vita3K window grabs can miss menu text; atlas_cpu=0 avoids it. Running: #354 stage 2.
 - 2026-12-23T07:03+0100 merged #354 (D330, the fill rule; hardware A/B queued; base-e603aaa is stale for longer-distance routes). Lesson: a worker entry's files must include the tests the brief asks for, the gate's scope check reads it. Starting #357.
+- 2026-12-23T07:47+0100 #357: seam where CPU and GPU sectors meet (cache key shared by two points, vertex at the whole pixel). Allowed vcache.c/psx_vcache.h for a mode-1-only fix, ~2 h cap, else counted and handed over.
+- 2026-12-23 11:46: owner: "Test on vita 192.168.2.20". Queued A/Bs #355, #354, #259 run by runs/vita/hw-1223/session.sh after kh1's session; #367 (second app) and #288 (owner at the power button) not in it.
