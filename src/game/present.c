@@ -25,6 +25,7 @@
 #include "psx_walk.h"
 #include "psx_libgpu.h"
 #include "psx_gpu.h" /* the GPU state (gpu_walk.c) */
+#include "pres/pres_blend.h" /* what has a place between two ticks (#353) */
 #if SPYRO_PRESENTER
 #include "pres/pres_draw.h" /* stage 7e-7g (D125, D126, D128): the presenter */
 #include "native_draw.h"    /* stage 7f (D126): g_nd_ranges_walk */
@@ -34,6 +35,7 @@
 #endif
 
 #include <assert.h> /* PsyCross headers use C11 static_assert */
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -854,6 +856,26 @@ static int count_mobys_at(const Moby *mobys) {
 
 static int count_mobys(void) { return count_mobys_at(P32_GET(g_LevelMobys)); }
 
+/* The camera's angles as the last tick left them (#353): after an update that
+ * drew nothing (g_StateSwitch) and put the camera on its sphere, the
+ * sphere's, if they aren't (pres_blend.h) */
+static Vector3D16 camera_angles(void) {
+  Vector3D16 rot = g_Camera.m_Rotation;
+  Vector3D at;
+  if (!g_StateSwitch)
+    return rot;
+  func_80034204(&at); /* reads the sphere, writes only at */
+  if (at.x + g_Spyro.m_Position.x == g_Camera.m_Position.x && at.y + g_Spyro.m_Position.y == g_Camera.m_Position.y &&
+      at.z + g_Spyro.m_Position.z == g_Camera.m_Position.z) {
+    const int off[3] = {g_Camera.m_Sphere.m_Offset.azimuth, g_Camera.m_Sphere.m_Offset.elevation,
+                        g_Camera.m_Sphere.m_Offset.radius};
+    short r[3] = {rot.x, rot.y, rot.z};
+    if (pres_sphere_angles(r, g_Camera.m_Sphere.m_Coords.azimuth, g_Camera.m_Sphere.m_Coords.elevation, off))
+      rot.x = r[0], rot.y = r[1], rot.z = r[2];
+  }
+  return rot;
+}
+
 static long long s_t_update;
 
 void PortPresentBeforeUpdate(void) {
@@ -876,7 +898,7 @@ void PortPresentBeforeUpdate(void) {
   s_prev.level = g_LevelId;
   s_prev.border = D_800756C0;
   s_prev.cam_pos = g_Camera.m_Position;
-  s_prev.cam_rot = g_Camera.m_Rotation;
+  s_prev.cam_rot = camera_angles();
   s_prev.spyro_pos = g_Spyro.m_Position;
   for (i = 0; i < 3; i++) {
     s_prev.spyro_rot[i] = *spyro_rot(&g_Spyro, i);
@@ -903,7 +925,7 @@ void PortPresentBeforeUpdate(void) {
  * game's own range). Jumps (teleports, respawns, camera cuts) are not
  * blended. */
 #define JUMP 0x2000
-static int back(int d) { return d * s_wn / s_wd; } /* d / 2 at 1/2 */
+static int back(int d) { return pres_back(d, s_wn, s_wd); } /* d / 2 at 1/2 */
 static int mid_i(int prev, int cur, int *ok) {
   int d = cur - prev;
   if (d > JUMP || d < -JUMP)
