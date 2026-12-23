@@ -44,3 +44,5 @@
 {"date": "2026-12-23", "id": "same-answers-hash-per-polygon", "note": "base against fix, per polygon`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#355"}
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "judged everything by window grabs, since no host check sees the draw path`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#367"}
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "ran it at 1x, 2x and 4x; at 1x only address-dependent probe counts moved, shown by running the base twice`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#354"}
+{"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "ran the demo and Toasty with `--interp --vcache` on linux32 and macOS, in modes 0 and 1", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#357"}
+{"date": "2026-12-23", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "atlas tiles are decoded from the CPU's VRAM copy, and again when it changes", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#357"}

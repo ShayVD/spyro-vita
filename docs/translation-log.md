@@ -797,3 +797,11 @@ No function translated and nothing taken from OpenPete (the marks were only comp
 | Function | Method | Verified by | Known differences |
 |---|---|---|---|
 | `func_800258F0` (`src/game/env_hand.c` `SectorLists`, `DrawLowSectors`), `src/game/terrain_fill.h`, `port_terrain_fill` and `fill_build` (`src/game/lod.c`) | Past 1x, a low-poly face marked in `terrain_fill.h` is listed and faded by the original `m_LodDistance`, other faces by the scaled one. A sector listed only for its marked faces draws just those. | `tests/lod` `terrain_fill_*` with 6 mutants; same answers at 1x on 8 routes, 0 of 103.4 million polygons changed; Vita3K at 1x identical; sweep 5 of 5 | None at 1x. Past 1x, more low-poly faces than before, never one that 1x wouldn't draw. |
+
+## The far and middle terrain from GPU buffers (2026-12-23, issue #357)
+
+No function translated and nothing taken from OpenPete.
+
+| Function | Method | Verified by | Known differences |
+|---|---|---|---|
+| `func_800258F0` (`src/game/env_hand.c`: `SectorLists`, `DrawLowSectors`, `DrawHighSectors`, `GpuBegin`, `GpuEnd`), `terrain_frame`, `terrain_frame_end`, `terrain_indices` (`terrain_mesh.c`), `terrain_gl.c` (Vita, PC), `gpu_soft_terrain`, `psx_vc_notes_begin`, `psx_vc_notes_end` (`vcache.c`) | The port's own. With `terrain_gpu=1` claimed sectors' opaque faces from zsum 0x2000 are skipped on the CPU and drawn from the level's buffers | `tests/terrain`, `tests/walk` and `tests/vcache` with mutants; same answers with 0 on 8 routes, 0 changed; 9 Vita3K routes identical with 0; same traces and saves with 0 and 1 in all 35 levels | With 1: no wobble on those faces, perspective instead of affine, order inside a slot by depth, fog and colours not rounded |

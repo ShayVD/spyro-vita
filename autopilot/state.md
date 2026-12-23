@@ -9,43 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 357,
-      "attempt": 1,
-      "agent": "a70158e483b4f1494",
-      "branch": "feat/357-gpu-terrain-step-3-far-and-middle-opaque",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-357",
-      "files": [
-        "src/game/env_hand.c",
-        "src/platform/common/terrain_mesh.c",
-        "src/platform/common/psx_terrain.h",
-        "src/platform/vita/terrain_gl.c",
-        "src/platform/pc/terrain_gl.c",
-        "src/platform/vita/gpu_gl.c",
-        "src/platform/pc/gpu_gl.c",
-        "src/platform/linux32/gpu_soft.c",
-        "CMakeLists.txt",
-        "src/platform/common/gpu_walk.c",
-        "src/platform/common/psx_gpu.h",
-        "src/game/order_table.c",
-        "src/game/native_draw.h",
-        "src/platform/vita/main.c",
-        "src/platform/vita/CMakeLists.txt",
-        "src/platform/pc/CMakeLists.txt",
-        "src/platform/linux32/CMakeLists.txt",
-        "tests/walk/",
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "tests/vcache/",
-        "tests/terrain/",
-        "docs/terrain-gpu.md",
-        "docs/translation-log.md"
-      ],
-      "started_at": "2026-12-23T06:06Z",
-      "reported": true
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -422,6 +386,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-354-2/hw-session-354-2.sh (SHA-1 7d571adb), ~40 min; base-57c8c6d9.vpk (ead188b1) against spyro-vita-354-2.vpk (ba56cd0c)"
+    },
+    {
+      "title": "Hardware A/B of #357 (D331: terrain_gpu=1, the far and middle land from GPU buffers)",
+      "expected": "game thread plus walk at least 2.0 ms a vblank less, GPU worst window at most 11 ms, no more late vblanks (drop under 1.0 ms or GPU over 13 ms)",
+      "issue": 357,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-357-1/hw-session-357-1.sh (SHA-1 624b8a1f), VPK spyro-vita-357-1.vpk (9241a511), 19 runs, ~80 min; read run c1 (terrain_check=1) first, then read-357-1.py"
     }
   ],
   "owner_decisions": [
@@ -980,3 +953,4 @@ continue.
 - 2026-12-23T07:03+0100 merged #354 (D330, the fill rule; hardware A/B queued; base-e603aaa is stale for longer-distance routes). Lesson: a worker entry's files must include the tests the brief asks for, the gate's scope check reads it. Starting #357.
 - 2026-12-23T07:47+0100 #357: seam where CPU and GPU sectors meet (cache key shared by two points, vertex at the whole pixel). Allowed vcache.c/psx_vcache.h for a mode-1-only fix, ~2 h cap, else counted and handed over.
 - 2026-12-23 11:46: owner: "Test on vita 192.168.2.20". Queued A/Bs #355, #354, #259 run by runs/vita/hw-1223/session.sh after kh1's session; #367 (second app) and #288 (owner at the power button) not in it.
+- 2026-12-23T14:49+0100 merged #357 (D331, terrain_gpu=1 draws the far and middle land; hardware A/B queued, asked the owner). Its gate waited an hour in the Docker queue behind kh1. Lesson: a presenter copy of env_hand.c must not touch the game's note sets or counters; render_ctx_link (linux32 only) catches it. Starting #358.

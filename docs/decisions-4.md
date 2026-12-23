@@ -595,3 +595,14 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Left:** in level 15 (flight), 4% of the scanned cameras still miss 1,000 px or more at 4x, at worst 2.7% of the screen; before, 59%.
 - **Side effect:** `dd_free` (#271, the owner's rule) lets a draw over the budget keep a longer distance only while it writes no more than at 1x. The missing land made room for that, so some 60 Hz scenes now hold a shorter distance: toasty60 1.623 to 1.594 on average in Vita3K, one window 2.00 to 1.35; dark-hollow 2.014 to 1.940. The rule is unchanged.
 - **Not run on a real Vita.** The A/B (cost of the marks after a load, of the extra faces, and the scale held) is queued.
+
+### D331. With `terrain_gpu=1` the GPU draws the far and middle opaque terrain from per-level buffers (#357, 2026-12-23, after D328 and D329)
+
+- **Why:** step 3 of the OpenPete-style terrain (#340): the game thread stops projecting, fogging and linking the land the GPU can draw, and those faces no longer need the wobble fix.
+- **Chosen:** one indexed draw per class, in the first pass of #355 with its slot keys. The CPU skips the claimed faces one by one and still marks them drawn. Near, semi-transparent and changed terrain and the in-between frame stay with the CPU, and so does everything while a level loads, on the title, in cutscenes and credits, with `subpixel=0` or `tex_filter=1`, and when a mesh is missing or refused.
+- **The seam:** a hairline showed where a CPU sector meets a GPU one, because two vertices can share a pixel in the vertex cache. Terrain faces the CPU draws beside the GPU's note their vertices (`VcNotes`, 28 bytes a face), and such a corner gets its exact place. Not chosen: naming every corner in the `ow` table (2,048 slots).
+- **Counted** (no times): terrain primitive bytes gone net of the notes 54% in Artisans and 67% in Toasty from the level's start, 47% and 62% on the moving routes; 2 to 3 added draws, fewer in all (Toasty 251 to 183); 1.8 MB of video memory; at most 10.6 MB of Vita3K copies.
+- **Two aims missed and accepted by the coordinator,** both well short of the drop line: 4 of 35 levels exceed 12,000 vertices a picture (at most 15,049, Ice Cavern; drop at 20,000), and Artisans' wobble-fix records fall by 36% on the moving route (aim 45%, drop under 25%). Step 4 reports both again.
+- **Checked:** mode 0 is the default and pixel-identical on 9 Vita3K routes, same answers `--strict` on 8 routes; traces and saves the same in modes 0 and 1 in all 35 levels; sweep 5 of 5; the coordinator compared window grabs of four levels. Gate PASS. Run folder: `runtime/autopilot/runs/vita/issue-357-1`.
+- **Left:** Tree Tops, Twilight Harbor and Metalhead save almost nothing yet (steps 4 and 5). The draw-distance limiter sees less work in mode 1 and may hold a longer distance, so comparisons need `dd_budget=0`.
+- **Not run on a real Vita.** Default 0 until the hardware A/B, which is queued.
