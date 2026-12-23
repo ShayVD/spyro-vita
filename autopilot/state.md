@@ -9,7 +9,45 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 358,
+      "attempt": 1,
+      "agent": "a8287914db46ed980",
+      "branch": "feat/358-gpu-terrain-step-4-animated-sectors-and",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-358",
+      "files": [
+        "src/game/pres/",
+        "src/game/render_ctx.c",
+        "src/game/env_hand.c",
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/pc/terrain_gl.c",
+        "tests/terrain/",
+        "src/game/order_table.c",
+        "src/game/native_draw.h",
+        "src/platform/common/psx_terrain.h",
+        "src/platform/common/psx_gpu.h",
+        "src/platform/common/gpu_walk.c",
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/platform/linux32/gpu_soft.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/vita/main.c",
+        "src/platform/vita/CMakeLists.txt",
+        "src/platform/pc/CMakeLists.txt",
+        "src/platform/linux32/CMakeLists.txt",
+        "tests/pres/",
+        "tests/walk/",
+        "tests/vcache/",
+        "tests/render_ctx/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-23T13:50Z"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
