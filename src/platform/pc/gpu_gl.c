@@ -1202,6 +1202,24 @@ static int depth_init(void) {
   return 0;
 }
 
+/* The packet's textures lie in VRAM: what a target drew over one comes back
+ * first (none does in play) */
+static void terrain_ready(const TerrainPacket *p) {
+  int i;
+  for (i = 0; i < s_ntargets; i++) {
+    const Target *const t = &s_targets[i];
+    uint32_t k;
+    if (!t->cpu_stale)
+      continue;
+    for (k = 0; k < p->mesh->tiles && !terrain_tile_in(p->mesh, k, t->x, t->y, t->w, t->h); k++)
+      ;
+    if (k < p->mesh->tiles) {
+      sync_rect(t->x, t->y, t->w, t->h);
+      terrain_gl_vram(t->x, t->y, t->w, t->h);
+    }
+  }
+}
+
 void gl_GR_DrawTriangles(int start_vertex, int triangles) {
   Target *t = s_cur;
   int n = triangles * 3;
@@ -1221,6 +1239,7 @@ void gl_GR_DrawTriangles(int start_vertex, int triangles) {
       g_terrain_stats.lost++;
       return;
     }
+    terrain_ready(d.terrain);
   } else if (s_texmode != P_UNTEX && any_stale()) {
     sync_pages(start_vertex, n);
   }

@@ -413,6 +413,11 @@ void terrain_uniforms(const TerrainView *v, int lp, float u[5][4]);
 
 /* The programs; 0: they don't build, and terrain_gpu=1 can't be on. */
 int terrain_gl_init(void);
+/* The Vita's: takes up the packet's mesh, before anything of the picture is
+ * bound (the PC's terrain_gl_draw does it itself). 1: the bound target and
+ * its state are gone (terrain_check=1's work). */
+int terrain_gl_take(const TerrainPacket *p);
+extern int g_terrain_check;
 /* Draws the packet into the bound target, depth test and write already set.
  * vram: the CPU's. Returns 1 if it drew (or had nothing to), 0 if it can't. */
 int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float hh, const uint16_t *vram);
