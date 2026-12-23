@@ -42,7 +42,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/terrain-gpu.md",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-23T06:06Z"
+      "started_at": "2026-12-23T06:06Z",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
