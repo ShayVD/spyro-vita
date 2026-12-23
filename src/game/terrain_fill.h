@@ -31,9 +31,9 @@
 #include <string.h>
 
 /* A level has at most 255 sectors (the occlusion lists name them in a byte,
- * 0xFF ending the list), a sector 255 faces. The most LP faces on the disc
- * are 4,113 at most in a level (tests/lod terrain_fill_levels prints them); a
- * level over TF_FACES gets no marks past them. */
+ * 0xFF ending the list), a sector 255 faces. The largest level on the disc
+ * has 4,113 LP faces (tests/lod terrain_fill_levels prints it); a level over
+ * TF_FACES gets no marks past them. */
 enum { TF_SECTORS = 255, TF_FACES = 8192 };
 enum { TF_GAP = 32 }; /* in the LP vertices' units of 16: 512 in the world */
 enum { TF_OPEN_NUM = 1, TF_OPEN_DEN = 4 };
