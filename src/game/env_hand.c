@@ -387,12 +387,14 @@ u32 pres_sector_copy(u32 sec);
  * fill is NULL at 1x and nothing here changes. Beside the low-poly list, its
  * sectors' numbers; LOW_ONLY_FILL: the sector is there for those faces alone. */
 #define LOW_ONLY_FILL 0x100u
-static u16 s_low_sector[TF_SECTORS + 1];
+enum { LOW_SECTORS = TF_SECTORS + 1 };
+static u16 s_low_sector[LOW_SECTORS];
 
 static void SectorLists(s32 group, const CamPos *cam) {
   const u32 env = ADDR(g_Environment);
   const TerrainFill *const fill = port_terrain_fill();
   const u32 lod = PORT_LOD_ENV(AT32(env + 0x24)) >> 4; /* m_LodDistance */
+  const u32 lod1 = AT32(env + 0x24) >> 4;              /* the original's */
   const u32 sectors = AT32(env + 0x0);                    /* m_SectorPointer */
   u32 low = LIST_LOW, high = LIST_HIGH;
   u32 i = 0, n4 = AT32(env + 0x4) << 2; /* m_SectorCount */
@@ -480,10 +482,9 @@ static void SectorLists(s32 group, const CamPos *cam) {
       int far = (kind & SEC_ALWAYS_LOW) || (s32)(lod - (depth + r + 0x100)) < 0;
       if (fill) {
         const u32 num = seen - ADDR(D_800771C8), at = (low - LIST_LOW) >> 2;
-        if (at <= TF_SECTORS)
+        if (at < LOW_SECTORS)
           s_low_sector[at] = (u16)(num | (far ? 0 : LOW_ONLY_FILL));
-        far = far || (tf_sector(fill, num) &&
-                      (s32)((AT32(env + 0x24) >> 4) - (depth + r + 0x100)) < 0);
+        far = far || (tf_sector(fill, num) && (s32)(lod1 - (depth + r + 0x100)) < 0);
       }
       if (far) {
         low += 4;
@@ -570,14 +571,15 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
     u32 entry, clip, sec, w, oz, ox, oy, counts, vp, vend, next, scr, all, cols, poly, pend;
     u32 num = 0, face0; /* the sector's number, when it has faces that stay (#354) */
     int filled = 0, only = 0;
+    const u32 at = (list - LIST_LOW) >> 2;
     entry = AT32(list);
     list += 4;
     if (PORT_LOD_ENV_FULL(fp, 0))
       entry = 0;
     if (!entry)
       break;
-    if (fill && (list - LIST_LOW) >> 2 <= TF_SECTORS + 1) {
-      num = s_low_sector[((list - LIST_LOW) >> 2) - 1];
+    if (fill && at < LOW_SECTORS) {
+      num = s_low_sector[at];
       only = (num & LOW_ONLY_FILL) != 0;
       num &= 0xFF;
       filled = tf_sector(fill, num);

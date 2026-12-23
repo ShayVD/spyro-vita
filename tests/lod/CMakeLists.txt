@@ -41,7 +41,8 @@ spyro_mutant_test(terrain_fill_synth_mutant4 "FAIL: malformed: .*synth: [0-9]+ c
 # As tests/terrain's test_terrain_env
 add_executable(test_terrain_fill_env test_terrain_fill_env.c)
 target_include_directories(test_terrain_fill_env PRIVATE
-  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common"
+  "${CMAKE_BINARY_DIR}/patched/spyro-1/include")
 target_link_libraries(test_terrain_fill_env PRIVATE -Wl,--start-group spyro_game
   spyro_platform_linux32 spyro_platform_common -Wl,--end-group m pthread)
 target_compile_options(test_terrain_fill_env PRIVATE ${SPYRO_HOST_FLAGS})

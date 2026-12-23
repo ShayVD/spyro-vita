@@ -104,8 +104,9 @@ int g_lod_stats;       /* this draw collects statistics */
  * largest sector was 6,008 bytes and the most after the world 30,852: 8 KB
  * to spare. The far (low-poly) loop's sectors can be far
  * bigger (57 KB for a background sector at 1x), but with the option on it
- * writes only less than at 1x: polygons inside the longer distance are
- * skipped, and sectors wholly inside it aren't listed. */
+ * writes no more than at 1x: polygons inside the longer distance are skipped,
+ * and sectors wholly inside it aren't listed, but for the faces the fill rule
+ * keeps (#354), which 1x draws too. */
 #define ENV_MARGIN 0xB000
 #define FAIRY_CARD_BUF 0x600 /* the span's top under the HUD OT: present.c PortPolySpace (D61) */
 #define MOBY_SHARE 60 /* pass 2's mobys are drawn while the buffer is under this % */
@@ -503,51 +504,48 @@ static void fog_scan(void) {
  * within a gamestate, --lod-guards-only) finishes it first.
  *
  * Two tables in turn, so the presenter can still draw the last level's while
- * the next one's is written. The presenter's copy gets the table with the
- * rest of the state, as a handle: the distance from the arena, in 64s, with
- * the top four bits set so that pres_draw.c lod_begin never takes it for an
- * address in the primitive buffers and moves it. */
-#define FILL_DRAWS 48
-static u32 s_fill_sig[6]; /* the level the marks are for */
-static u32 s_fill;        /* their table's handle, 0 none */
-static int s_fill_ok;     /* finished */
+ * the next one's is written. The renderers' hook reads the finished one
+ * through s_fill, a handle, which the presenter's copy gets with the rest of
+ * the state: the table's distance from the arena, in 64s, with the top four
+ * bits set so that pres_draw.c lod_begin never takes it for an address in the
+ * primitive buffers and moves it. */
+static u32 s_fill; /* this draw's marks, 0 none */
 
-static const TerrainFill *fill_table(void) {
+const TerrainFill *port_terrain_fill(void) {
+  if (g_lod_k <= LOD_ONE || !s_fill)
+    return NULL;
   return (const TerrainFill *)(g_psx_arena_base + (uintptr_t)((intptr_t)(s32)(s_fill << 4) >> 4 << 6));
 }
 
-const TerrainFill *port_terrain_fill(void) {
-  return g_lod_k > LOD_ONE && s_fill_ok ? fill_table() : NULL;
-}
-
 #ifndef RENDER_PRES
-static TerrainFill s_fill_tables[2];
-static TfWork s_fill_work;
+#define FILL_DRAWS 48
+static struct {
+  TerrainFill t[2];
+  int cur;    /* the one in use, or being made */
+  u32 sig[6]; /* the level it is for */
+  TfWork work;
+} s_mark; /* not in LOD_STATE: whatever a presenter frame's draw_begin makes stays made */
 
 static void fill_build(int now) {
   const u32 at = (u32)(uintptr_t)P32_ENC(P32_GET(g_Environment.m_SectorPointer));
   const u32 n = (u32)g_Environment.m_SectorCount;
-  const u32 *const table = n && n <= TF_SECTORS ? fog_words(at, n) : NULL, *a, *b;
+  const u32 *const table = n && n <= TF_SECTORS ? fog_words(at, n) : NULL;
+  const u32 *const a = table ? fog_words(table[0], 6) : NULL, *const b = table ? fog_words(table[n - 1], 6) : NULL;
   TerrainFill *t;
   u32 sig[6], k;
-  if (!table || !(a = fog_words(table[0], 6)) || !(b = fog_words(table[n - 1], 6))) {
-    s_fill_ok = 0;
-    return;
-  }
+  if (!a || !b)
+    return; /* a table mid-load: look again next draw */
   sig[0] = (u32)g_LevelId, sig[1] = at, sig[2] = n, sig[3] = table[0], sig[4] = a[5], sig[5] = b[5];
-  if (!s_fill || memcmp(sig, s_fill_sig, sizeof sig)) {
-    t = s_fill && fill_table() == &s_fill_tables[0] ? &s_fill_tables[1] : &s_fill_tables[0];
-    memset(t, 0, sizeof *t);
-    memcpy(s_fill_sig, sig, sizeof sig);
-    s_fill = 0xF0000000u | ((u32)(((uintptr_t)t - g_psx_arena_base) >> 6) & 0x0FFFFFFFu);
-    s_fill_ok = 0;
+  if (memcmp(sig, s_mark.sig, sizeof sig)) {
+    memcpy(s_mark.sig, sig, sizeof sig);
+    s_mark.cur ^= 1;
+    memset(&s_mark.t[s_mark.cur], 0, sizeof s_mark.t[0]);
   }
-  if (s_fill_ok)
-    return;
-  t = (TerrainFill *)fill_table();
+  t = &s_mark.t[s_mark.cur];
   for (k = now ? n : (n + FILL_DRAWS - 1) / FILL_DRAWS; k && t->n < n; k--)
-    tf_step(t, &s_fill_work, fog_words, table, n);
-  s_fill_ok = t->n == n;
+    tf_step(t, &s_mark.work, fog_words, table, n);
+  if (t->n == n)
+    s_fill = 0xF0000000u | ((u32)(((uintptr_t)t - g_psx_arena_base) >> 6) & 0x0FFFFFFFu);
 }
 #endif
 
@@ -623,6 +621,7 @@ void port_lod_draw_begin(int shown) {
   if (g_DemoMode != DEMO_MODE_NONE && !s_demo_shown)
     s_k = LOD_ONE;
 #endif
+  s_fill = 0;
 #ifndef RENDER_PRES
   if (!level_loading() && (!s_fog || g_lod.fog_rule_off))
     fill_build(s_k > LOD_ONE); /* the fill rule (#354) */
@@ -919,7 +918,7 @@ void port_lod_report(char *out, unsigned len) {
   X(s_poly_lo) X(s_env_limit) X(s_moby_limit) X(s_env_last) X(s_env_end)      \
   X(s_rec2) X(s_st) X(s_logic60) X(s_near) X(s_last_bytes) X(s_last_60) X(s_bt)  \
   X(s_ref_bytes) X(s_ref_ok) X(s_ref_recs) X(s_rec_mark) X(s_fog) X(s_fog_pct)  \
-  X(s_fog_sig) X(s_fill_sig) X(s_fill) X(s_fill_ok)
+  X(s_fog_sig) X(s_fill)
 #define LOD_SIZE(v) + sizeof v
 /* D282: the presenter's copies (pres_draw.c lod_begin) hold LOD_STATE_MAX */
 static_assert(0 LOD_STATE(LOD_SIZE) <= LOD_STATE_MAX, "lod.c's state outgrew LOD_STATE_MAX (lod.h)");
