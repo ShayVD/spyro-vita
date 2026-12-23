@@ -521,3 +521,13 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Unit test `pres_border` and its mutant. Gate: host tests ok (59/59, 259 s), `noassets` ok.
   - Run folder: `runtime/autopilot/runs/vita/issue-335-1`. Nothing ran on a Vita.
 - **Left:** on PAL (50 Hz ticks on a 60 Hz display) every fifth step holds and then moves two lines, because the height is a whole PS1 line; the cause wasn't tested.
+
+### D325. The GPU terrain's buffers hold whole faces in level coordinates, and the vertex stage exists in C first (#356, step 2 of #340's trial, 2026-12-23)
+
+- **Chosen:** Each face has its own vertices, carrying its centroid, because the centroid decides the slot, the depth band and the fog row. One draw per class then needs no per-sector constants. The buffers average 864 KB a level (worst 1,160 KB) plus 82 KB of indices, and u16 indices are enough in every level. The C stage (`terrain_vs_hp`, `terrain_vs_lp`) is the reference the shader must follow. Against `func_800258F0`'s integers the slot is never more than one off (HP 0.61%, LP 2.51% of faces), and the tests hold it there. The bands overlap by 4 units of zsum, so a face at the cut-up edge is drawn twice rather than missed. Semi-transparent faces, faces the game cuts up and malformed sectors stay with the CPU. Nothing calls the module until #357.
+- **Checked:**
+  - All 35 levels from the user's disc: 497,001 checks, 0 failed; counts equal to the design's. Synthetic sectors: 14,991 checks. 12 mutants, all caught.
+  - 30 random cameras a level against the real `func_800258F0`: 0 faces in a wrong place, colour or texture corner; 2 HP faces at the far limit not drawn. Not compared on recorded play.
+  - The Vita program is byte-identical with and without the module, since nothing calls it.
+  - Gate: host tests ok (74/74, 258 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-356-1`.
+- **Not shown:** no frame has been drawn from these buffers, and nothing is known about speed.
