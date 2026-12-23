@@ -1431,7 +1431,10 @@ static void pool_next(const TerrainLevelMesh *l, uint32_t swaps, const TerrainPo
   }
   o->nhp = o->nlp = o->nrun = 0;
   o->gen++;
-  s_in.fill++;
+  if (!(uint16_t)++s_in.fill) { /* (a TerrainCutAt has 16 bits of it, and 0 is a new mesh's) */
+    memset(l->cut_at, 0, 2 * l->face_at[l->n.sectors] * sizeof *l->cut_at);
+    s_in.fill++;
+  }
   st->fills++;
   s_in.serial = l->serial;
   s_in.marks = l->marks;
@@ -1818,6 +1821,11 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
     st->sent_bytes += sent;
     if (sent > st->sent_max)
       st->sent_max = sent;
+  } else if (p->nmoved || p->ncut) { /* the same picture again */
+    g_terrain_pool[p->pool].used = swaps;
+    for (i = 0; i < p->nblock; i++)
+      if (p->place[i])
+        g_terrain_places[p->place[i] - 1].used = swaps;
   }
   __atomic_store_n(&d->done, p->id & (TERRAIN_ID_PRES - 1), __ATOMIC_RELEASE);
 }

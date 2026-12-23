@@ -31,8 +31,10 @@ set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
 # written over, 11 the same of what the renderer hasn't placed yet, 12 the
 # stored radius trusted, 13 a texture's changed record missed, 14 a moved
 # face's place in its pool forgets the faces before it; 15 the LP's near limit
-# on the face's mean depth alone (#370)
-foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14 15)
+# on the face's mean depth alone (#370). Near faces (#359): 16 never 4x4, 19 a
+# texture's place taken from a picture on its way, 20 the edges left open, 21 a
+# piece behind the camera dropped, 22 those facing away cut too
+foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14 15 16 19 20 21 22)
   add_test(NAME terrain_synth_mutant${m} COMMAND test_terrain synth -m ${m})
 endforeach()
 spyro_mutant_test(terrain_synth_mutant1 "terrain FAIL: winding: .*terrain synth: [0-9]+ checks, [1-9]")
@@ -50,6 +52,11 @@ spyro_mutant_test(terrain_synth_mutant12 "terrain FAIL: moving: near: .*terrain 
 spyro_mutant_test(terrain_synth_mutant13 "terrain FAIL: textures: a record that changed .*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant14 "terrain FAIL: parts: .*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant15 "terrain FAIL: stage: LP keep .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant16 "terrain FAIL: near: 4x4: .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant19 "terrain FAIL: near: a place: .*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant20 "terrain FAIL: near: 2x2: face 0: an open edge.*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant21 "terrain FAIL: near: a piece behind the camera.*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant22 "terrain FAIL: near: 5 backs cut.*terrain synth: [0-9]+ checks, [1-9]")
 
 # As tests/m2c_diff: the game's libraries, which refer to each other
 add_executable(test_terrain_env test_terrain_env.c "${TERRAIN_C}")
@@ -62,8 +69,10 @@ target_compile_options(test_terrain_env PRIVATE ${SPYRO_HOST_FLAGS} ${TERRAIN_FP
 target_link_options(test_terrain_env PRIVATE -m32 -no-pie)
 add_test(NAME terrain_env COMMAND test_terrain_env "${TERRAIN_WAD}")
 set_tests_properties(terrain_env PROPERTIES SKIP_RETURN_CODE 77)
-# (7: the half units the GTE cuts from each corner's depth left out)
-foreach(m 1 2 3 4 5 7 15)
+# (7: the half units the GTE cuts from each corner's depth left out; near
+# faces (#359): 17 a near texture's orientation, 18 all pieces at the face's own
+# corners' depth)
+foreach(m 1 2 3 4 5 7 15 16 17 18)
   add_test(NAME terrain_env_mutant${m} COMMAND test_terrain_env "${TERRAIN_WAD}" -c 10 -m ${m})
   set_tests_properties(terrain_env_mutant${m} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
@@ -74,3 +83,6 @@ spyro_mutant_test(terrain_env_mutant4 "terrain env FAIL: slot: .*terrain env: FA
 spyro_mutant_test(terrain_env_mutant5 "terrain env FAIL: texture places.*terrain env: FAILED")
 spyro_mutant_test(terrain_env_mutant7 "terrain env FAIL: slot: too many HP faces.*terrain env: FAILED")
 spyro_mutant_test(terrain_env_mutant15 "terrain env FAIL: near limit: .*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant16 "terrain env FAIL: near faces: others than the game's.*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant17 "terrain env FAIL: near faces: a piece isn't the game's.*terrain env: FAILED")
+spyro_mutant_test(terrain_env_mutant18 "terrain env FAIL: near faces: a piece's slot.*terrain env: FAILED")
