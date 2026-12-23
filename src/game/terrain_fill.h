@@ -62,6 +62,20 @@ static inline int tf_face(const TerrainFill *t, uint32_t sec, uint32_t face) {
 #endif
 const TerrainFill *port_terrain_fill(void);
 
+/* What the low-poly pass does with them, counted (#368): only where a build
+ * says TF_COUNT (tests/lod), nothing anywhere else. The only_ ones are of
+ * the sectors listed for their marked faces alone, and part of the others. */
+#ifdef TF_COUNT
+typedef struct {
+  unsigned draws, sectors, verts, faces, tests, prims; /* tests: reads of a mark */
+  unsigned only_sectors, only_verts, only_faces, only_prims;
+} TfCount;
+extern TfCount g_tf_count;
+#define TF_ADD(field, n) (g_tf_count.field += (unsigned)(n))
+#else
+#define TF_ADD(field, n) ((void)0)
+#endif
+
 #ifdef TERRAIN_FILL_BUILD
 /* The test's build can put one deliberate error in, which it must catch. */
 enum { TF_MUT_GAP = 1, TF_MUT_OWN, TF_MUT_AXIS, TF_MUT_CORNER };

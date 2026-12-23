@@ -683,6 +683,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
   const NgteProj P = s_proj;
   NgteSync sync;
   ngte_sync_init(&sync);
+  TF_ADD(draws, 1);
 
   for (;;) {
     u32 entry, clip, sec, w, oz, ox, oy, counts, vp, vend, next, scr, all, cols, poly, pend;
@@ -730,6 +731,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
        * V0 is left holding the next word */
       const u32 nv = counts & 0xFF, v0 = sec + SEC_DATA;
       u32 k;
+      TF_ADD(sectors, 1), TF_ADD(verts, nv);
+      TF_ADD(only_sectors, only), TF_ADD(only_verts, only ? nv : 0);
       ngte_rtps_run(&sync, nv);
       for (k = 0; k < nv; k++) {
         const u32 wk = AT32(v0 + k * 4), vz = LowVZ(wk, oz), vxy = LowVXY(wk, ox, oy);
@@ -764,6 +767,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
       const u32 two_sided = w0 & 0x80, bias8 = (w0 & 0x1F) << 3;
       u32 xy0, xy1, xy2, z0, z1, z2, depth, fade, c0, slot, code;
       u32 near = lod;
+      TF_ADD(faces, 1), TF_ADD(only_faces, only), TF_ADD(tests, filled);
       if (claimed && !(w1 & 4))
         continue;
       if (filled && tf_face(fill, num, (poly - face0) >> 3))
@@ -819,6 +823,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
           u32 c2 = AT32(cols + ((w1 >> 12) & 0xFC));
           u32 c3 = AT32(cols + ((w1 >> 6) & 0xFC));
           slot = ot + (((depth + (w1 & 0xF8)) + 0x40) << 3);
+          TF_ADD(prims, 1), TF_ADD(only_prims, only);
           code = 0x38000000;
           if (w1 & 4) {
             code += 0x2000000;
@@ -881,6 +886,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sect
           u32 c1 = AT32(cols + ((w1 >> 18) & 0xFC));
           u32 c2 = AT32(cols + ((w1 >> 12) & 0xFC));
           slot = ot + (((depth + (w1 & 0xF8)) + 0x40) << 3);
+          TF_ADD(prims, 1), TF_ADD(only_prims, only);
           code = 0x30000000;
           if (w1 & 4) {
             code += 0x2000000;
