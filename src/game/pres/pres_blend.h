@@ -47,4 +47,32 @@ static inline int pres_sphere_angles(short *rot, int az, int el, const int *off)
   return bad;
 }
 
+/* ---- line particles: a streak between two positions ----
+ *
+ * Types 1 and 4 are drawn from m_Position to m_Line.m_End
+ * (particles_hand.c), so both ends move or neither does. c, p: a slot's
+ * start and end now and a tick ago (6 shorts); dt: how far its timer moved.
+ *
+ * And a slot can hold another spark a tick later: a dying one's is taken at
+ * once, and most of these start at a random timer, so the timer doesn't
+ * tell. The line does: every one of them moves along itself, by half its
+ * length or the whole of it, and up to 2 at random (particle_update.c
+ * classes 65, 70-72, 77, 79, 80), once a tick. A start further from the last
+ * one than that is another spark's, with nothing between the two. */
+static inline int pres_is_line(int type) { return type == 1 || type == 4; }
+static inline int pres_line_same(const short *c, const short *p, int dt) {
+  int k;
+  if (dt < 0 || dt > 1)
+    return 0;
+  for (k = 0; k < 3; k++)
+    if (pres_abs(c[k] - p[k]) > dt * (pres_abs(p[3 + k] - p[k]) + 2))
+      return 0;
+  return 1;
+}
+static inline void pres_blend_line(short *c, const short *p, int wn, int wd) {
+  int k;
+  for (k = 0; k < 6; k++)
+    c[k] = (short)(c[k] - pres_back(c[k] - p[k], wn, wd));
+}
+
 #endif

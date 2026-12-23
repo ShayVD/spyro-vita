@@ -962,7 +962,9 @@ static void mid_rot8(Vector3D8 *cur, const Vector3D8 *prev) {
 
 /* Particles keep their slot for life (particle_alloc.s); a slot whose class
  * and render type match and whose timer moved on a little is the same
- * particle one tick later. A reused slot starts its timer again. */
+ * particle one tick later. A reused slot starts its timer again (not every
+ * line's: pres_line_same). */
+static_assert(offsetof(ParticleData, m_Line.m_End) == 6, "a line's ends are 6 shorts from m_Position");
 #define PARTICLE_JUMP 0x800
 static void blend_particles(Particle *parts) {
   int i, k;
@@ -975,6 +977,13 @@ static void blend_particles(Particle *parts) {
     if (c->m_Class != p->m_Class || c->m_RenderType != p->m_RenderType ||
         c->m_Timer < p->m_Timer || c->m_Timer - p->m_Timer > 16)
       continue;
+    if (pres_is_line(c->m_RenderType)) { /* both ends, or neither (pres_blend.h, #353) */
+      if (pres_line_same(cp, pp, c->m_Timer - p->m_Timer)) {
+        pres_blend_line(cp, pp, s_wn, s_wd);
+        g_present_stats.particles_blended++;
+      }
+      continue;
+    }
     for (k = 0; k < 3; k++) {
       d[k] = cp[k] - pp[k];
       if (d[k] > PARTICLE_JUMP || d[k] < -PARTICLE_JUMP)
