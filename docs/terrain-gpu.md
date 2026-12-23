@@ -184,7 +184,7 @@ A sector's opaque faces are drawn by the GPU or by the CPU walk. The unit is a s
 - **LP** was drawn a little inside the HP's range until #370: the HP covers it, except where the LP's outline is the wider one (5d). Now the shader drops the faces the game drops (5e).
 
 ### Near plane
-In steps 3 and 4 no GPU face can reach the camera: close sectors stay on the CPU, so `w` is always positive. Step 5 (5e) removes that and relies on the hardware's clipping. vitaGL's W-clamp setting must be tested then.
+In steps 3 and 4 no GPU face can reach the camera: close sectors stay on the CPU, so `w` is always positive. Step 5 (5e) removes that and relies on the hardware's clipping. vitaGL's W-clamp setting stays on (5e).
 
 ### Animated sectors
 The plan was a dynamic buffer per animated sector with two values a vertex, blended in the shader. **Step 4 built something smaller (5d):** only the faces that changed are sent, and nothing is blended, because the CPU path shows moving vertices at the game tick's place too.
@@ -537,6 +537,13 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
   - Twilight Harbor 9380: Spyro's golden crest, seen edge-on, one pixel wide over 83 rows instead of 15. Not terrain. By elimination it is a corner's place within its pixel (the lookup has no terrain points in mode 1); not traced further.
 - **Faces through the camera** (Metalhead, Spyro placed inside a tree by a diagnostic build): mode 0 clamps the corners behind the camera and draws a stray wedge. The GPU cuts the face where it is.
 - Vita3K shows the same classes on Stone Hill, Metalhead and Twilight Harbor, its torn floor in mode 0 included.
+
+**The W clamp stays on.** gxm can raise a vertex's `w` to a small positive value before it divides by it. That is on by default (`sceGxmSetWClampEnable`); vitaGL turns it off only when built with `DISABLE_W_CLAMPING=1`, and the installed library isn't.
+- **Why on:** the clip depth here is `key * w`, so the hardware's near plane, `z + w >= 0`, is `w >= 0`. A face through the camera is cut at exactly `w = 0`, and the clamp is what keeps its new corners from being divided by zero. Nothing the GPU draws needs it off.
+- **Tested both ways in Vita3K:** a diagnostic build switched it off before every terrain draw. All 68 window grabs of Twilight Harbor and Dark Hollow, with walls and floors at the camera, are the same byte for byte.
+- **That test can't settle it.** Vita3K's `sceGxmSetWClampEnable` and `sceGxmSetWClampValue` are empty (its public source, read 2026-12-24), so it never saw the difference.
+- **Only hardware can say** whether the SGX clips these faces before it clamps, and whether the cut corners land right. What to look for: a wall or floor at the camera that flickers, is torn or stretches over the picture. The step's report leaves a second VPK with the clamp off.
+- **If it goes wrong with the clamp on,** take a small constant off the clip depth, so that faces are cut just before `w = 0` and the setting no longer matters. Not built: it moves every depth a little, and nothing shows that it is needed.
 
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
