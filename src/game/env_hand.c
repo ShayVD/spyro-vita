@@ -462,7 +462,6 @@ static void GpuSector(TerrainPacket *gpu, u32 num, u32 depth, u32 data, u16 *low
     *low |= LOW_GPU;
   if (!high)
     return;
-  *high = (u16)num;
   if (near)
     GPU_STAT(cpu_close);
   else if (terrain_claim(gpu, &lv, data, num, 0, (s32)depth, &reach) == TERRAIN_CLAIMED)
@@ -591,8 +590,10 @@ static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector, u16 *high
         if (!PORT_LOD_NEAR_FULL(high)) {
           if (gpu) {
             const u32 at = (high - LIST_HIGH) >> 2;
-            if (at < HIGH_SECTORS)
+            if (at < HIGH_SECTORS) {
               gpu_high = &high_sector[at];
+              *gpu_high = (u16)(seen - ADDR(D_800771C8));
+            }
           }
           AT32(high) = entry;
           high += 4;
@@ -614,6 +615,8 @@ static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector, u16 *high
           SectorAnimate(copy, anims);
           SEC_ANIMS_OF(sec, seen) = AT32(copy + SEC_ANIMS);
           data = copy;
+        } else { /* the logic draw may be writing it at this moment */
+          gpu_low = gpu_high = NULL;
         }
       }
 #else
@@ -2535,9 +2538,10 @@ static u32 SplitLast(u32 fp, u32 ot) {
 
 /* This draw's packet for the GPU, or NULL (terrain_gpu=1). A list takes one:
  * a second EnvDraw into it is the CPU's. Not while a level loads, and not in
- * the title, cutscenes and credits: those stay as they are. The buffers are built from the level
- * as it is here, before SectorLists animates it. The in-between frame's rule
- * is the same, and looked at before its thread starts (pres_draw.c). */
+ * the title, cutscenes and credits: those stay as they are. The buffers are
+ * built from the level as it is here, before SectorLists animates it. The
+ * in-between frame's rule is the same, and looked at before its thread starts
+ * (pres_draw.c). */
 static TerrainPacket *GpuBegin(int *claim) {
   const OtSlots *const t = OT_SLOTS_NOW();
   *claim = 0;

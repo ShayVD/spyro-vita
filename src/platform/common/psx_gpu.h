@@ -216,7 +216,7 @@ void psx_gpu_draw_splits_own(PsxGpuWalk *w);
 
 /* the game thread's walk */
 PsxGpuWalk *psx_gpu_game_walk(void);
-extern int g_psx_own_noted; /* ... the presenter's: one walk at a time */
+extern int g_psx_own_noted; /* noted, of the presenter's (vcache.c): one walk at a time */
 
 /* The OT from p to its end: each packet's GP0 commands into the splits and
  * the vertex buffer (PsyCross's ParsePrimitivesLinkedList). single: p is

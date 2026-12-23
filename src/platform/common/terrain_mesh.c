@@ -1032,6 +1032,8 @@ void pres_terrain_prepare(const TerrainLevel *lv, uint32_t textures, int level, 
   Side *const d = &s_side[1];
   uint32_t sig[8];
   d->l = NULL;
+  if (on == 2) /* a list that is only compared: no renderer will place it */
+    __atomic_store_n(&d->done, d->id, __ATOMIC_RELEASE);
   if (!on || !g_terrain_exact || !table || !texture_table(lv, textures) || !lv->count || lv->count > TERRAIN_SECTORS ||
       !l->serial || s_lv.refused || __atomic_load_n(&l->state, __ATOMIC_ACQUIRE) != TERRAIN_READY || side_holds(d))
     return;

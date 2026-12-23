@@ -643,7 +643,6 @@ unsigned g_psx_walk_packets[2];
 int g_terrain_gpu;
 OtSlots *g_ot_slots[2], *g_pres_ot_slots;
 int g_ot_slots_cur;
-int g_psx_own_noted;
 static PsxTerrainStats s_terrain[2]; /* the game thread's walk's, the presenter's */
 
 /* modes 1's and 3's ranks: slot 2047's things put in before the terrain, one slot

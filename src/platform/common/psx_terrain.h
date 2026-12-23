@@ -298,7 +298,8 @@ uint32_t terrain_frame_end(TerrainPacket *p);
 
 /* The presenter's side (#358). prepare: on the game thread, before the
  * presenter's frame starts and before the logic draws: which mesh it may
- * draw from, and what of the game's state it needs (on 0: none this frame).
+ * draw from, and what of the game's state it needs (on 0: none this frame;
+ * 2: the frame is only compared with the game's, and never drawn).
  * The others are the presenter's, on its thread, as the game's. */
 void pres_terrain_prepare(const TerrainLevel *lv, uint32_t textures, int level, int tick, int on);
 TerrainPacket *pres_terrain_frame(int *claim);

@@ -7086,6 +7086,7 @@ static inline __attribute__((always_inline)) void poly_found(void *vertex_, shor
 /* ---- terrain_gpu=1's faces (#357, psx_vcache.h) ---- */
 VcNotes g_vc_notes[VC_NOTE_SETS], g_pres_vc_notes;
 VcNotes *g_vc_note, *g_pres_vc_note;
+int g_psx_own_noted; /* gpu_walk.c sets it */
 static int s_noted; /* a list has had notes: terrain_gpu=1 */
 VcNoteStats g_vc_note_stats, g_pres_vc_note_stats;
 
