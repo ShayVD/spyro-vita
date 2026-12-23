@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** step 1 is built, and its pictures pass on the PC and in Vita3K (#355; section 5a). Its cost on the Vita isn't measured. The switch is `terrain_gpu` (default 0).
+**Status:** steps 1 to 3 are built (#355, section 5a; #356; #357, section 5c). With `terrain_gpu=1` the GPU draws the far and middle opaque terrain from buffers. Its cost on the Vita isn't measured, so the switch stays 0 by default.
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -114,7 +114,7 @@ The Vita had 15,024 KB of video memory free in Artisans (`logs/hw-vh272b1/spyro.
 
 - Semi-transparent terrain is in 6 levels: Crystal Flight, Dream Weavers, Lofty Castle, Icy Flight, Twilight Harbour and Gnasty's Loot.
 - **No terrain texture has a transparent texel**, so opaque terrain never needs `discard`.
-- **The fog palettes are straight lines.** Row 0 to row 15 of each tile fades linearly to a nearly constant colour (mean error 0.28 of 31 levels; one tile in Dry Canyon is off by 7.5). So the fragment is `texel * A + B`, with A and B from the vertex shader and one texture read.
+- **The fog palettes are straight lines** to one colour, a level of 16 in each channel (one tile in Dry Canyon differs). **Corrected in step 3:** row k is `(k - 1/2) / 16` of the way there and row 0 none of it, not `k / 15` of the way to row 15's own colour. The palettes' levels are rounded down, which the half row takes up. The first form left dark texels too light and bright ones too dark by 0.7 of a level; the new one leaves 0.02 (Artisans; the mean error of a texel falls from 0.33 to 0.23 of a level). So the fragment is `texel * A + B`, with A and B from the vertex shader and one texture read.
 - 546 sectors are animated; 163 of them move vertices.
 
 ## 3. What a frame costs today
@@ -320,6 +320,73 @@ Ranges (`glMultiDrawArrays`) would also be right, but each range is a GXM draw: 
 - **Don't use `glDrawElementsBaseVertex`:** vitaGL adds the base to GXM's index-format value (`draw.c`; read, not tested).
 - **Keep a picture's copies under 21 MB** by the rule above, all indexed draws together. Vita3K can have three pictures in flight, so 64 MB is only safe for one. Artisans, at 12.3 MB, can't have every class drawn twice.
 
+### 5c. Step 3 as built (#357)
+
+**What the GPU draws with `terrain_gpu=1`:** every opaque face from 0x2000 of `zsum` out, HP and LP, in at most one draw per class. **What stays with the CPU:**
+
+| Stays | Why |
+|---|---|
+| Sectors with the "close" flag, whole | they can reach the camera |
+| HP faces under 0x2000 that the game may cut up | step 5 |
+| Semi-transparent faces | they blend in the walk's order |
+| Sectors whose data changed since the mesh was built, for the rest of the level | step 4 |
+| The presenter's in-between frame | step 4 |
+| Everything while a level loads, on the title, in cutscenes and in the credits | the data isn't settled |
+| Everything with `subpixel=0`, and on the Vita with `tex_filter=1` | the GPU's faces have exact places and exact texels only |
+| Everything when the mesh is refused (malformed sector, no room) | never a hole |
+
+**How a frame goes**
+- `EnvDraw` asks `terrain_frame` for a packet: the camera and the visible sectors. A sector is claimed only when the renderer has said that it holds the mesh.
+- `DrawLowSectors` and `DrawHighSectors` skip what is claimed, face by face. A sector with nothing left skips its transform and loop. The drawn-faces table (`D_8006FCF4`) still gets its 1s, because near neighbours read it.
+- The packet travels in the list as a split of its own (`PSX_TERRAIN_TEXTURE`). The renderers draw it at the start of the first pass of 5a, with the same depth keys.
+- **Inside a slot** the key also holds up to 0.75 of a step for the face's place in the slot. So two terrain faces in one slot are ordered by depth, where the PS1 orders them by insertion.
+- **The fill rule's marks (#354)** finish some 48 draws after the mesh. The renderer then writes them into the LP vertices and uploads that one buffer again, once (`terrain_marks`; `tests/terrain`, mutant 8). On its examples 1 to 3 mode 1 shows the same land as mode 0 at 2x and at 4x, with the drawn distance logged in both (`g_lod_k` 512 and 1,024 throughout). What differs is texture and sub-pixel edges, and in example 3 mode 0's one-pixel strip of sky in the far water is gone.
+- **The textures** are 32x32 tiles in a 512x256 atlas, decoded from the PS1 VRAM. A tile is decoded again when its pixels or colours in VRAM change.
+
+**The seam** (`VcNotes` in `psx_vcache.h`). In a list with GPU terrain, each terrain face the CPU still draws leaves a note: where its record is and its corners as the GTE took them, 28 bytes. The walk uses it only for a corner that the vertex cache couldn't place, and works that one out exactly. Corners behind the eye or clamped stay as they were.
+- With `terrain_gpu` 0, 2 or 3 nothing is noted and the walk takes its old path.
+- The notes live in two sets, one per native-draw record pool, with the records' own rule: a pool isn't written while its list is walked. The presenter has no notes, so its walk never reads the game's.
+- `tests/vcache/test_vcache_seam.c` holds two vertices on one pixel. Its mutant is the old behaviour, and it fails.
+
+**Counters.** Mode 0 against 1 on the headless host, 270 lists a level from each level's start (Artisans: 7,400), draw distance held at 4x. "Net" counts the seam notes as cost. No times.
+
+| | Terrain's primitive bytes gone | Net of the notes | Wobble-fix records gone |
+|---|---|---|---|
+| Artisans | 58% | **54%** | 50% |
+| Toasty | 68% | **67%** | 58% |
+| All 35 levels | 62% | 59% | 54% |
+| The three lowest: Tree Tops, Twilight Harbor, Metalhead | 5, 15, 20% | -7, 5, 7% | 3, 8, 19% |
+
+- Those three keep most of their terrain on the CPU at the start (near or changed sectors, steps 4 and 5). In Tree Tops the notes cost more bytes than the claim saves.
+- At 2x the shares are nearly the same (Artisans 54%, Toasty 67% net).
+- **GPU work a picture:** 2 draws in Vita3K, at most 3 for a short while in Stone Hill. Vertices, the most in any picture: Artisans 4,985, Toasty 6,282, Stone Hill 9,327 on the routes. In the tour of all levels (host) 31 of 35 stay under 12,000 at every distance. Four go over it in some pictures: Gnasty's Loot at 1x (12,145), Sunny Flight at 2x (13,469) and 4x (14,236), Ice Cavern at 2x (12,288) and 4x (15,049), and Crystal Flight at 4x (12,956). Indices: at most 17,652 (35 KB).
+- **The picture's draws in all fall**, for example from 251 to 183 in Toasty and from 244 to 120 in Stone Hill, because the batches between terrain faces join.
+- **Pixels shaded** (`gpu_fill=1`, Vita3K at 2x): within 2.2% of mode 0 on the Artisans and Toasty routes, never more than 0.6% above it. The meter doesn't model the depth test.
+- **Memory:** at most 1,309 KB of vertices and indices in a level, plus the 512 KB atlas. No level was refused.
+- **Vita3K's copies:** at most 10.6 MB a picture over all levels at 1x, 2x and 4x (Icy Flight).
+
+**Pictures.** With the distance held on both sides (`dd_budget=0`), nothing is missing on any route. On the PC each difference was split with diagnostic builds. Pixels of 2,088,960, over 0 / 8 / 32 steps:
+
+| Shot | All | Wobble removed: the CPU's faces at exact places give the same | Ties in a slot | Left |
+|---|---|---|---|---|
+| Artisans, 7180 | 92,350 / 39,612 / 6,664 | 85,021 / 36,734 / 5,696 | 0 | 8,087 / 2,950 / 929 |
+| Artisans, 6800 | 131,445 / 59,486 / 8,598 | 125,188 / 55,843 / 7,534 | 177 | 14,398 / 5,918 / 1,312 |
+| Stone Hill, 8340 | 70,452 / 33,115 / 9,739 | 54,120 / 26,825 / 8,484 | 43 | 18,440 / 6,702 / 1,301 |
+| Stone Hill, 8720 | 50,110 / 22,094 / 2,667 | 44,665 / 19,897 / 2,440 | 1 | 6,731 / 2,474 / 247 |
+| Toasty, 13940 | 27,336 / 8,436 / 966 | 12,243 / 3,026 / 527 | 0 | 13,087 / 4,615 / 170 |
+
+What is left has these causes: faces drawn affine by the CPU and in perspective here; faces so thin that the GTE's whole-pixel test culls them and the GPU doesn't; faint colour differences on far faces (below); and corners of mobys, whose pixel is no longer shared with a terrain vertex, so the wobble fix finds their place.
+
+**The faint differences cover most at 1x**, up to 17% of a picture (Artisans, 352,871 pixels on the PC, 14,694 of them over 8 steps; Vita3K the same). Two causes:
+- **2 to 8 steps: the fog palettes' rounding.** With the fog's palette row held at 0 on both sides, 284,590 such pixels become 12,655.
+- **One step:** 207,184 pixels keep it without the fog. By the code it is the vertex colours, which the CPU cuts to whole numbers after fading and the shader doesn't. Not tested on its own.
+
+Where nothing is claimed (the title, menus) mode 1 isn't identical to mode 0 either: 4 to 624 pixels of a Vita3K grab differ along edges between two terrain faces. That is mode 3's tie (5a), because mode 1 keeps the CPU's terrain in the same depth pass: all 18 such grabs of the Artisans route equal mode 3's, bit for bit. Two runs of mode 0 are identical (30 grabs), so none of it is noise.
+
+**The draw-distance limiter can hold a longer distance with `terrain_gpu=1`.** It measures the primitive bytes and records of a draw, and there are fewer (Stone Hill in Vita3K with `dd_budget=1`: 1.09x against 1.57x in one window). So compare pictures with `dd_budget=0`. The game's state doesn't see it: traces and saves are the same.
+
+**A check that needs hardware:** `terrain_check=1` draws every vertex of a level through the shader and compares it with the C stage. On the PC 0 differ. Vita3K reads back zeros (D35), so there it checks nothing and says so.
+
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
 
@@ -339,11 +406,11 @@ Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps
 | After | Continue if | Drop if |
 |---|---|---|
 | Step 1, pictures: **passed** (5a) | Mode 2 is identical to mode 0, and mode 3 differs only in terrain ties | Differences remain that need a key image or a second pass |
-| Step 3, pictures | Every difference is wobble removed, or a bug with a known fix | Order or crack errors remain that only the CPU walk can avoid |
-| Step 3, CPU work | At least 45% of the terrain's primitive bytes and wobble-fix records gone in Artisans and Toasty at maximum distance (section 3 predicts 52% and 58% of the bytes) | Under 25% |
-| Step 3, GPU work | At most 12,000 terrain vertices and 6 added draws a picture; pixels shaded (`gpu_fill=1`'s model) within 5% of today | Over 20,000 vertices, or a draw per sector is needed |
-| Step 3, Vita3K's copies (5b) | Under 21 MB a picture in every level | They can't be kept under 64 MB: then Vita3K can't judge it |
-| Step 3, memory | At most 6 MB of video memory in the worst level | Over 10 MB |
+| Step 3, pictures: **passed** (5c) | Every difference is wobble removed, or a bug with a known fix | Order or crack errors remain that only the CPU walk can avoid |
+| Step 3, CPU work: **passed**, 54% and 67% net of the notes, records 50% and 58% (5c) | At least 45% of the terrain's primitive bytes and wobble-fix records gone in Artisans and Toasty at maximum distance (section 3 predicts 52% and 58% of the bytes) | Under 25% |
+| Step 3, GPU work: **vertices missed in 4 of 35 levels** (at most 15,049, 5c), draws and pixels **passed** | At most 12,000 terrain vertices and 6 added draws a picture; pixels shaded (`gpu_fill=1`'s model) within 5% of today | Over 20,000 vertices, or a draw per sector is needed |
+| Step 3, Vita3K's copies (5b): **passed**, 10.6 MB (Icy Flight) | Under 21 MB a picture in every level | They can't be kept under 64 MB: then Vita3K can't judge it |
+| Step 3, memory: **passed**, 1.8 MB with the atlas | At most 6 MB of video memory in the worst level | Over 10 MB |
 | Any step | Game state identical on and off | The game must read or write differently |
 
 Passing these means "worth a hardware run". It doesn't mean faster.
@@ -361,8 +428,8 @@ The thresholds are my judgement. 11 ms leaves about 5 ms of a 16.7 ms frame. Bet
 
 ## 7. Risks
 
-- **Cracks** where a CPU-drawn near face meets a GPU-drawn far one: the two positions come from different arithmetic. Step 3 counts them; step 5 removes most.
-- **Folded quads.** The PS1 culls a quad only when both halves face away; the GPU culls each half. List the cases in step 3.
+- **Cracks** where a CPU-drawn near face meets a GPU-drawn far one. **Step 3 found the cause, and it isn't the arithmetic:** with the borrow in the shader both put a vertex at the same place. The wobble fix finds a CPU vertex's exact place by its whole pixel, and gives none when two vertices share that pixel. Without the GPU's faces the neighbour stayed on the whole pixel too, so there was no gap. Next to a GPU face the gap is up to half a game pixel. The seam notes (5c) close it; step 5 removes most of the seam.
+- **Folded quads.** The PS1 culls a quad only when both halves face away; the GPU culls each half. In `tests/terrain` 346 of 158,210 HP faces and 481 of 191,765 LP faces lose a half this way. None showed as a hole in step 3's pictures.
 - **Vita3K** gets some shader divisions and branches wrong (notes in `gpu_gl.c`). Keep the shaders free of both.
 - **Vertex load.** The GPU gets whole sectors, including faces it then collapses: up to 10,542 vertices a picture, against 2,831 triangles in all today (Artisans).
 - **Room for the slot:** solved in step 1. Two bytes no GPU renderer read hold it.
