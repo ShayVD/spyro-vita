@@ -13,7 +13,7 @@
 
 #include "../../game/terrain_fill.h"
 
-enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT };
+enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT, MUT_MARKS };
 #if TERRAIN_TEST
 extern int g_terrain_mutant;
 #define MUTANT(m) (g_terrain_mutant == (m))
@@ -794,7 +794,7 @@ int terrain_marks(const TerrainPacket *p) {
   TerrainLevelMesh *const l = p->mesh;
   uint32_t i, k;
   int changed = 0;
-  if (!fill || l->marks == fill)
+  if (!fill || l->marks == fill || MUTANT(MUT_MARKS))
     return 0;
   l->marks = fill;
   for (i = 0; i < l->n.sectors; i++) {

@@ -12,6 +12,7 @@
  *
  * test_terrain_env.c compares the same code with the game's renderer. */
 #include "psx_terrain.h"
+#include "../../src/game/terrain_fill.h"
 #include "wad.h"
 
 #include <math.h>
@@ -404,6 +405,45 @@ static void check_refill(void) {
   drop(&c);
 }
 
+/* The fill rule's marks (#354) are ready some 48 draws after the mesh: the
+ * renderer brings its LP vertices up to them then, once */
+static void check_marks(void) {
+  static TerrainFill fill, other;
+  Parts p = parts();
+  TerrainLevel lv;
+  TerrainLevelMesh l;
+  TerrainPacket k;
+  Built b;
+  uint8_t face[10] = {0, 0, 0, 0, 1, 1, 1, 2, 2, 2};
+  int i, v;
+  add_lp(&p, lp_v(0, 1, 3, 2), lp_v(0, 1, 2, 3));
+  add_lp(&p, lp_v(0, 1, 3, 3), lp_v(0, 1, 2, 2));
+  add_lp(&p, lp_v(1, 2, 3, 3), lp_v(0, 1, 2, 2));
+  lv = one(&p);
+  b = build(&lv);
+  CHECK(b.r == TERRAIN_OK && b.n.lp_verts == 10, "marks: %u LP vertices", (unsigned)b.n.lp_verts);
+  if (b.r != TERRAIN_OK || b.n.lp_verts != 10)
+    return;
+  memset(&l, 0, sizeof l), memset(&k, 0, sizeof k);
+  l.n = b.n, l.m = b.m, l.lp_face = face, k.mesh = &l;
+  CHECK(terrain_marks(&k) == 0, "marks: something to do before there are any");
+  fill.n = 1, fill.first[1] = 3, fill.any[0] = 1, fill.keep[0] = 1 << 1; /* the second face */
+  k.fill = &fill;
+  CHECK(terrain_marks(&k) == 1, "marks: finished after the mesh, not taken");
+  for (v = 0; v < 10; v++)
+    CHECK(b.m.lp[v].mark == (face[v] == 1 ? 255 : 0), "marks: vertex %d has %d", v, b.m.lp[v].mark);
+  CHECK(terrain_marks(&k) == 0, "marks: taken twice");
+  k.fill = NULL; /* a draw at 1x */
+  CHECK(terrain_marks(&k) == 0 && b.m.lp[4].mark == 255, "marks: lost at 1x");
+  other.n = 1, other.first[1] = 3; /* no marked face */
+  k.fill = &other;
+  CHECK(terrain_marks(&k) == 1, "marks: other ones not taken");
+  for (i = v = 0; v < 10; v++)
+    i += b.m.lp[v].mark;
+  CHECK(i == 0, "marks: old ones left");
+  drop(&b);
+}
+
 static void on_fault(int sig) {
   static const char m[] = "terrain FAIL: bounds: read past the end of the block\n";
   (void)sig;
@@ -650,6 +690,7 @@ int main(int argc, char **argv) {
     check_winding();
     check_stage();
     check_refill();
+    check_marks();
     check_malformed();
   } else if (argc > 2 && strcmp(argv[1], "levels") == 0) {
     r = levels(argv[2]);
