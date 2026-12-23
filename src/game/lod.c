@@ -8,7 +8,8 @@
  *    initialization.c). func_800258F0 puts each sector in the near
  *    (textured, high-poly) or far (low-poly) list by it, and the far and
  *    near draws fade between the two around it. Nothing but r_environment
- *    reads it;
+ *    reads it. A low-poly face with no high-poly one in its place keeps the
+ *    original's distance (the fill rule, #354, terrain_fill.h);
  *  - each moby's detail distance, (m_Renderer & 0x3F) << 8 (r_moby
  *    func_8001F158/func_800208FC): it only goes into the draw record
  *    (+0x2E), which picks the model's detail and its animation blending;
