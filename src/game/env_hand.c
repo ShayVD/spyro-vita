@@ -399,13 +399,13 @@ void pres_draw_pool(const uint32_t **w, uint32_t *cap); /* pres_draw.h */
 enum { LOW_SECTORS = TF_SECTORS + 1 };
 
 /* terrain_gpu=1 (#357, docs/terrain-gpu.md section 4): the GPU draws a sector's
- * opaque faces from the level's buffers (terrain_mesh.c), its high-poly ones
- * from zsum 0x2000 on. gpu is this draw's packet, or NULL: everything here
+ * opaque faces from the level's buffers (terrain_mesh.c), and the ones near
+ * the camera cut up as here (#359). gpu is this draw's packet, or NULL: everything here
  * then goes as it always did. SectorLists decides which sectors may go, in
  * low_sector and in high_sector, beside the high-poly list; the two passes
  * put each in the packet where they would have drawn it, and leave out just
- * those faces. A sector stays the CPU's when it is close, or when its faces
- * aren't those the buffers were built from. One the game animates goes with
+ * those faces. A sector stays the CPU's when its faces aren't those the
+ * buffers were built from, or when the packet has no room for its near ones. One the game animates goes with
  * its vertices and colours as this frame has them (#358). The in-between
  * frame claims its own the same way, on the presenter's thread. */
 #define LOW_GPU 0x200u
@@ -426,7 +426,7 @@ enum { LOW_SECTORS = TF_SECTORS + 1 };
 #define GPU_ON(gpu) (g_terrain_gpu == 1) /* (a draw without a packet moves the level's sectors too) */
 #endif
 #define HIGH_GPU 0x200u
-#define HIGH_FAR 0x400u /* no vertex nearer than the faces the game cuts up */
+#define HIGH_SKIP 0x400u /* nobody looks at its faces' flags */
 enum { HIGH_SECTORS = 0x200 / 4 };
 
 /* The block of memory sec lies in: the arena, or the presenter's copies of
@@ -449,24 +449,24 @@ static TerrainLevel GpuLevel(u32 sec) {
   lv.sectors = AT32(env + 0x0);
   lv.count = AT32(env + 0x4);
   lv.tiles = AT32(env + 0x20); /* m_TextureCount */
+  lv.hq = AT32(env + 0x1C);    /* m_HQTexturePointer */
   return lv;
 }
 
 /* After the sector's animations, so that its data is this frame's:
  * may the GPU draw its low-poly faces, and its high-poly ones? low, high: its
  * places in the two lists, or -1. */
-static void GpuSector(TerrainPacket *gpu, u32 num, u32 depth, u32 data, u16 *low, u16 *high, int near) {
+static void GpuSector(TerrainPacket *gpu, u32 num, u32 depth, u32 data, u16 *low, u16 *high) {
   const TerrainLevel lv = GpuLevel(data);
   uint32_t reach;
   if (low && terrain_claim(gpu, &lv, data, num, 1, (s32)depth, &reach) == TERRAIN_CLAIMED)
     *low |= LOW_GPU;
-  if (!high)
-    return;
-  if (near)
-    GPU_STAT(cpu_close);
-  else if (terrain_claim(gpu, &lv, data, num, 0, (s32)depth, &reach) == TERRAIN_CLAIMED)
-    /* 8 units: the culling's depth is cut to whole ones */
-    *high |= HIGH_GPU | ((s32)(depth - reach) >= 0x208 ? HIGH_FAR : 0);
+  /* the flags (whole, 2x2, 4x4) are for the edges of the faces cut up on the
+   * CPU beside it: in a level with semi-transparent ones they have to be the
+   * game's. Elsewhere only a sector the packet has no room for reads them,
+   * and "whole" then closes every edge. */
+  if (high && terrain_claim(gpu, &lv, data, num, 0, (s32)depth, &reach) == TERRAIN_CLAIMED)
+    *high |= HIGH_GPU | ((s32)(depth - reach) >= TERRAIN_NEAR_DEPTH || !gpu->mesh->n.hp_semi ? HIGH_SKIP : 0);
 }
 
 static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector, u16 *high_sector, TerrainPacket *gpu) {
@@ -626,7 +626,7 @@ static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector, u16 *high
         terrain_sector_moved(seen - ADDR(D_800771C8), anims);
     }
     if (gpu_low || gpu_high)
-      GpuSector(gpu, seen - ADDR(D_800771C8), depth, data, gpu_low, gpu_high, (entry & 2) != 0);
+      GpuSector(gpu, seen - ADDR(D_800771C8), depth, data, gpu_low, gpu_high);
   }
   CullFlush(&mv);
   PORT_LOD_ENV_LISTS(high);
@@ -1098,11 +1098,8 @@ static inline u32 HighTriRecord(NgteSync *sp, u32 *r, u32 fp, u32 slot, u32 poly
   return fp + 0x28;
 }
 
-/* A face drawn whole that the GPU draws in a claimed sector: opaque, and not
- * one of the few that are whole though nearer than the cut (0x40), where the
- * shader draws nothing */
-#define GPU_FACE(zsum, w3, poly)                                               \
-  (((zsum) >= 0x2000 || ((w3) & 0x80)) && (AT8((poly) + 8) < 0x80 || AT8((poly) + 8) == 0xFF))
+/* A face the GPU draws in a claimed sector: an opaque one */
+#define GPU_FACE(poly) (AT8((poly) + 8) < 0x80 || AT8((poly) + 8) == 0xFF)
 
 static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_sector, TerrainPacket *gpu) {
   const u32 env = ADDR(g_Environment);
@@ -1123,7 +1120,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
   for (;;) {
     u32 entry, mode, sraw, sec, kdelta, w, w3, ox, oy, oz, pf, counts, vp, vend, next, all, vz, vxy;
     u32 scr, sz16, near_t, far_t, poly, pend;
-    int clip_tests = 1, claimed = 0; /* claimed: its opaque faces past the cut are the GPU's */
+    int clip_tests = 1, claimed = 0; /* claimed: its opaque faces are the GPU's */
     u32 *r;
     const u32 at = (list - LIST_HIGH) >> 2;
     entry = AT32(list);
@@ -1145,7 +1142,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
     counts = AT32(sec + SEC_HIGH);
     if (gpu && at < HIGH_SECTORS && (high_sector[at] & HIGH_GPU) && gpu->nhp < TERRAIN_SECTORS) {
       const u32 s = high_sector[at] & 0xFF;
-      if ((high_sector[at] & HIGH_FAR) && !gpu->mesh->m.sec[s].hp_semi.count) {
+      if ((high_sector[at] & HIGH_SKIP) && !gpu->mesh->m.sec[s].hp_semi.count) {
         gpu->hp[gpu->nhp++] = (u8)s;
         memset(P32_DEC(pf), 1, counts >> 16 & 0xFF); /* drawn whole: their neighbours' edges look here */
         GPU_STAT(whole);
@@ -1283,7 +1280,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
             goto queue_2x2;
         }
         /* draw it */
-        if (claimed && GPU_FACE(zsum, w3p, poly)) {
+        if (claimed && GPU_FACE(poly)) {
           AT8(pf) = 1;
           GPU_STAT(faces);
           continue;
@@ -1396,7 +1393,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
         if (!(w3p & 0x40))
           goto queue_2x2;
       }
-      if (claimed && GPU_FACE(zsum, w3p, poly)) {
+      if (claimed && GPU_FACE(poly)) {
         AT8(pf) = 1;
         GPU_STAT(faces);
         continue;
@@ -1480,6 +1477,11 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       continue;
 
     queue_2x2:
+      if (claimed && GPU_FACE(poly)) {
+        AT8(pf) = 2;
+        GPU_STAT(faces);
+        continue;
+      }
       if (!(sraw & 1))
         AT32(l2x2) = MEM_SUBDIV_HDR(sraw), l2x2 += 4;
       sraw |= 1;
@@ -1488,6 +1490,11 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       AT8(pf) = 2;
       continue;
     queue_4x4:
+      if (claimed && GPU_FACE(poly)) {
+        AT8(pf) = 4;
+        GPU_STAT(faces);
+        continue;
+      }
       if (!(sraw & 2))
         AT32(l4x4) = MEM_SUBDIV_HDR(sraw), l4x4 += 4;
       sraw |= 2;
@@ -2587,15 +2594,14 @@ static TerrainPacket *GpuBegin(int *claim) {
 #endif
 }
 
-/* The camera and the marks, and the packet's number for the list */
-static u32 GpuEnd(TerrainPacket *gpu) {
+/* The camera, before the sectors are claimed: their near faces go by it */
+static void GpuCamera(TerrainPacket *gpu) {
   const u32 cam = ADDR(g_Camera), env = ADDR(g_Environment);
-  const NgteProj P = s_proj;
+  const NgteProj P = ngte_proj_get(); /* (the offset and the distance; the matrix is still the view's) */
   TerrainCamera *const c = &gpu->cam;
-  const int r[9] = {P.r11, P.r12, P.r13, P.r21, P.r22, P.r23, P.r31, P.r32, P.r33};
   int k;
-  for (k = 0; k < 9; k++)
-    c->r[k / 3][k % 3] = (int16_t)r[k];
+  for (k = 0; k < 9; k++) /* what EnvDraw loads for the drawing */
+    c->r[k / 3][k % 3] = (int16_t)AT16(cam + (u32)k * 2);
   for (k = 0; k < 3; k++) {
     const s32 p = (s32)AT32(cam + 0x28 + (u32)k * 4);
     c->pos[k] = (float)(p >> 2);
@@ -2607,6 +2613,10 @@ static u32 GpuEnd(TerrainPacket *gpu) {
   c->lod = (s32)PORT_LOD_ENV(AT32(env + 0x24));
   c->lod1 = (s32)AT32(env + 0x24);
   c->cull = (s32)AT32(env + 0x28);
+}
+
+/* The marks, and the packet's number for the list */
+static u32 GpuEnd(TerrainPacket *gpu) {
   gpu->fill = port_terrain_fill();
   return terrain_frame_end(gpu);
 }
@@ -2628,6 +2638,8 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   nd_begin();
   packet = GpuBegin(&claim);
   gpu = claim ? packet : NULL;
+  if (packet)
+    GpuCamera(packet);
   /* the view matrix, no translation: for the sector culling */
   CTC2(r1112, 0);
   PORT_WS_VIEW_ROW0(r1112, r1321);

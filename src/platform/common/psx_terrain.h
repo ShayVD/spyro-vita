@@ -35,6 +35,8 @@ typedef struct {
   uint32_t addr, size;
   uint32_t sectors, count;
   uint32_t tiles;
+  uint32_t hq; /* the records of the textures up close (m_HQTexturePointer), or 0:
+                  a face near the camera is the CPU's */
 } TerrainLevel;
 
 /* ---- the buffers ---- */
@@ -51,7 +53,9 @@ typedef struct {
   uint8_t tile;       /* the texture, 0..127 (0 in an untextured face) */
   uint8_t nosub;      /* 0, or 255: the game never cuts this face up */
   uint16_t uv[2];     /* the corner in its 32x32 tile, 0 or 31 a side; the
-                         renderer adds the tile's place in its atlas */
+                         renderer adds the tile's place in its atlas. A near
+                         face's piece: its texel in the atlas of near
+                         textures (tile 0) */
 } TerrainHpVertex;
 
 /* An LP vertex, 36 bytes: untextured, one colour, fog already in it. */
@@ -81,7 +85,9 @@ enum {
   TERRAIN_LP_2S,
   TERRAIN_CLASSES
 };
-#define TERRAIN_CLASS_IS_LP(k) ((k) >= TERRAIN_LP)
+/* ... and one no mesh has: the pieces of near faces (TerrainCut) */
+enum { TERRAIN_HP_NEAR = TERRAIN_CLASSES, TERRAIN_DRAWS };
+#define TERRAIN_CLASS_IS_LP(k) ((k) == TERRAIN_LP || (k) == TERRAIN_LP_2S)
 
 typedef struct {
   uint32_t first, count;
@@ -168,6 +174,7 @@ typedef struct {
   float lp_near1;            /* the near limit of the marked faces (lod1) */
   float fade;                /* view z where the fade reaches its far end */
   float fog;                 /* the colour every fog palette ends in, 0..1 */
+  float tex_v;               /* a texel's height in the HP's texture */
   float borrow;              /* the game packs a vertex as x + (y << 16), so a
                                 negative x takes one unit from y: how much a
                                 unit is here (HP 1, LP 4). Without it a GPU
@@ -198,6 +205,11 @@ void terrain_vs_lp(const TerrainView *v, const TerrainLpVertex *in, TerrainVsOut
  * edge is drawn twice, never missed. */
 #define TERRAIN_CUT 0x2000
 #define TERRAIN_BAND_SLACK 4
+/* What takes the near limit away from a face the game never cuts: its zsum is
+ * below 0 when its middle is behind the camera (times nosub's 255) */
+#define TERRAIN_NOSUB 16384
+/* ... and a corner nearer than this makes it 4x4 pieces, not 2x2 */
+#define TERRAIN_CUT4 0x140
 
 
 /* The depth is terrain_gpu=3's key (psx_gpu.h): 1 - key / 65536, with key =
@@ -244,14 +256,77 @@ typedef struct {
   uint16_t reach[TERRAIN_SECTORS]; /* from the sphere's centre to the farthest vertex, LP units */
   uint8_t moved[2][TERRAIN_SECTORS]; /* 1: the game has written its HP, its LP since: compare them */
   uint8_t cpu[TERRAIN_SECTORS];   /* 1: the CPU's for the rest of the level */
+  struct TerrainFace *face;       /* the faces the game cuts up when they are near, in the HP's order, */
+  uint32_t face_at[TERRAIN_SECTORS + 1]; /* ... a sector's from here */
+  struct TerrainCutAt *cut_at;    /* the renderer's, two a face: where its pieces are */
   size_t bytes;                   /* all of the arrays */
   int state;          /* TERRAIN_WAITING, _READY, _FAILED: the renderer writes it */
   const void *marks;  /* the renderer's: the marks its buffer has */
 } TerrainLevelMesh;
 enum { TERRAIN_WAITING, TERRAIN_READY, TERRAIN_FAILED };
 
-/* What a picture's moved faces may take, and so the size of a pool */
-enum { TERRAIN_POOL_HP = 4096, TERRAIN_POOL_LP = 1024, TERRAIN_MOVED = 128 };
+/* What a picture's moved faces and near ones may take, and so the size of a
+ * pool */
+enum { TERRAIN_POOL_HP = 8192, TERRAIN_POOL_LP = 1024, TERRAIN_MOVED = 128 };
+
+/* ---- near faces (#359, step 5) ----
+ *
+ * The game cuts a textured face with zsum under TERRAIN_CUT into 2x2 pieces,
+ * or 4x4 when a corner is nearer than TERRAIN_CUT4, each with its own place in
+ * the ordering table and its own part of a finer texture. Whoever draws the
+ * frame picks those faces by the frame's own camera (side_cut), and leaves out
+ * the ones outside the picture or facing away. The renderer makes a face's
+ * pieces the first time a picture needs them and keeps them in the pool. */
+
+typedef struct TerrainFace {
+  uint16_t at;   /* its first vertex, from its sector's */
+  uint8_t flags; /* the texture's rotation, and: */
+  uint8_t tile;
+} TerrainFace;
+enum { TERRAIN_FACE_ROT = 3, TERRAIN_FACE_TRI = 4, TERRAIN_FACE_REV = 8, TERRAIN_FACE_2S = 16 };
+typedef struct TerrainCutAt {
+  uint32_t key; /* what they were made from */
+  uint16_t first, gen; /* the pool's filling */
+} TerrainCutAt;
+
+/* A near face in a frame */
+typedef struct {
+  uint16_t face;  /* its number in the mesh's face[] */
+  uint16_t first; /* the renderer's: its pieces' first vertex in the pool */
+  uint16_t at;    /* its first vertex: the mesh's, or from the sector's moved ones on */
+  uint8_t moved;  /* 0 the mesh's, or 1 + its sector's place in moved */
+  uint8_t flags;
+} TerrainCut;
+enum { TERRAIN_CUT_4 = 1,    /* 4x4 pieces */
+       TERRAIN_CUT_OWN = 2,  /* ... with pictures of their own, sixteen of 32x32 */
+       TERRAIN_CUT_SOFT = 4  /* the renderer's: no room for its texture, so its part of the 32x32 one */ };
+/* A picture's most: vertices, faces (a triangle in 2x2 has 12), indices (72 on
+ * 16 vertices at the most), textures of 64x64 */
+enum { TERRAIN_CUT_VERTS = 4096, TERRAIN_CUTS = TERRAIN_CUT_VERTS / 12 + 1, TERRAIN_CUT_INDICES = TERRAIN_CUT_VERTS / 2 * 9,
+       TERRAIN_BLOCKS = 48 };
+
+/* 64x64 of a near texture: four 32x32 ones, each with its record of the PS1's */
+typedef struct {
+  uint32_t rec[4][2];
+  uint8_t tile, part; /* 0 the 2x2's; 1..4 a quarter of the 4x4's own */
+} TerrainBlock;
+
+/* The atlas of near textures: 8 x 8 places of 64x64. A place gets another
+ * block, or its own as it is now, when the last picture drawn from it is
+ * TERRAIN_FENCE swaps old. */
+enum { TERRAIN_PLACES = 64, TERRAIN_NEAR_W = 512, TERRAIN_NEAR_H = 512 };
+typedef struct {
+  TerrainBlock b;
+  uint32_t serial; /* 1 up a filling; 0: never used */
+  uint32_t used;   /* the swap count at its last picture */
+  uint8_t stale;   /* VRAM has changed under it */
+  uint8_t dirty;   /* to be decoded (the renderer clears it) */
+} TerrainPlace;
+extern TerrainPlace g_terrain_places[TERRAIN_PLACES];
+/* The CPU wrote this rectangle of VRAM. */
+void terrain_places_vram(int x, int y, int w, int h);
+/* Place k's 64x64 pixels into out, row_bytes a row */
+void terrain_place_decode(int k, const uint16_t *vram, uint8_t *out, size_t row_bytes);
 
 /* Vertices of a sector, whole faces, that aren't the mesh's any more: n from
  * its vertex `at` on */
@@ -284,6 +359,13 @@ typedef struct {
   uint32_t nmoved, moved_hp, moved_lp; /* and their vertices */
   uint8_t at[2][TERRAIN_SECTORS]; /* by sector, HP and LP: 0 the mesh's own, else 1 + its place in moved */
   TerrainMoved moved[TERRAIN_MOVED];
+  uint32_t ncut, cut_verts; /* near faces, and their pieces' vertices */
+  TerrainCut cut[TERRAIN_CUTS];
+  uint32_t nblock;
+  TerrainBlock block[TERRAIN_BLOCKS];
+  uint8_t block_of[TERRAIN_TILES][2]; /* 1 + a texture's block; ... the first of its own 4x4's; 0 none */
+  uint8_t place[TERRAIN_BLOCKS];      /* the renderer's: 1 + each block's place, 0 none, */
+  uint32_t place_serial[TERRAIN_BLOCKS]; /* ... and which filling of it */
   uint8_t pool;      /* the renderer's (terrain_place): the pool they are in, */
   uint32_t pool_gen; /* ... and which filling of it */
 } TerrainPacket;
@@ -302,8 +384,13 @@ TerrainPacket *terrain_frame(const TerrainLevel *lv, uint32_t textures, int leve
 void terrain_sector_moved(uint32_t s, uint32_t anims);
 /* May the GPU draw sector s's HP (lp 0) or LP (1) as it is at game address
  * `at` in lv's block (NULL: the level's own), its sphere's centre depth away?
- * After its animations. reach: to its farthest vertex as it is now. */
-enum { TERRAIN_CLAIMED, TERRAIN_CLOSE, TERRAIN_CPU };
+ * After its animations, and with the packet's cam filled in (r, pos, ofx, ofy,
+ * h): its near faces are picked here. reach: to its farthest vertex as it is
+ * now. */
+enum { TERRAIN_CLAIMED, TERRAIN_CPU };
+/* A sector this near may have faces the game cuts up: depth - reach, in the
+ * culling's units (8 of them: its depth is cut to whole ones) */
+#define TERRAIN_NEAR_DEPTH 0x208
 int terrain_claim(TerrainPacket *p, const TerrainLevel *lv, uint32_t at, uint32_t s, int lp, int32_t depth,
                   uint32_t *reach);
 /* The packet is filled in: its number for the list (native_draw.h OtSlots) */
@@ -356,18 +443,21 @@ typedef struct {
    * for it, or wait for the GPU */
   void (*busy)(int pool);
 } TerrainPoolOps;
-/* The packet's moved sectors into the pools, those that aren't there yet;
- * swaps: the pictures shown so far. The side's memory is free again. ops,
+/* The packet's near textures into places, and its moved sectors and near faces
+ * into the pools, those that aren't there yet; swaps: the pictures shown so
+ * far. The side's memory is free again. ops,
  * and each of its members, may be NULL. */
 void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops);
-/* Are the packet's moved vertices still in their pool? (a log's replay) */
+/* Are the packet's vertices and near textures still there? (a log's replay) */
 int terrain_placed(const TerrainPacket *p);
 
 /* The packet's indices, class by class, into out (cap of them); 0 when they
  * don't fit. cls[0], top[0]: those of the mesh's buffers; [1]: those of the
  * packet's pool. top: each draw's highest index. */
-int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[2][TERRAIN_CLASSES],
-                    uint32_t top[2][TERRAIN_CLASSES]);
+int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[2][TERRAIN_DRAWS],
+                    uint32_t top[2][TERRAIN_DRAWS]);
+/* ... and the room they can take at the most */
+#define TERRAIN_INDICES(l) ((l)->n.indices + TERRAIN_CUT_INDICES)
 /* The vertices those count from */
 static inline const TerrainHpVertex *terrain_hp(const TerrainPacket *p, int moved) {
   return moved ? g_terrain_pool[p->pool].hp : p->mesh->m.hp;
@@ -419,12 +509,14 @@ uint32_t terrain_tiles_packet(TerrainTiles *t, const TerrainPacket *p);
  * written by one thread. */
 typedef struct {
   /* the drawing side's: the game thread's, or the presenter's */
-  uint32_t frames, waited, hp_sectors, lp_sectors, whole, cpu_close, cpu_level, cpu_room, faces;
+  uint32_t frames, waited, hp_sectors, lp_sectors, whole, cpu_cut, cpu_level, cpu_room, faces;
   uint32_t moved, decoded; /* moved sectors drawn; ... of which decoded for that frame */
+  uint32_t cuts, cut_verts, cut_max, blocks_max; /* near faces, their pieces' vertices, a frame's most, and textures */
   /* the renderer's */
   uint32_t packets, draws, indices, verts, verts_max, tiles, copies_max, index_max, draws_max;
   uint32_t sent, sent_bytes, sent_max; /* moved sectors put in a pool, with their bytes, and a picture's most */
   uint32_t tile_bytes; /* the textures' that changed */
+  uint32_t cut_new, soft; /* near faces whose pieces were made; faces drawn with the 32x32 texture for want of a place */
   uint32_t fills, busy; /* pools begun, and those a picture on its way may still have read */
   /* since the start */
   uint32_t builds, refused, uploads, lost;
@@ -442,13 +534,14 @@ extern int g_terrain_exact;
 void terrain_stats_line(int pres, char *out, size_t len);
 /* One picture's, as terrain_indices gave it: its draws, and what Vita3K
  * copies for them (docs/terrain-gpu.md 5b). Returns the draws. */
-uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_CLASSES],
-                            uint32_t top[2][TERRAIN_CLASSES]);
+uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAWS],
+                            uint32_t top[2][TERRAIN_DRAWS]);
 
 /* ---- the shader (GLSL ES 1.00; the C stage above, line for line) ----
  * No division, no mod(), no branch. u_cam: the camera, w the fade's end.
  * u_rx, u_ry, u_rw: the clip rows, w key_mul, key_add, fog. u_lim: HP near
- * and far, or LP near, far and the marked faces' near; w the borrow. */
+ * and far and a texel's height in the texture, or LP near, far and the marked
+ * faces' near; w the borrow. */
 #define TERRAIN_VS_PLACE                                                       \
   "attribute vec3 a_pos;\n"                                                    \
   "attribute vec3 a_centre;\n"                                                 \
@@ -481,8 +574,7 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "  qd.z += step(0.5, qd.y) * u_lim.w;\n"                                    \
   "  float qz = dot(u_rw.xyz, a_pos + a_centre - u_cam.xyz) * 4.0 - 2.0;\n"    \
   "  float qslot = qz * (1.0 / 128.0) + floor(a_near.w * 255.0 + 0.5);\n"      \
-  "  float qcut = 1.0 - a_tile.y * (1.0 / 255.0);\n"                           \
-  "  float qkeep = step(u_lim.x * qcut, qz) * (1.0 - step(u_lim.y, qz));\n"    \
+  "  float qkeep = step(u_lim.x - a_tile.y * 16384.0, qz) * (1.0 - step(u_lim.y, qz));\n" \
   "  float qfade = u_cam.w + a_far.w * 8192.0;\n"                              \
   "  float qn = clamp((qfade - dot(u_rw.xyz, qd)) * (1.0 / 4096.0), 0.0, 1.0);\n" \
   "  float qr = clamp((qz * 0.25 - qfade + 4096.0) * (1.0 / 4096.0), 0.0, 1.0);\n" \
@@ -500,7 +592,7 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "#else\n"                                                                    \
   "  float qty = floor(a_tile.x * 0.0625 + 0.001);\n"                          \
   "  vec2 qt = vec2(a_tile.x - qty * 16.0, qty);\n"                            \
-  "  v_uv = (qt * 32.0 + a_uv + 0.002) * vec2(1.0 / 512.0, 1.0 / 256.0);\n"    \
+  "  v_uv = (qt * 32.0 + a_uv + 0.002) * vec2(1.0 / 512.0, u_lim.z);\n"        \
   "  v_a = qc * (255.0 / 128.0) * (1.0 - qr);\n"                               \
   "  v_b = qc * (255.0 / 128.0) * qr * u_rw.w;\n"                              \
   "#endif\n"

@@ -14,7 +14,8 @@
 #include "../../game/terrain_fill.h"
 
 enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT, MUT_MARKS,
-       MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS, MUT_CORNERS };
+       MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS, MUT_CORNERS,
+       MUT_CUT4, MUT_ORIENT, MUT_PIECE, MUT_PLACE, MUT_EDGE, MUT_NOSUB, MUT_BACK };
 #if TERRAIN_TEST
 extern int g_terrain_mutant;
 #define MUTANT(m) (g_terrain_mutant == (m))
@@ -462,6 +463,7 @@ void terrain_view_set(TerrainView *v, const TerrainCamera *c) {
   v->lp_near1 = (float)((c->lod1 >> 7) - 0x3F) - 0.125f;
   v->fade = (float)c->lod * 0.25f;
   v->fog = 128.0f / 255.0f; /* the palettes' level 16, as terrain_tile_decode gives it */
+  v->tex_v = 1.0f / TERRAIN_ATLAS_H;
   v->borrow = 1.0f;
 }
 
@@ -504,7 +506,8 @@ static void finish(const TerrainView *v, TerrainVsOut *o) {
 #define UNORM (1.0f / 255.0f) /* what the attribute fetch does */
 
 void terrain_vs_hp(const TerrainView *v, const TerrainHpVertex *in, TerrainVsOut *o) {
-  const float nofade = (float)in->nofade * UNORM, nosub = (float)in->nosub * UNORM;
+  const float nofade = (float)in->nofade * UNORM;
+  const float nosub = MUTANT(MUT_NOSUB) ? v->hp_near * UNORM : TERRAIN_NOSUB;
   const float zc = place(v, in->pos, in->centre, o->pos);
   const float fade = v->fade + nofade * 8192.0f;
   float near_w, r;
@@ -513,7 +516,7 @@ void terrain_vs_hp(const TerrainView *v, const TerrainHpVertex *in, TerrainVsOut
    * on average */
   o->zsum = zc * 4.0f - (MUTANT(MUT_CUT) ? 0.0f : 2.0f);
   o->slot = o->zsum * (1.0f / 128.0f) + (float)in->bias;
-  o->keep = step(v->hp_near * (1.0f - nosub), o->zsum) * (1.0f - step(v->hp_far, o->zsum));
+  o->keep = step(v->hp_near - (float)in->nosub * nosub, o->zsum) * (1.0f - step(v->hp_far, o->zsum));
   /* FadeColour: by the vertex's own depth, over the last 0x1000 */
   near_w = clamp01((fade - o->pos[3]) * (1.0f / 4096.0f));
   /* the palette row: one for the face, over the last 0x4000 of zsum */
@@ -594,7 +597,7 @@ void terrain_uniforms(const TerrainView *v, int lp, float u[5][4]) {
   u[3][3] = v->fog;
   u[4][0] = lp ? v->lp_near : v->hp_near;
   u[4][1] = lp ? v->lp_far : v->hp_far;
-  u[4][2] = v->lp_near1;
+  u[4][2] = lp ? v->lp_near1 : v->tex_v;
   u[4][3] = v->borrow;
 }
 
@@ -622,6 +625,10 @@ static struct {
  * sector is checked again */
 enum { PACKETS = 16, ROLL = 6, HOLD = 60, JUMP = 4 };
 
+typedef struct {
+  float rw[3], side[4][3];
+} Eye;
+
 /* What draws a frame has of its own: the game thread, and the presenter,
  * which may run beside it. */
 typedef struct {
@@ -642,6 +649,9 @@ typedef struct {
     uint8_t have;
   } now[2][TERRAIN_SECTORS]; /* each moved sector as last decoded */
   TerrainStats *st;
+  const uint8_t *hq; /* the near textures' records, or NULL */
+  Eye eye;           /* the packet's view, once eye_set */
+  int eye_set;
   /* the presenter's, from the game thread (pres_terrain_prepare) */
   TerrainLevelMesh *l;
   TerrainLevel lv;
@@ -818,8 +828,8 @@ static uint16_t reach_now(const Sector *s, const TerrainSector *o, uint16_t buil
 static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
   const uint8_t *const table = sector_table(lv);
   TerrainCounts *const n = &l->n;
-  size_t hp, lp, idx, sec;
-  uint32_t i, j, k, words = 0;
+  size_t hp, lp, idx, sec, cut;
+  uint32_t i, j, k, words = 0, faces = 0;
   uint8_t *b;
   if (!table || !lv->count || lv->count > TERRAIN_SECTORS || terrain_mesh_count(lv, n) != TERRAIN_OK ||
       n->bad == n->sectors || !(n->hp_verts + n->lp_verts))
@@ -834,7 +844,9 @@ static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
     if (sector_open(lv, table, i, &s))
       words += s.nhv + 2 * s.nhc + s.nlv + s.nlc;
   }
-  l->bytes = hp + lp + sec + words * 4 + idx + n->semi + n->lp_verts;
+  j = n->faces[TERRAIN_HP_TEX] + n->faces[TERRAIN_HP_TEX_2S];
+  cut = j * (sizeof *l->face + 2 * sizeof *l->cut_at);
+  l->bytes = hp + lp + sec + words * 4 + cut + idx + n->semi + n->lp_verts;
   b = malloc(l->bytes);
   if (!b)
     return 0;
@@ -842,7 +854,10 @@ static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
   l->m.lp = (void *)(b + hp);
   l->m.sec = (void *)(b + hp + lp);
   l->base = (void *)(b + hp + lp + sec);
-  l->m.idx = (void *)(l->base + words);
+  l->cut_at = (void *)(l->base + words);
+  l->face = (void *)(l->cut_at + 2 * j);
+  l->m.idx = (void *)(l->face + j);
+  memset(l->cut_at, 0, 2 * j * sizeof *l->cut_at);
   l->m.semi = (uint8_t *)l->m.idx + idx;
   l->lp_face = l->m.semi + n->semi;
   if (terrain_mesh_build(lv, n, &l->m) != TERRAIN_OK) {
@@ -856,6 +871,7 @@ static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
     Sector s;
     Face f;
     int c;
+    l->face_at[i] = l->face_at[i + 1] = faces;
     l->cpu[i] = (o->flags & TERRAIN_SEC_BAD) != 0;
     if (l->cpu[i])
       continue;
@@ -874,6 +890,19 @@ static int mesh_build(const TerrainLevel *lv, TerrainLevelMesh *l) {
       for (k = 0; f.cls >= 0 && k < (uint32_t)f.n; k++)
         l->lp_face[v++] = (uint8_t)j;
     }
+    for (j = v = 0; j < s.nhp; j++) {
+      (void)hp_face(&s, j, lv->tiles, &f);
+      if ((f.cls == TERRAIN_HP_TEX || f.cls == TERRAIN_HP_TEX_2S) && !f.nosub) {
+        TerrainFace *const q = &l->face[faces++];
+        q->at = (uint16_t)v;
+        q->tile = (uint8_t)f.tile;
+        q->flags = (uint8_t)(f.rot | (f.n == 3 ? TERRAIN_FACE_TRI : 0) | (f.reversed ? TERRAIN_FACE_REV : 0) |
+                             (f.cls == TERRAIN_HP_TEX_2S ? TERRAIN_FACE_2S : 0));
+      }
+      if (f.cls >= 0)
+        v += (uint32_t)f.n;
+    }
+    l->face_at[i + 1] = faces;
   }
   return 1;
 }
@@ -898,7 +927,7 @@ static int side_holds(Side *d) {
   return 1;
 }
 
-static TerrainPacket *side_begin(Side *d, TerrainLevelMesh *l, const uint8_t *tex) {
+static TerrainPacket *side_begin(Side *d, TerrainLevelMesh *l, const uint8_t *tex, const uint8_t *hq) {
   const uint32_t at = (d->id + 1) % PACKETS;
   TerrainPacket *const p = &d->packet[at];
   uint32_t k;
@@ -918,6 +947,10 @@ static TerrainPacket *side_begin(Side *d, TerrainLevelMesh *l, const uint8_t *te
   memset(p->at, 0, sizeof p->at);
   p->pool = 0;
   p->pool_gen = 0;
+  p->ncut = p->cut_verts = p->nblock = 0;
+  memset(p->block_of, 0, sizeof p->block_of);
+  d->hq = hq;
+  d->eye_set = 0;
   return p;
 }
 
@@ -928,6 +961,12 @@ static uint32_t side_end(Side *d, TerrainPacket *p) {
   d->st->hp_sectors += p->nhp;
   d->st->lp_sectors += p->nlp;
   d->st->moved += p->nmoved;
+  d->st->cuts += p->ncut;
+  d->st->cut_verts += p->cut_verts;
+  if (p->cut_verts > d->st->cut_max)
+    d->st->cut_max = p->cut_verts;
+  if (p->nblock > d->st->blocks_max)
+    d->st->blocks_max = p->nblock;
   __atomic_store_n(&p->id, d->id | d->pres, __ATOMIC_RELEASE);
   return d->id | d->pres;
 }
@@ -955,16 +994,10 @@ static uint8_t *ring_take(Side *d, uint32_t n) {
   return d->ring + (at & (RING - 1));
 }
 
-static int near_test(Side *d, int32_t depth, uint32_t reach) {
-  if (depth - (int32_t)reach >= 0x20)
-    return TERRAIN_CLAIMED;
-  d->st->cpu_close++; /* a vertex near the camera or behind it */
-  return TERRAIN_CLOSE;
-}
-
-/* cpu, moved: this side's view of what the game did to the level */
-static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_t at, uint32_t i, int lp,
-                      int32_t depth, uint32_t *reach, const uint8_t *cpu, uint8_t moved[2][TERRAIN_SECTORS]) {
+/* The sector as it is now: its moved vertices into the packet. cpu, moved:
+ * this side's view of what the game did to the level */
+static int side_moved(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_t at, uint32_t i, int lp,
+                      uint32_t *reach, const uint8_t *cpu, uint8_t moved[2][TERRAIN_SECTORS]) {
   const TerrainLevelMesh *const l = p->mesh;
   const TerrainSector *o;
   uint32_t n, nrun, back;
@@ -979,7 +1012,7 @@ static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_
   }
   *reach = l->reach[i];
   if (!moved[lp][i])
-    return near_test(d, depth, *reach);
+    return TERRAIN_CLAIMED;
   o = &l->m.sec[i];
   if (!sector_open_at(lv, at, &s) || memcmp(&s.w[2], l->head[i], sizeof l->head[i])) {
     d->st->cpu_level++;
@@ -987,16 +1020,11 @@ static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_
   }
   ver = sector_diff(&s, l->base + l->base_at[i], lp, &diff);
   if (!ver)
-    return near_test(d, depth, *reach); /* as it was built */
+    return TERRAIN_CLAIMED; /* as it was built */
   fresh = d->now[lp][i].have && d->now[lp][i].ver == ver;
   if (!fresh)
     d->now[lp][i].reach = reach_now(&s, o, l->reach[i], lp, diff.v), d->now[lp][i].ver = ver, d->now[lp][i].have = 1;
   *reach = d->now[lp][i].reach;
-  if (near_test(d, depth, *reach) != TERRAIN_CLAIMED) {
-    if (!fresh)
-      d->now[lp][i].have = 0; /* (not decoded) */
-    return TERRAIN_CLOSE;
-  }
   if (p->nmoved == TERRAIN_MOVED)
     goto no_room;
   back = d->head - d->now[lp][i].at;
@@ -1025,7 +1053,7 @@ static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_
   if (!n)
     return TERRAIN_CLAIMED; /* only what no opaque face names */
   /* its pool has room for the picture's vertices, and 16 to round up by */
-  if ((lp ? p->moved_lp : p->moved_hp) + n + 16 > (lp ? TERRAIN_POOL_LP : TERRAIN_POOL_HP)) {
+  if ((lp ? p->moved_lp : p->moved_hp + p->cut_verts) + n + 16 > (lp ? TERRAIN_POOL_LP : TERRAIN_POOL_HP)) {
     d->st->cpu_room++;
     return TERRAIN_CPU;
   }
@@ -1046,6 +1074,177 @@ no_room:
   if (!fresh)
     d->now[lp][i].have = 0;
   d->st->cpu_room++;
+  return TERRAIN_CPU;
+}
+
+/* ---- near faces: which (#359) ---- */
+
+/* A record of the textures up close (env_hand.c's hqtex): the edges' pair,
+ * four pairs for the 2x2, sixteen for the 4x4 */
+enum { HQ_BYTES = 0xA8, HQ_2X2 = 0x8, HQ_4X4 = 0x28 };
+
+/* A pair's orientation (D_8006D058): the corners of its tile, as corner_uv's
+ * bits, that a piece's corners (0,0), (1,0), (0,1), (1,1) show; four turns,
+ * then the same mirrored. The pair's own corner is the tile's first texel;
+ * from 64 on the tile is 32x32, below it 16x16. */
+static const uint8_t k_orient[8][4] = {{0, 1, 2, 3}, {1, 3, 0, 2}, {3, 2, 1, 0}, {2, 0, 3, 1},
+                                       {0, 2, 1, 3}, {1, 0, 3, 2}, {3, 1, 2, 0}, {2, 3, 0, 1}};
+static uint32_t orient_of(const uint32_t rec[2]) { return rec[1] >> 25; }
+
+/* Eye: the view as whoever draws the frame needs it: the depth, and the picture's
+ * four sides through the eye (positive inside), from level coordinates less
+ * the camera's */
+static void eye_from(Eye *e, const TerrainCamera *c) {
+  enum { MARGIN = 16 }; /* pixels */
+  static const int from[3] = {2, 0, 1};
+  static const float sign[3] = {1.0f, -1.0f, -1.0f};
+  int a;
+  for (a = 0; a < 3; a++) {
+    const float s = sign[a] / 4096.0f;
+    const float x = (float)c->r[0][from[a]] * s * c->h, y = (float)c->r[1][from[a]] * s * c->h;
+    const float w = e->rw[a] = (float)c->r[2][from[a]] * s;
+    e->side[0][a] = w * (c->ofx + MARGIN) + x;
+    e->side[1][a] = w * (512 + MARGIN - c->ofx) - x;
+    e->side[2][a] = w * (c->ofy + MARGIN) + y;
+    e->side[3][a] = w * (256 + MARGIN - c->ofy) - y;
+  }
+}
+
+static float doti(const float *a, const int32_t *b) {
+  return a[0] * (float)b[0] + a[1] * (float)b[1] + a[2] * (float)b[2];
+}
+
+/* The eye is on the triangle's front */
+static int faces_eye(const int32_t *a, const int32_t *b, const int32_t *c) {
+  return a[0] * ((int64_t)b[1] * c[2] - (int64_t)b[2] * c[1]) + a[1] * ((int64_t)b[2] * c[0] - (int64_t)b[0] * c[2]) +
+             a[2] * ((int64_t)b[0] * c[1] - (int64_t)b[1] * c[0]) > 0;
+}
+
+/* How the game cuts the face: 0 not at all, since none of it shows, 1 2x2,
+ * 2 4x4 */
+static int cut_kind(const Eye *eye, const float cam[3], const TerrainHpVertex *v, int flags) {
+  const int n = flags & TERRAIN_FACE_TRI ? 3 : 4, rev = (flags & TERRAIN_FACE_REV) != 0;
+  int32_t e[4][3];
+  int k, a, ahead = 0, close = 0, out = 15;
+  for (k = 0; k < n; k++) {
+    float w;
+    for (a = 0; a < 3; a++)
+      e[k][a] = (int32_t)(v[k].pos[a] - cam[a]);
+    e[k][2] += e[k][1] > 0; /* (TerrainView.borrow) */
+    w = doti(eye->rw, e[k]);
+    ahead |= w > 0;
+    close |= w < TERRAIN_CUT4;
+    for (a = 0; a < 4; a++)
+      if (doti(eye->side[a], e[k]) >= 0)
+        out &= ~(1 << a);
+  }
+  if (!ahead || out)
+    return 0;
+  if (!(flags & TERRAIN_FACE_2S) && !MUTANT(MUT_BACK)) {
+    if (n == 3 ? !faces_eye(e[0], e[1 + rev], e[2 - rev])
+               : !faces_eye(e[0], e[rev ? 3 : 1], e[rev ? 1 : 3]) && !faces_eye(e[1], e[2 + rev], e[3 - rev]))
+      return 0;
+  }
+  return close && !MUTANT(MUT_CUT4) ? 2 : 1;
+}
+
+/* The vertices of a face's pieces: four or three each, and for a 4x4 with its
+ * own pictures three more an edge (Shape4's) */
+static uint32_t cut_count(int tri, int cut) {
+  if (!(cut & TERRAIN_CUT_4))
+    return tri ? 12 : 16;
+  return (tri ? 48 : 64) + (cut & TERRAIN_CUT_OWN ? tri ? 9 : 12 : 0);
+}
+
+#if TERRAIN_TEST
+extern int g_terrain_test_verts, g_terrain_test_places; /* less room than there is; 0: all of it */
+#define CUT_VERTS (g_terrain_test_verts ? (uint32_t)g_terrain_test_verts : TERRAIN_CUT_VERTS)
+#define PLACES (g_terrain_test_places ? g_terrain_test_places : TERRAIN_PLACES)
+#else
+#define CUT_VERTS TERRAIN_CUT_VERTS
+#define PLACES TERRAIN_PLACES
+#endif
+
+/* The texture's blocks in the packet: the 2x2's, or its own 4x4's too. No
+ * room: none of it, and the renderer draws the pieces softer. */
+static void cut_blocks(const Side *d, TerrainPacket *p, uint32_t tile, int own) {
+  const uint8_t *const rec = d->hq + tile * HQ_BYTES;
+  uint32_t k, b;
+  if (p->block_of[tile][own] || p->nblock + (own ? 4 : 1) > TERRAIN_BLOCKS)
+    return;
+  p->block_of[tile][own] = (uint8_t)(p->nblock + 1);
+  for (b = 0; b < (own ? 4u : 1u); b++) {
+    TerrainBlock *const o = &p->block[p->nblock++];
+    o->tile = (uint8_t)tile;
+    o->part = (uint8_t)(own ? 1 + b : 0);
+    for (k = 0; k < 4; k++) /* (the 4x4's sixteen are in rows of four) */
+      memcpy(o->rec[k], rec + (own ? HQ_4X4 + ((b >> 1) * 8 + (k >> 1) * 4 + (b & 1) * 2 + (k & 1)) * 8 : HQ_2X2 + k * 8),
+             8);
+  }
+}
+
+/* Sector i's near faces into the packet, its moved vertices being there
+ * already. 0: no room, and the sector is the CPU's. */
+static int side_cut(Side *d, TerrainPacket *p, uint32_t i) {
+  const TerrainLevelMesh *const l = p->mesh;
+  const TerrainHpVertex *const mesh = l->m.hp + l->m.sec[i].hp.first, *from = NULL;
+  const uint32_t ncut = p->ncut, verts = p->cut_verts;
+  const TerrainRun *run = NULL, *end = NULL;
+  uint32_t f, to = 0;
+  if (!d->eye_set)
+    eye_from(&d->eye, &p->cam), d->eye_set = 1;
+  if (p->at[0][i]) {
+    const TerrainMoved *const mv = &p->moved[p->at[0][i] - 1];
+    from = mv->from, run = mv->run, end = run + mv->nrun;
+  }
+  for (f = l->face_at[i]; f < l->face_at[i + 1]; f++) {
+    const TerrainFace *const q = &l->face[f];
+    const TerrainHpVertex *v = mesh + q->at;
+    uint32_t at = l->m.sec[i].hp.first + q->at, n;
+    int in = 0, kind, cut, a;
+    float e[3];
+    TerrainCut *c;
+    while (run < end && q->at >= (uint32_t)run->at + run->n)
+      to += run->n, run++;
+    if (run < end && q->at >= run->at)
+      in = 1, at = to + q->at - run->at, v = from + at;
+    for (a = 0; a < 3; a++)
+      e[a] = v->pos[a] + (float)v->centre[a] - p->cam.pos[a];
+    if (dot3(d->eye.rw, e) * 4.0f - 2.0f >= TERRAIN_CUT)
+      continue;
+    kind = cut_kind(&d->eye, p->cam.pos, v, q->flags);
+    if (!kind)
+      continue;
+    if (!d->hq)
+      goto no_room;
+    cut = kind == 2 ? TERRAIN_CUT_4 : 0;
+    if (cut && rd32(d->hq + q->tile * HQ_BYTES + HQ_4X4 + 4) >> 25 >= 64)
+      cut |= TERRAIN_CUT_OWN;
+    n = cut_count(q->flags & TERRAIN_FACE_TRI, cut);
+    if (p->ncut == TERRAIN_CUTS || p->cut_verts + n > CUT_VERTS || p->moved_hp + p->cut_verts + n + 16 > TERRAIN_POOL_HP)
+      goto no_room;
+    cut_blocks(d, p, q->tile, cut & TERRAIN_CUT_OWN ? 1 : 0);
+    c = &p->cut[p->ncut++];
+    c->face = (uint16_t)f, c->first = 0, c->at = (uint16_t)at;
+    c->moved = in ? p->at[0][i] : 0;
+    c->flags = (uint8_t)cut;
+    p->cut_verts += n;
+  }
+  return 1;
+no_room:
+  p->ncut = ncut, p->cut_verts = verts;
+  return 0;
+}
+
+static int side_claim(Side *d, TerrainPacket *p, const TerrainLevel *lv, uint32_t at, uint32_t i, int lp,
+                      int32_t depth, uint32_t *reach, const uint8_t *cpu, uint8_t moved[2][TERRAIN_SECTORS]) {
+  const uint32_t nmoved = p->nmoved, verts = p->moved_hp;
+  const int r = side_moved(d, p, lv, at, i, lp, reach, cpu, moved);
+  if (r != TERRAIN_CLAIMED || lp || depth - (int32_t)*reach >= TERRAIN_NEAR_DEPTH || side_cut(d, p, i))
+    return r;
+  p->nmoved = nmoved, p->moved_hp = verts;
+  p->at[0][i] = 0;
+  d->st->cpu_cut++;
   return TERRAIN_CPU;
 }
 
@@ -1122,7 +1321,7 @@ TerrainPacket *terrain_frame(const TerrainLevel *lv, uint32_t textures, int leve
   state = __atomic_load_n(&l->state, __ATOMIC_ACQUIRE);
   if (state == TERRAIN_FAILED || side_holds(d))
     return NULL;
-  p = side_begin(d, l, tex);
+  p = side_begin(d, l, tex, span(lv, lv->hq, lv->hq ? lv->tiles * HQ_BYTES : ~0u));
   *claim = state == TERRAIN_READY;
   if (*claim)
     g_terrain_stats.frames++;
@@ -1169,7 +1368,8 @@ TerrainPacket *pres_terrain_frame(int *claim) {
     return NULL;
   *claim = 1;
   g_pres_terrain_stats.frames++;
-  return side_begin(d, d->l, texture_table(&d->lv, d->textures));
+  return side_begin(d, d->l, texture_table(&d->lv, d->textures),
+                    span(&d->lv, d->lv.hq, d->lv.hq ? d->lv.tiles * HQ_BYTES : ~0u));
 }
 
 void pres_terrain_sector_moved(uint32_t s, uint32_t anims) { sector_wrote(s_side[1].moved, s, anims); }
@@ -1198,6 +1398,7 @@ TerrainPool g_terrain_pool[TERRAIN_POOLS];
 /* the pool being filled, and what is in it */
 static struct {
   int k;
+  uint32_t fill; /* 1 up a filling of any */
   uint32_t serial;
   const void *marks;
   struct {
@@ -1230,6 +1431,7 @@ static void pool_next(const TerrainLevelMesh *l, uint32_t swaps, const TerrainPo
   }
   o->nhp = o->nlp = o->nrun = 0;
   o->gen++;
+  s_in.fill++;
   st->fills++;
   s_in.serial = l->serial;
   s_in.marks = l->marks;
@@ -1270,14 +1472,310 @@ static void pool_put(const TerrainPacket *p, const TerrainMoved *m, const Terrai
     ops->wrote(s_in.k, m->lp, first, n);
 }
 
+/* ---- near faces: their textures' places and their pieces (#359) ---- */
+
+TerrainPlace g_terrain_places[TERRAIN_PLACES];
+static uint32_t s_place_serial;
+static uint8_t s_place_of[TERRAIN_TILES][5]; /* 1 + the place a block had last */
+
+void terrain_places_vram(int x, int y, int w, int h) {
+  int i, k;
+  for (i = 0; i < TERRAIN_PLACES; i++) {
+    TerrainPlace *const o = &g_terrain_places[i];
+    for (k = 0; k < 4 && o->serial && !o->stale && !o->dirty; k++)
+      o->stale = (uint8_t)terrain_tile_in(o->b.rec[k], x, y, w, h);
+  }
+}
+
+void terrain_place_decode(int i, const uint16_t *vram, uint8_t *out, size_t row_bytes) {
+  int k;
+  for (k = 0; k < 4; k++)
+    terrain_tile_decode(g_terrain_places[i].b.rec[k], vram, out + (size_t)(k >> 1) * 32 * row_bytes + (k & 1) * 32 * 4,
+                        row_bytes);
+}
+
+/* The place that has the block as it is, or one for it; 0: none is free */
+static int block_place(const TerrainBlock *b, uint32_t swaps) {
+  uint8_t *const had = &s_place_of[b->tile][b->part];
+  TerrainPlace *o = *had ? &g_terrain_places[*had - 1] : NULL;
+  int k, best = -1;
+  if (o && o->serial && o->b.tile == b->tile && o->b.part == b->part && !o->stale &&
+      !memcmp(o->b.rec, b->rec, sizeof b->rec)) {
+    o->used = swaps;
+    return *had;
+  }
+  for (k = 0; k < PLACES; k++) {
+    o = &g_terrain_places[k];
+    if (!o->serial) {
+      best = k;
+      break;
+    }
+    if (swaps - o->used >= (MUTANT(MUT_PLACE) ? 1 : TERRAIN_FENCE) &&
+        (best < 0 || swaps - o->used > swaps - g_terrain_places[best].used))
+      best = k;
+  }
+  if (best < 0)
+    return 0;
+  o = &g_terrain_places[best];
+  o->b = *b;
+  o->serial = ++s_place_serial;
+  o->used = swaps;
+  o->stale = 0;
+  o->dirty = 1;
+  *had = (uint8_t)(best + 1);
+  return best + 1;
+}
+
+/* A face in pieces, by its corners (0 four, 1 three) and its cut (2x2, 4x4,
+ * 4x4 with its own pictures): the pieces' corners on the grid of 5 x 5 points,
+ * their triangles, and those along the edges. The middle points of an edge lie
+ * on it but for the last bit, and a neighbour that isn't cut has none of them:
+ * a sliver between them can stay open. So each edge gets the flat triangles
+ * between its points, both ways round (the game's EdgeTriangle). */
+typedef struct {
+  uint8_t g, n, corners, ntri, nedge, npiece;
+  uint8_t at[76];   /* the vertices' points: y * 5 + x */
+  uint8_t like[76]; /* a vertex past the pieces': the one it takes its piece and texture place from */
+  uint8_t idx[168]; /* the pieces' triangles, then the edges' */
+} Shape4;
+static Shape4 s_shape[2][3];
+
+/* The vertex at point a of the piece that has points a and b */
+static uint8_t shape_vertex(const Shape4 *s, int a, int b) {
+  int i, k, m;
+  for (i = 0; i < s->npiece; i++)
+    for (k = 0; k < s->corners; k++)
+      for (m = 0; m < s->corners && s->at[i * s->corners + k] == a; m++)
+        if (s->at[i * s->corners + m] == b)
+          return (uint8_t)(i * s->corners + k);
+  return 0;
+}
+
+static void shape_edge(Shape4 *s, uint8_t a, uint8_t b, uint8_t c) {
+  uint8_t *const o = s->idx + s->ntri + s->nedge;
+  o[0] = o[3] = a, o[1] = o[5] = b, o[2] = o[4] = c;
+  s->nedge += 6;
+}
+
+static void shape_make(Shape4 *s, int tri, int kind) {
+  const int g = kind ? 4 : 2, corners = tri ? 3 : 4;
+  int x, y, e, t;
+  s->g = (uint8_t)g, s->corners = (uint8_t)corners;
+  for (y = 0; y < g; y++)
+    for (x = 0; x < (tri ? 2 * (g - y) - 1 : g); x++) {
+      uint8_t *const at = s->at + s->n, *const i = s->idx + s->ntri;
+      const int q = y * 5 + (tri ? x >> 1 : x);
+      i[0] = s->n, i[1] = (uint8_t)(s->n + 1), i[2] = (uint8_t)(s->n + 2);
+      if (tri && (x & 1)) {
+        at[0] = (uint8_t)(q + 6), at[1] = (uint8_t)(q + 5), at[2] = (uint8_t)(q + 1);
+      } else {
+        at[0] = (uint8_t)q, at[1] = (uint8_t)(q + 1), at[2] = (uint8_t)(q + 5);
+      }
+      if (!tri) {
+        at[3] = (uint8_t)(q + 6);
+        i[3] = (uint8_t)(s->n + 1), i[4] = (uint8_t)(s->n + 3), i[5] = (uint8_t)(s->n + 2);
+      }
+      s->n = (uint8_t)(s->n + corners);
+      s->ntri = (uint8_t)(s->ntri + (tri ? 3 : 6));
+      s->npiece++;
+    }
+  for (e = 0; e < corners; e++) {
+    static const uint8_t from[2][4] = {{0, 0, 1, 2}, {0, 0, 1}}, step[2][4] = {{1, 5, 5, 1}, {1, 5, 4}};
+    const int by = step[tri][e], o = from[tri][e] == 0 ? 0 : from[tri][e] == 1 ? g : g * 5;
+    uint8_t in[4][2]; /* the vertices at both ends of each quarter (half) */
+    for (t = 0; t < g; t++) {
+      in[t][0] = shape_vertex(s, o + t * by, o + t * by + by);
+      in[t][1] = shape_vertex(s, o + t * by + by, o + t * by);
+    }
+    for (t = 0; t < g; t += 2)
+      shape_edge(s, in[t][0], in[t][1], in[t + 1][1]);
+    if (kind == 1) {
+      shape_edge(s, in[0][0], in[1][1], in[3][1]);
+    } else if (kind == 2) { /* its halves' pictures lie apart: one of them for the whole edge */
+      s->at[s->n] = (uint8_t)o, s->like[s->n] = in[0][0];
+      s->at[s->n + 1] = (uint8_t)(o + 2 * by), s->like[s->n + 1] = in[1][1];
+      s->at[s->n + 2] = (uint8_t)(o + 4 * by), s->like[s->n + 2] = in[1][1];
+      shape_edge(s, s->n, (uint8_t)(s->n + 1), (uint8_t)(s->n + 2));
+      s->n = (uint8_t)(s->n + 3);
+    }
+  }
+}
+
+static const Shape4 *shape_of(int face, int cut) {
+  Shape4 *const s = &s_shape[(face & TERRAIN_FACE_TRI) != 0][cut & TERRAIN_CUT_OWN ? 2 : cut & TERRAIN_CUT_4 ? 1 : 0];
+  if (!s->n)
+    shape_make(s, (face & TERRAIN_FACE_TRI) != 0, cut & TERRAIN_CUT_OWN ? 2 : cut & TERRAIN_CUT_4 ? 1 : 0);
+  return s;
+}
+
+/* The points' colours, in the game's order of halvings (Subdiv2x2Quad and the
+ * rest): a point, and the two it is the middle of */
+static const uint8_t k_mid[2][2][64] = {
+  {{1, 0, 2, 11, 10, 12, 5, 0, 10, 7, 2, 12, 6, 2, 10},
+   {12, 4, 20, 2, 0, 4, 1, 0, 2, 3, 4, 2, 7, 12, 2, 10, 0, 20, 5, 0, 10, 15, 20, 10, 11, 12, 10, 14, 4, 24, 9, 4, 14,
+    19, 24, 14, 13, 12, 14, 22, 20, 24, 21, 20, 22, 23, 24, 22, 17, 12, 22, 6, 0, 12, 8, 4, 12, 16, 20, 12, 18, 24, 12}},
+  {{1, 0, 2, 5, 0, 10, 6, 2, 10},
+   {2, 0, 4, 1, 0, 2, 3, 4, 2, 10, 0, 20, 5, 0, 10, 15, 20, 10, 12, 4, 20, 8, 4, 12, 16, 20, 12, 6, 0, 12, 7, 4, 10,
+    11, 20, 2}}};
+
+static uint32_t colour_mid(uint32_t a, uint32_t b) { return ((a & 0xFFFEFEFFu) + (b & 0xFFFEFEFFu)) >> 1; }
+
+/* The face's pieces into o. v: its corners */
+static void pieces(const TerrainPacket *p, const TerrainCut *c, const TerrainHpVertex *v, TerrainHpVertex *o) {
+  const TerrainFace *const f = &p->mesh->face[c->face];
+  const Shape4 *const s = shape_of(f->flags, c->flags);
+  const int tri = (f->flags & TERRAIN_FACE_TRI) != 0, g = s->g, big = g == 4;
+  const uint8_t *const mid = k_mid[tri][big];
+  static const uint8_t bits[4][4] = {{0, 1, 2, 3}, {1, 3, 0}, {3, 2, 1}, {2, 0, 3}};
+  const uint8_t *const turn = bits[tri ? f->flags & TERRAIN_FACE_ROT : 0]; /* the corners' places in the texture */
+  int32_t at[25][3], centre[3] = {0, 0, 0};
+  uint32_t col[25];
+  int x, y, a, k, cell[2] = {0, 0};
+  for (y = 0; y <= g; y++)
+    for (x = 0; x <= (tri ? g - y : g); x++)
+      for (a = 0; a < 3; a++) {
+        const int32_t p0 = (int32_t)v[0].pos[a], p1 = (int32_t)v[1].pos[a];
+        const int32_t p2 = (int32_t)v[tri ? 2 : 3].pos[a], p3 = tri ? 0 : (int32_t)v[2].pos[a];
+        at[y * 5 + x][a] = tri ? (p0 * (g - x - y) + p1 * x + p2 * y) >> (big ? 2 : 1)
+                               : (p0 * (g - x) * (g - y) + p1 * x * (g - y) + p2 * (g - x) * y + p3 * x * y) >> (big ? 4 : 2);
+      }
+  for (k = 0; k < (tri ? 3 : 4); k++) {
+    const uint8_t *const n = v[tri ? k : k ^ k >> 1].near_c; /* (0, 1, 3, 2) */
+    col[(k >> 1) * g * 5 + (k & 1) * g] = (uint32_t)n[0] | (uint32_t)n[1] << 8 | (uint32_t)n[2] << 16;
+  }
+  for (k = 0; k < 63 && (mid[k + 1] | mid[k + 2]); k += 3)
+    col[mid[k]] = colour_mid(col[mid[k + 1]], col[mid[k + 2]]);
+  for (k = 0; k < s->n; k++) {
+    const int own = k >= s->npiece * s->corners, like = own ? s->like[k] : k, first = like - like % s->corners;
+    const int n = s->at[k];
+    TerrainHpVertex w;
+    int q[2] = {0, 0}, sq[4][2], m;
+    if (own || k == first) {
+      /* the piece's middle, as the game weighs it, and its cell of the
+       * texture: the corner nearest the texture's first texel */
+      for (a = 0; a < 3; a++) {
+        const uint8_t *const i = s->at + first;
+        centre[a] = (at[i[0]][a] + at[i[1]][a] + at[i[2]][a] + at[i[tri ? 2 : 3]][a] + 2) >> 2;
+      }
+    }
+    for (m = 0; m < s->corners; m++) {
+      const int px = s->at[first + m] % 5, py = s->at[first + m] / 5;
+      for (a = 0; a < 2; a++) {
+        const int c0 = turn[0] >> a & 1, c1 = turn[1] >> a & 1, c2 = turn[2] >> a & 1;
+        sq[m][a] = c0 * g + (c1 - c0) * px + (c2 - c0) * py;
+        cell[a] = m == 0 || sq[m][a] < cell[a] ? sq[m][a] : cell[a];
+      }
+    }
+    for (a = 0; a < 2; a++)
+      q[a] = sq[like - first][a] - cell[a];
+    for (a = 0; a < 3; a++) {
+      w.pos[a] = (float)at[n][a];
+      w.centre[a] = (int16_t)(centre[a] - at[n][a]);
+      w.near_c[a] = w.far_c[a] = (uint8_t)(col[n] >> (8 * a));
+    }
+    w.bias = v->bias;
+    w.nofade = w.nosub = 255; /* no fog, no fade, at any depth */
+    if (c->flags & TERRAIN_CUT_SOFT) {
+      w.tile = f->tile;
+      for (a = 0; a < 2; a++)
+        w.uv[a] = (uint16_t)(((cell[a] + q[a]) * 31 + g / 2) / g);
+    } else {
+      const int pictures = (c->flags & TERRAIN_CUT_OWN) != 0;
+      const int quarter = big ? (cell[1] >> 1) * 2 + (cell[0] >> 1) : cell[1] * 2 + cell[0];
+      const int block = p->block_of[f->tile][pictures] - 1 + (pictures ? quarter : 0);
+      const int part = pictures ? (cell[1] & 1) * 2 + (cell[0] & 1) : quarter, place = p->place[block] - 1;
+      const uint8_t *const r = k_orient[MUTANT(MUT_ORIENT) ? 0 : (orient_of(p->block[block].rec[part]) & 63) >> 3];
+      for (a = 0; a < 2; a++) {
+        const int fx = big && !pictures ? (cell[0] & 1) * 16 + q[0] * 15 : q[0] * 31;
+        const int fy = big && !pictures ? (cell[1] & 1) * 16 + q[1] * 15 : q[1] * 31;
+        const int r0 = r[0] >> a & 1, r1 = r[1] >> a & 1, r2 = r[2] >> a & 1;
+        w.uv[a] = (uint16_t)((a ? place / 8 : place % 8) * 64 + (part >> a & 1) * 32 + r0 * 31 + (r1 - r0) * fx +
+                             (r2 - r0) * fy);
+      }
+      w.tile = 0;
+    }
+    if (MUTANT(MUT_PIECE))
+      w.centre[0] = 0, w.centre[1] = 0, w.centre[2] = 0;
+    memcpy(o + k, &w, sizeof w); /* (the pool can be memory that is slow to read) */
+  }
+}
+
+/* What a near face's pieces are made from: its corners, and its texture's
+ * places. Sets TERRAIN_CUT_SOFT. */
+static uint32_t cut_key(const TerrainPacket *p, TerrainCut *c) {
+  const int own = (c->flags & TERRAIN_CUT_OWN) != 0;
+  const uint32_t b = p->block_of[p->mesh->face[c->face].tile][own];
+  uint32_t h = 0x811C9DC5u, k;
+  c->flags &= (uint8_t)~TERRAIN_CUT_SOFT;
+  for (k = 0; k < (own ? 4u : 1u); k++) {
+    if (!b || !p->place[b - 1 + k]) {
+      c->flags |= TERRAIN_CUT_SOFT;
+      h = 1;
+      break;
+    }
+    h = (h ^ p->place_serial[b - 1 + k]) * 0x01000193u;
+  }
+  if (c->moved) {
+    const uint64_t ver = p->moved[c->moved - 1].ver;
+    h = (h ^ (uint32_t)ver) * 0x01000193u;
+    h = (h ^ (uint32_t)(ver >> 32)) * 0x01000193u;
+  }
+  return h | 1;
+}
+static TerrainCutAt *cut_at(const TerrainPacket *p, const TerrainCut *c) {
+  return &p->mesh->cut_at[c->face * 2u + (c->flags & TERRAIN_CUT_4 ? 1 : 0)];
+}
+
+static uint32_t cut_verts(const TerrainPacket *p, const TerrainCut *c) {
+  return cut_count(p->mesh->face[c->face].flags & TERRAIN_FACE_TRI, c->flags);
+}
+
+/* The near faces drawn with the 32x32 textures (soft 1), or the others:
+ * their triangles into out */
+static uint32_t cut_indices(const TerrainPacket *p, int soft, uint16_t *out, uint32_t *top) {
+  uint32_t used = 0, i;
+  int k, m;
+  for (i = 0; i < p->ncut; i++) {
+    const TerrainCut *const c = &p->cut[i];
+    const int flags = p->mesh->face[c->face].flags, rev = (flags & TERRAIN_FACE_REV) != 0;
+    const Shape4 *s;
+    if (((c->flags & TERRAIN_CUT_SOFT) != 0) != soft)
+      continue;
+    s = shape_of(flags, c->flags);
+    for (m = 0; m < (flags & TERRAIN_FACE_2S ? 2 : 1); m++)
+      for (k = 0; k < s->ntri; k += 3, used += 3) {
+        out[used] = (uint16_t)(c->first + s->idx[k]);
+        out[used + 1] = (uint16_t)(c->first + s->idx[k + 1 + (rev ^ m)]);
+        out[used + 2] = (uint16_t)(c->first + s->idx[k + 2 - (rev ^ m)]);
+      }
+    for (k = s->ntri; k < s->ntri + s->nedge && !MUTANT(MUT_EDGE); k++)
+      out[used++] = (uint16_t)(c->first + s->idx[k]);
+    if (*top < c->first + s->n - 1u)
+      *top = c->first + s->n - 1u;
+  }
+  return used;
+}
+
 void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) {
   const TerrainLevelMesh *const l = p->mesh;
   Side *const d = &s_side[(p->id & TERRAIN_ID_PRES) != 0];
   TerrainStats *const st = terrain_stats_of(p);
   TerrainPool *o = &g_terrain_pool[s_in.k];
   uint32_t i, sent = 0;
-  if (p->nmoved && !terrain_placed(p)) {
+  if ((p->nmoved || p->ncut) && !terrain_placed(p)) {
     uint32_t hp = 15, lp = 15; /* what is to go in, and the rounding up */
+    uint32_t from;
+    for (i = 0; i < p->nblock; i++) {
+      p->place[i] = (uint8_t)block_place(&p->block[i], swaps);
+      p->place_serial[i] = p->place[i] ? g_terrain_places[p->place[i] - 1].serial : 0;
+    }
+    for (i = 0; i < p->ncut; i++) {
+      const uint32_t key = cut_key(p, &p->cut[i]);
+      const TerrainCutAt *const at = cut_at(p, &p->cut[i]);
+      st->soft += (p->cut[i].flags & TERRAIN_CUT_SOFT) != 0;
+      if (at->key != key || at->gen != (uint16_t)s_in.fill)
+        hp += cut_verts(p, &p->cut[i]);
+    }
     for (i = 0; i < p->nmoved; i++)
       if (!pool_has(&p->moved[i]))
         *(p->moved[i].lp ? &lp : &hp) += p->moved[i].n;
@@ -1299,6 +1797,21 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
       m->first = s_in.at[m->lp][m->s].first;
       m->first_run = s_in.at[m->lp][m->s].first_run;
     }
+    for (i = 0, from = o->nhp; i < p->ncut; i++) {
+      TerrainCut *const c = &p->cut[i];
+      const uint32_t key = cut_key(p, c);
+      TerrainCutAt *const at = cut_at(p, c);
+      if (at->key != key || at->gen != (uint16_t)s_in.fill) {
+        pieces(p, c, (c->moved ? (const TerrainHpVertex *)p->moved[c->moved - 1].from : l->m.hp) + c->at, o->hp + o->nhp);
+        at->key = key, at->gen = (uint16_t)s_in.fill, at->first = (uint16_t)o->nhp;
+        o->nhp += cut_verts(p, c);
+        st->cut_new++;
+      }
+      c->first = at->first;
+    }
+    sent += (o->nhp - from) * (uint32_t)sizeof *o->hp;
+    if (o->nhp != from && ops && ops->wrote)
+      ops->wrote(s_in.k, 0, from, o->nhp - from);
     o->used = swaps;
     p->pool = (uint8_t)s_in.k;
     p->pool_gen = o->gen;
@@ -1310,7 +1823,15 @@ void terrain_place(TerrainPacket *p, uint32_t swaps, const TerrainPoolOps *ops) 
 }
 
 int terrain_placed(const TerrainPacket *p) {
-  return !p->nmoved || (p->pool_gen && g_terrain_pool[p->pool].gen == p->pool_gen);
+  uint32_t i;
+  if (!p->nmoved && !p->ncut)
+    return 1;
+  if (!p->pool_gen || g_terrain_pool[p->pool].gen != p->pool_gen)
+    return 0;
+  for (i = 0; i < p->nblock; i++)
+    if (p->place[i] && g_terrain_places[p->place[i] - 1].serial != p->place_serial[i])
+      return 0;
+  return 1;
 }
 
 int terrain_marks(const TerrainPacket *p) {
@@ -1333,8 +1854,8 @@ int terrain_marks(const TerrainPacket *p) {
   return changed;
 }
 
-int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[2][TERRAIN_CLASSES],
-                    uint32_t top[2][TERRAIN_CLASSES]) {
+int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, TerrainRange cls[2][TERRAIN_DRAWS],
+                    uint32_t top[2][TERRAIN_DRAWS]) {
   const TerrainMesh *const m = &p->mesh->m;
   uint32_t used = 0, i, j;
   int k, moved;
@@ -1389,8 +1910,21 @@ int terrain_indices(const TerrainPacket *p, uint16_t *out, uint32_t cap, Terrain
         if (used > from && last > top[moved][k])
           top[moved][k] = last;
       }
+      if (moved && k == TERRAIN_HP_TEX) { /* (soft: the 32x32 textures', with the moved faces) */
+        if (p->ncut && cap - used < TERRAIN_CUT_INDICES)
+          return 0;
+        used += cut_indices(p, 1, out + used, &top[1][k]);
+      }
       cls[moved][k].count = used - cls[moved][k].first;
     }
+  for (moved = 0; moved < 2; moved++) {
+    top[moved][TERRAIN_HP_NEAR] = 0;
+    cls[moved][TERRAIN_HP_NEAR].first = used;
+    if (moved && p->ncut && cap - used < TERRAIN_CUT_INDICES)
+      return 0;
+    cls[moved][TERRAIN_HP_NEAR].count = moved ? cut_indices(p, 0, out + used, &top[1][TERRAIN_HP_NEAR]) : 0;
+    used += cls[moved][TERRAIN_HP_NEAR].count;
+  }
   return 1;
 }
 
@@ -1497,14 +2031,14 @@ uint32_t terrain_tiles_packet(TerrainTiles *t, const TerrainPacket *p) {
 
 /* ---- the log ---- */
 
-uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_CLASSES],
-                            uint32_t top[2][TERRAIN_CLASSES]) {
+uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAWS],
+                            uint32_t top[2][TERRAIN_DRAWS]) {
   const TerrainSector *const sec = p->mesh->m.sec;
   TerrainStats *const s = terrain_stats_of(p);
   uint32_t draws = 0, indices = 0, verts = 0, copies = 0, i;
   int k, moved;
   for (moved = 0; moved < 2; moved++)
-    for (k = 0; k < TERRAIN_CLASSES; k++)
+    for (k = 0; k < TERRAIN_DRAWS; k++)
       if (cls[moved][k].count) {
         draws++;
         indices += cls[moved][k].count;
@@ -1515,6 +2049,7 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
     verts += sec[p->hp[i]].hp.count;
   for (i = 0; i < p->nlp; i++)
     verts += sec[p->lp[i]].lp.count;
+  verts += p->cut_verts;
   s->draws += draws;
   s->indices += indices;
   s->verts += verts;
@@ -1552,13 +2087,15 @@ void terrain_stats_line(int pres, char *out, size_t len) {
     return;
 #define PER(v, by) (unsigned)((v) / (by)), (unsigned)((uint64_t)(v) * 100 / (by) % 100)
   snprintf(out + n, len - (size_t)n,
-           "a list: HP %u LP %u sectors, %u with no loop, %u.%02u moved, %u.%02u decoded, %u close, %u.%02u the level's, "
-           "%u.%02u no room, %u faces skipped; a picture: %u.%02u draws (most %u), %u indices (most %u), %u vertices "
+           "a list: HP %u LP %u sectors, %u with no loop, %u.%02u moved, %u.%02u decoded, %u.%02u not cut, %u.%02u the level's, "
+           "%u.%02u no room, %u faces skipped; near: %u.%02u faces, %u vertices (most %u), textures at most %u, %u.%02u made, "
+           "%u.%02u soft; a picture: %u.%02u draws (most %u), %u indices (most %u), %u vertices "
            "(most %u), copies at most %u KB; sent: %u.%02u sectors, %u bytes (most %u), %u.%02u textures, %u bytes; pools "
            "%u, in use %u; lists %u, waited %u, packets %u, lost %u",
            (unsigned)(s->hp_sectors / f), (unsigned)(s->lp_sectors / f), (unsigned)(s->whole / f), PER(s->moved, f),
-           PER(s->decoded, f), (unsigned)(s->cpu_close / f), PER(s->cpu_level, f), PER(s->cpu_room, f),
-           (unsigned)(s->faces / f), PER(s->draws, d), (unsigned)s->draws_max, (unsigned)(s->indices / d),
+           PER(s->decoded, f), PER(s->cpu_cut, f), PER(s->cpu_level, f), PER(s->cpu_room, f),
+           (unsigned)(s->faces / f), PER(s->cuts, f), (unsigned)(s->cut_verts / f), (unsigned)s->cut_max,
+           (unsigned)s->blocks_max, PER(s->cut_new, d), PER(s->soft, d), PER(s->draws, d), (unsigned)s->draws_max, (unsigned)(s->indices / d),
            (unsigned)s->index_max, (unsigned)(s->verts / d), (unsigned)s->verts_max, (unsigned)s->copies_max,
            PER(s->sent, d), (unsigned)(s->sent_bytes / d), (unsigned)s->sent_max, PER(s->tiles, d),
            (unsigned)(s->tile_bytes / d), (unsigned)s->fills, (unsigned)s->busy, (unsigned)s->frames,

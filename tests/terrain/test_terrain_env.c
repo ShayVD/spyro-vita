@@ -10,6 +10,9 @@
  *   band            the faces the game cut up (its table says 2 or 4)
  *   drawn or not    the winding, the far limit
  *   places, colours, texture corners   the primitive's words
+ *   near faces      which it cuts and how, and each piece's slot, places,
+ *                   colours and texture corners (#359), as terrain_claim and
+ *                   terrain_place make them
  *
  *   test_terrain_env WAD.WAD [-c CAMERAS] [-l LEVEL] [-m MUTANT]
  * Exit 77 without the file. */
@@ -19,7 +22,7 @@
 #include "psx_terrain.h"
 #include "wad.h"
 
-int g_terrain_mutant;
+int g_terrain_mutant, g_terrain_test_verts, g_terrain_test_places;
 
 extern char g_Camera[], g_Environment[], g_EnvironmentAnimations[], g_SkipLowPolyWorld[], g_WorldOT[];
 extern char D_8006FCF4[], D_800757B0[];
@@ -98,6 +101,16 @@ static struct {
   unsigned wrong;   /* the stage says otherwise, */
   unsigned edge;    /* ... with the face's mean on the limit itself */
 } s_near;
+/* The near faces */
+static struct {
+  unsigned faces, own, tris; /* cut up by the game, the packet's too; ... with pictures of their own, triangles */
+  unsigned missed, kind; /* in the picture and not the packet's; cut another way */
+  unsigned finer;        /* whole in the game, for the corners behind the camera it counts as 0 */
+  unsigned pieces, lost; /* pieces well inside the picture; ... that the game has no primitive for */
+  unsigned slot1, slot2; /* ... in the next slot, farther off */
+  unsigned others;       /* the game's quads in the picture that no piece is */
+  unsigned room;         /* sectors without room */
+} s_cut;
 static Drawn s_hp, s_lp, s_lp_float;
 static Other s_oh, s_ol;
 static unsigned s_sectors, s_close, s_calls;
@@ -326,6 +339,192 @@ static void hp_sector(const TerrainView *v, const TerrainMesh *m, const TerrainS
   }
 }
 
+/* One of the game's primitives against a piece's vertices: the same texels
+ * and colours, and its corners where the piece has them; the halvings cut to whole
+ * units. moved: the corner that is a point the game moves on the screen
+ * (GridCorrect: a quad's middle, or the four round it), or -1 */
+static int is_piece(const u32 *q, int n, int moved, const TerrainHpVertex *v, const TerrainVsOut *o) {
+  int k, a;
+  for (k = 0; k < n; k++) {
+    const TerrainPlace *const pl = &g_terrain_places[v[k].uv[1] / 64 * 8 + v[k].uv[0] / 64];
+    const uint32_t *const rec = pl->b.rec[(v[k].uv[1] >> 5 & 1) * 2 + (v[k].uv[0] >> 5 & 1)];
+    const u32 uv = q[3 + k * 3];
+    if ((uv & 0xFF) != ((rec[0] + (v[k].uv[0] & 31u)) & 0xFF) ||
+        (uv >> 8 & 0xFF) != (((rec[0] >> 8) + (v[k].uv[1] & 31u)) & 0xFF))
+      return 0;
+    if (k < 2 && ((uv ^ rec[k]) >> 16 & (k ? 0x1FF : 0xFFFF)))
+      return 0;
+    for (a = 0; a < 3; a++)
+      if ((q[1 + k * 3] >> (8 * a) & 0xFF) != v[k].near_c[a])
+        return 0;
+    for (a = 0; a < 2 && k != moved; a++) {
+      const int at = (short)(q[2 + k * 3] >> (16 * a));
+      const float x = a ? 120 - o[k].pos[1] / o[k].pos[3] * 120 : o[k].pos[0] / o[k].pos[3] * 256 + 256;
+      if (off_by(x, (float)at + 0.5f, 1.5f + 900 / o[k].pos[3]))
+        return 0;
+    }
+  }
+  return 1;
+}
+
+/* The sector's near faces, as a frame gets them, against what the game stored
+ * for the same call */
+static void near_sector(const TerrainView *v, const TerrainLevel *lv, const TerrainCamera *cam, int level, u32 at_sec, u32 i,
+                        int depth, const uint8_t *sec) {
+  static int tick;
+  static uint32_t swaps;
+  const u32 hi = le32(sec + 20), start = ADDR(PSX_ARENA(AT_PRIMS));
+  const uint8_t *face = sec + 28 + (hi >> 24) * 4 + (hi & 0xFF) * 4 + (hi >> 8 & 0xFF) * 8;
+  const int faces = (int)(hi >> 16 & 0xFF);
+  const TerrainSector *s;
+  const TerrainLevelMesh *l;
+  static u32 prim[8192];
+  static uint8_t used[8192];
+  uint8_t *seen;
+  TerrainPacket *p;
+  uint32_t reach, f, at = 0;
+  int claim, k, j, n, np = 0;
+  u32 q, end;
+  tick += 1;
+  p = terrain_frame(lv, lv->hq - 16 * lv->tiles, level, tick, &claim);
+  if (p && !claim) {
+    terrain_frame_end(p);
+    terrain_mesh_taken(p->mesh, p->serial, TERRAIN_READY);
+    p = terrain_frame(lv, lv->hq - 16 * lv->tiles, level, ++tick, &claim);
+  }
+  if (!p || !claim) {
+    printf("terrain env FAIL: no packet\n");
+    exit(1);
+  }
+  l = p->mesh, s = &l->m.sec[i];
+  p->cam = *cam;
+  k = terrain_claim(p, lv, at_sec, i, 0, depth, &reach);
+  if (k == TERRAIN_CLAIMED)
+    p->hp[p->nhp++] = (uint8_t)i;
+  s_cut.room += k != TERRAIN_CLAIMED;
+  terrain_frame_end(p);
+  terrain_place(p, swaps += 4, NULL);
+  if (k != TERRAIN_CLAIMED)
+    return;
+  seen = (uint8_t *)D_8006FCF4 + s->face_flags;
+  memset(seen, 0, (size_t)faces);
+  end = draw(0);
+  for (q = start; q < end && np < 8192;) {
+    u32 words = *(const u32 *)P32_DEC(q) >> 24;
+    if (!words) /* one that was too large, and cut again (SplitLast): it stays in its slot */
+      words = *(const u32 *)P32_DEC(q + 4) >> 24 & 8 ? 12 : 9;
+    used[np] = 0;
+    prim[np++] = q;
+    q += (words + 1) * 4;
+  }
+  f = l->face_at[i];
+  for (j = 0; j < faces; j++, face += 16) {
+    const u32 w0 = le32(face), t = le32(face + 8) & 0xFF;
+    const TerrainCut *c = NULL;
+    TerrainVsOut o[4];
+    float least = 1e9f, lo = 1e9f;
+    int shown, tri;
+    n = (w0 >> 8 & 0xFF) != (w0 & 0xFF) ? 4 : 3;
+    if (t != 0xFF && (t & 0x80))
+      continue;
+    at += (uint32_t)n;
+    if (f == l->face_at[i + 1] || l->face[f].at != at - (uint32_t)n)
+      continue; /* never cut */
+    for (k = 0; (uint32_t)k < p->ncut; k++)
+      if (p->cut[k].face == f)
+        c = &p->cut[k];
+    tri = n == 3;
+    for (k = 0; k < n; k++) {
+      terrain_vs_hp(v, &l->m.hp[s->hp.first + at - (uint32_t)n + (uint32_t)k], &o[k]);
+      { /* the place, whatever the band */
+        TerrainHpVertex w = l->m.hp[s->hp.first + at - (uint32_t)n + (uint32_t)k];
+        w.nosub = 255;
+        terrain_vs_hp(v, &w, &o[k]);
+      }
+      lo = o[k].pos[3] < lo ? o[k].pos[3] : lo;
+    }
+    f++;
+    if (lo > 0x60 && !outside(o, n)) {
+      const float a = turn(&o[0], &o[1], &o[tri ? 2 : 3]), b = tri ? a : turn(&o[1], &o[2], &o[3]);
+      least = a < b ? a : b;
+      if (l->face[f - 1].flags & TERRAIN_FACE_REV)
+        least = -(a > b ? a : b);
+      shown = least > thin(o, n) || (l->face[f - 1].flags & TERRAIN_FACE_2S);
+    } else {
+      shown = 0;
+    }
+    if (seen[j] == 1 || !seen[j]) {
+      s_cut.finer += seen[j] == 1 && c && o[0].zsum < TERRAIN_CUT - TERRAIN_BAND_SLACK;
+      continue;
+    }
+    if (!c) {
+      s_cut.missed += shown && o[0].zsum < TERRAIN_CUT - TERRAIN_BAND_SLACK;
+      continue;
+    }
+    s_cut.faces++, s_cut.tris += (unsigned)tri;
+    s_cut.own += (c->flags & TERRAIN_CUT_OWN) != 0;
+    if ((seen[j] == 4) != ((c->flags & TERRAIN_CUT_4) != 0)) {
+      s_cut.kind += !(lo > TERRAIN_CUT4 - 2 && lo < TERRAIN_CUT4 + 2);
+      continue;
+    }
+    for (k = 0; k < (c->flags & TERRAIN_CUT_4 ? 16 : 4); k++) {
+      const TerrainHpVertex *const pv = terrain_hp(p, 1) + c->first + k * n;
+      TerrainVsOut po[4];
+      const int g4 = c->flags & TERRAIN_CUT_4, px = k % 4, py = k / 4;
+      const int moved = tri ? -1 : g4 ? (py & 1 ? 0 : 2) + (px & 1 ? 0 : 1) : 3 - k;
+      int m, in = 1, hit = -1, slot = 0;
+      for (m = 0; m < n; m++) {
+        terrain_vs_hp(v, pv + m, &po[m]);
+        in &= po[m].keep == 1 && po[m].pos[3] > 0x60 && __builtin_fabsf(po[m].pos[0]) < po[m].pos[3] * 0.97f &&
+              __builtin_fabsf(po[m].pos[1]) < po[m].pos[3] * 0.97f;
+      }
+      if (!in)
+        continue;
+      s_cut.pieces += (unsigned)shown;
+      for (m = 0; m < np && hit < 0; m++) {
+        const u32 *const g = P32_DEC(prim[m]);
+        if (!used[m] && (g[0] >> 24 ? (int)(g[0] >> 24) == n * 3 : ((g[1] >> 24 & 8) != 0) == !tri) && s_slot[(prim[m] - start) / 4] >= 0 && is_piece(g, n, moved, pv, po)) {
+          slot = s_slot[(prim[m] - start) / 4] - (int)__builtin_floorf(po[0].slot);
+          if (abs(slot) <= 1)
+            hit = m;
+          else
+            s_cut.slot2 += (unsigned)shown;
+        }
+      }
+      if (hit < 0) {
+        s_cut.lost += (unsigned)shown;
+        continue;
+      }
+      used[hit] = 1;
+      s_cut.slot1 += shown && slot != 0;
+    }
+  }
+  /* the other way round: a quad with a near texture's page and colours, past
+   * the faces drawn whole, which come first */
+  for (j = k = 0; j < faces; j++)
+    k += seen[j] == 1;
+  for (; k < np; k++) {
+    const u32 *const g = P32_DEC(prim[k]);
+    int m, in = 1, near = 0, x0 = 512, x1 = 0, y0 = 256, y1 = 0, area;
+    if (used[k] || g[0] >> 24 != 12 || (g[1] >> 24 & 2))
+      continue;
+    for (m = 0; m < 4; m++) {
+      const int x = (short)g[2 + m * 3], y = (short)(g[2 + m * 3] >> 16);
+      in &= x > 12 && x < 500 && y > 8 && y < 232;
+      x0 = x < x0 ? x : x0, x1 = x > x1 ? x : x1, y0 = y < y0 ? y : y0, y1 = y > y1 ? y : y1;
+    }
+    /* (one seen from its edge isn't looked for above either) */
+    area = ((short)g[5] - (short)g[2]) * ((short)(g[8] >> 16) - (short)(g[2] >> 16)) -
+           ((short)g[8] - (short)g[2]) * ((short)(g[5] >> 16) - (short)(g[2] >> 16));
+    in &= abs(area) > 16 * (x1 - x0 + y1 - y0);
+    for (m = 0; (uint32_t)m < p->nblock; m++)
+      for (j = 0; j < 4; j++)
+        near |= ((g[3] ^ p->block[m].rec[j][0]) >> 16) == 0 && ((g[6] ^ p->block[m].rec[j][1]) >> 16) == 0;
+    if (in && near)
+      s_cut.others++;
+  }
+}
+
 /* The near limit of one LP face as DrawLowSectors takes it, from the depths
  * it left in the scratchpad: z the four corners'. 1: the stage's answer is
  * another */
@@ -467,6 +666,7 @@ static void level(FILE *f, int li, int cameras) {
   wad_patch(data, &l, ADDR(data));
   lv.mem = data, lv.addr = ADDR(data), lv.size = l.size;
   lv.sectors = ADDR(data + l.table), lv.count = l.count, lv.tiles = l.tiles;
+  lv.hq = ADDR(data + l.textures + 16 * l.tiles);
   if (terrain_mesh_count(&lv, &n) != TERRAIN_OK || n.bad) {
     printf("terrain env FAIL: level %d not decoded\n", wad_level_id(li));
     exit(1);
@@ -488,7 +688,7 @@ static void level(FILE *f, int li, int cameras) {
 
   for (c = 0; c < cameras; c++) {
     const TerrainHpVertex *const near_v = &m.hp[rnd((int)n.hp_verts)];
-    TerrainCamera cam;
+    TerrainCamera cam, cam_near;
     TerrainView v, vl;
     int pos[3], cam_hp[3], cam_lp[3];
     pos[0] = ((int)near_v->pos[0] + rnd(2000) - 1000) * 4 + rnd(4);
@@ -508,6 +708,7 @@ static void level(FILE *f, int li, int cameras) {
     for (a = 0; a < 3; a++)
       cam.pos[a] = (float)(cam_hp[a] = pos[a] >> 2);
     terrain_view_set(&v, &cam);
+    cam_near = cam;
     for (a = 0; a < 3; a++)
       cam.pos[a] = (float)((cam_lp[a] = pos[a] >> 4) * 4); /* the LP's coarser camera */
     terrain_view_set(&vl, &cam);
@@ -524,7 +725,9 @@ static void level(FILE *f, int li, int cameras) {
         continue;
       s_sectors++, s_close += close;
       table[0] = at;
-      if (close) /* the design leaves it to the CPU, whole */
+      if (depth - s->radius < TERRAIN_NEAR_DEPTH)
+        near_sector(&v, &lv, &cam_near, wad_level_id(li), at, i, depth, sec);
+      if (close) /* (corners behind the camera: the primitives aren't the faces' own) */
         continue;
       hp_sector(&v, &m, s, sec, data + l.textures, cam_hp);
       lp_sector(&vl, &v, &m, s, sec, cam_lp);
@@ -566,11 +769,14 @@ int main(int argc, char **argv) {
     return 77;
   }
   start();
+  g_terrain_exact = 1;
+  if (!terrain_pools())
+    return 1;
   for (i = 0; i < WAD_LEVELS; i++)
     if (!only || wad_level_id(i) == only)
       level(f, i, cameras);
   fclose(f);
-  printf("terrain env: %u sectors in front of the camera (%u too close, the CPU's), %u calls of func_800258F0\n",
+  printf("terrain env: %u sectors in front of the camera (%u of them close: only their near faces are compared), %u calls of func_800258F0\n",
          s_sectors, s_close, s_calls);
   report("HP", &s_hp, &s_oh);
   report("LP", &s_lp, &s_ol);
@@ -578,6 +784,11 @@ int main(int argc, char **argv) {
   printf("LP near limit: %u faces up to 0x20 slots short of it, %u of them dropped for their corners; the stage's answer "
          "is another for %u, and for %u with their mean on the limit\n",
          s_near.n, s_near.drop, s_near.wrong, s_near.edge);
+  printf("near faces: %u cut up by the game and the packet (%u with 4x4 pictures of their own, %u triangles); %u missed, %u cut "
+         "another way, %u finer than the game's; %u pieces inside the picture, %u without a primitive of the game's, %u one "
+         "slot off, %u more; %u quads of the game's that no piece is; %u sectors without room\n",
+         s_cut.faces, s_cut.own, s_cut.tris, s_cut.missed, s_cut.kind, s_cut.finer, s_cut.pieces, s_cut.lost, s_cut.slot1,
+         s_cut.slot2, s_cut.others, s_cut.room);
   bad = 0;
 #define CHECK(ok, what)                                                        \
   do {                                                                         \
@@ -604,6 +815,10 @@ int main(int argc, char **argv) {
   CHECK(s_hp.uv == 0, "texture places");
   CHECK((s_near.drop > 100 || only) && s_near.wrong == 0 && s_near.edge * 100 <= s_near.n,
         "near limit: other LP faces than the game's (#370)");
+  CHECK(s_cut.faces > 1000 || only, "near faces: too few to say anything");
+  CHECK(s_cut.missed == 0 && s_cut.kind == 0, "near faces: others than the game's");
+  CHECK(s_cut.lost == 0 && s_cut.others == 0, "near faces: a piece isn't the game's");
+  CHECK(s_cut.slot2 == 0 && s_cut.slot1 * 50 <= s_cut.pieces, "near faces: a piece's slot");
   printf("terrain env: %s\n", bad ? "FAILED" : "ok");
   return bad;
 }

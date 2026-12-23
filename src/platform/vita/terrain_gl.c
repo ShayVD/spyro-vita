@@ -56,6 +56,14 @@ static struct {
   int drawn;
 } s_atlas[ATLASES];
 static int s_at; /* the one drawn from now */
+/* The near faces' textures (#359): one atlas of 64 places. The CPU writes a
+ * place that no picture on its way reads (TerrainPlace). */
+enum { NEAR_BYTES = TERRAIN_NEAR_W * TERRAIN_NEAR_H * 4 };
+static struct {
+  GLuint tex;
+  uint8_t *mem, *px; /* its texels; or (whole uploads) what they are made from */
+  SceUID wb;
+} s_near;
 
 static const char *const k_uniform[5] = {"u_cam", "u_rx", "u_ry", "u_rw", "u_lim"};
 static const char k_vs_hp[] = TERRAIN_VS_HP, k_vs_lp[] = TERRAIN_VS_LP;
@@ -124,21 +132,20 @@ static void pool_busy(int k) {
 }
 static const TerrainPoolOps k_pool_ops = {NULL, pool_busy};
 
-/* Where the CPU writes atlas k's texels (as gpu_gl.c's atlas_memory, D79), or
- * NULL when they aren't plain RGBA8 rows */
-static void atlas_memory(int k) {
+/* Where the CPU writes the bound atlas's texels (as gpu_gl.c's atlas_memory,
+ * D79), or NULL when they aren't plain RGBA8 rows. *wb: the block to write
+ * back, if they are in cached memory */
+static uint8_t *atlas_memory(int width, SceUID *wb) {
   const SceGxmTexture *const t = vglGetGxmTexture(GL_TEXTURE_2D);
   uint8_t *const mem = vglGetTexDataPointer(GL_TEXTURE_2D);
   SceKernelMemBlockInfo info = {.size = sizeof info};
-  s_atlas[k].mem = NULL;
-  s_atlas[k].wb = 0;
+  *wb = 0;
   if (!g_vita_opts.atlas_cpu || !t || !mem || sceGxmTextureGetFormat(t) != SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR ||
-      sceGxmTextureGetWidth(t) != TERRAIN_ATLAS_W || sceGxmTextureGetType(t) != SCE_GXM_TEXTURE_LINEAR)
-    return;
+      sceGxmTextureGetWidth(t) != (unsigned)width || sceGxmTextureGetType(t) != SCE_GXM_TEXTURE_LINEAR)
+    return NULL;
   if (sceKernelGetMemBlockInfoByAddr(mem, &info) < 0 || (info.type & 0xF000) != 0x8000)
-    s_atlas[k].wb = sceKernelFindMemBlockByAddr(mem, 0);
-  if (s_atlas[k].wb >= 0)
-    s_atlas[k].mem = mem;
+    *wb = sceKernelFindMemBlockByAddr(mem, 0);
+  return *wb >= 0 ? mem : NULL;
 }
 
 /* All of s_px into atlas k's texture, in fresh storage: draws on their way
@@ -146,8 +153,22 @@ static void atlas_memory(int k) {
 static void atlas_whole(int k) {
   glBindTexture(GL_TEXTURE_2D, s_atlas[k].tex);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, TERRAIN_ATLAS_W, TERRAIN_ATLAS_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_px);
-  atlas_memory(k);
+  s_atlas[k].mem = atlas_memory(TERRAIN_ATLAS_W, &s_atlas[k].wb);
   memcpy(s_atlas[k].ver, s_tiles.ver, sizeof s_atlas[k].ver);
+}
+
+static void nearest(void) {
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+/* (glTexImage2D with no pixels leaves what was in the memory: nothing draws a
+ * place before it is written) */
+static void near_whole(void) {
+  glBindTexture(GL_TEXTURE_2D, s_near.tex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, TERRAIN_NEAR_W, TERRAIN_NEAR_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_near.px);
 }
 
 /* The pools and the atlases: once, with the first mesh, and kept */
@@ -161,21 +182,26 @@ static int once(void) {
   for (k = 0; k < ATLASES; k++) {
     glGenTextures(1, &s_atlas[k].tex);
     glBindTexture(GL_TEXTURE_2D, s_atlas[k].tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    nearest();
     if (k == 0 || g_vita_opts.atlas_cpu) /* (whole uploads need the one) */
       atlas_whole(k);
   }
+  glGenTextures(1, &s_near.tex);
+  glBindTexture(GL_TEXTURE_2D, s_near.tex);
+  nearest();
+  near_whole();
+  s_near.mem = atlas_memory(TERRAIN_NEAR_W, &s_near.wb);
+  if (!s_near.mem && !(s_near.px = calloc(NEAR_BYTES, 1)))
+    return 0;
   for (k = 0; k < TERRAIN_POOLS; k++) {
     glGenBuffers(2, s_pool[k]);
     if (!pool_memory(k))
       return 0;
   }
-  vita_log("gpu: terrain: %d pools of %u KB for moving sectors, %d texture atlases of %u KB, %s (#358)", TERRAIN_POOLS,
+  vita_log("gpu: terrain: %d pools of %u KB for moving sectors and near faces, %d texture atlases of %u KB, one of %u KB for near "
+           "textures, %s (#358, #359)", TERRAIN_POOLS,
            (unsigned)((TERRAIN_POOL_HP * sizeof(TerrainHpVertex) + TERRAIN_POOL_LP * sizeof(TerrainLpVertex)) >> 10),
-           s_atlas[0].mem ? ATLASES : 1, (unsigned)(ATLAS_BYTES >> 10),
+           s_atlas[0].mem ? ATLASES : 1, (unsigned)(ATLAS_BYTES >> 10), (unsigned)(NEAR_BYTES >> 10),
            s_atlas[0].mem ? "written tile by tile" : "whole uploads");
   return 1;
 }
@@ -186,7 +212,7 @@ static int upload(const TerrainLevelMesh *l) {
   const size_t hp = l->n.hp_verts * sizeof *l->m.hp, lp = l->n.lp_verts * sizeof *l->m.lp;
   enum { SPARE = 4 << 20 }; /* left free: the targets' and the frames' own */
   const size_t own = s_px ? 0
-                          : ATLASES * ATLAS_BYTES + TERRAIN_POOLS * (TERRAIN_POOL_HP * sizeof(TerrainHpVertex) +
+                          : ATLASES * ATLAS_BYTES + NEAR_BYTES + TERRAIN_POOLS * (TERRAIN_POOL_HP * sizeof(TerrainHpVertex) +
                                                                      TERRAIN_POOL_LP * sizeof(TerrainLpVertex));
   int fits;
   if (s_vbo[0])
@@ -201,7 +227,7 @@ static int upload(const TerrainLevelMesh *l) {
            fits ? "room" : "no room");
   if (!fits)
     return 0;
-  if (!(s_idx = malloc(l->n.indices * sizeof *s_idx + 2)))
+  if (!(s_idx = malloc(TERRAIN_INDICES(l) * sizeof *s_idx)))
     return 0;
   while (glGetError() != GL_NO_ERROR)
     ;
@@ -216,7 +242,10 @@ static int upload(const TerrainLevelMesh *l) {
   return glGetError() == GL_NO_ERROR;
 }
 
-void terrain_gl_vram(int x, int y, int w, int h) { terrain_tiles_vram(&s_tiles, x, y, w, h); }
+void terrain_gl_vram(int x, int y, int w, int h) {
+  terrain_tiles_vram(&s_tiles, x, y, w, h);
+  terrain_places_vram(x, y, w, h);
+}
 
 static uint32_t atlas_at(uint32_t tile, int row) {
   return ((tile / 16 * 32 + (uint32_t)row) * TERRAIN_ATLAS_W + tile % 16 * 32) * 4;
@@ -264,6 +293,34 @@ static void tiles(const TerrainPacket *p, const uint16_t *vram) {
   glBindTexture(GL_TEXTURE_2D, s_atlas[s_at].tex);
   s_atlas[s_at].used = s_swaps;
   s_atlas[s_at].drawn = 1;
+}
+
+/* The places the packet's near textures were given, decoded into them */
+static void near_tiles(const TerrainPacket *p, const uint16_t *vram) {
+  static uint8_t px[64 * 64 * 4];
+  TerrainStats *const st = terrain_stats_of(p);
+  int k, y, whole = 0;
+  for (k = 0; k < TERRAIN_PLACES; k++) {
+    uint8_t *to = s_near.mem ? s_near.mem : s_near.px;
+    if (!g_terrain_places[k].dirty)
+      continue;
+    g_terrain_places[k].dirty = 0;
+    st->tiles++;
+    to += (k / 8 * 64 * TERRAIN_NEAR_W + k % 8 * 64) * 4;
+    terrain_place_decode(k, vram, px, 64 * 4);
+    for (y = 0; y < 64; y++, to += TERRAIN_NEAR_W * 4) {
+      memcpy(to, px + y * 64 * 4, 64 * 4);
+      if (s_near.mem && s_near.wb)
+        sceKernelSyncVMDomain(s_near.wb, to, 64 * 4);
+    }
+    whole = !s_near.mem;
+    st->tile_bytes += sizeof px;
+  }
+  if (whole) {
+    glActiveTexture(GL_TEXTURE1);
+    near_whole();
+    st->tile_bytes += NEAR_BYTES;
+  }
 }
 
 static void use(const Prog *p, const TerrainView *v, int lp) {
@@ -532,29 +589,34 @@ int terrain_gl_take(TerrainPacket *p, uint32_t swaps) {
 
 int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float hh, const uint16_t *vram) {
   const TerrainLevelMesh *const l = p->mesh;
-  TerrainRange cls[2][TERRAIN_CLASSES];
-  uint32_t top[2][TERRAIN_CLASSES];
+  TerrainRange cls[2][TERRAIN_DRAWS];
+  uint32_t top[2][TERRAIN_DRAWS];
   TerrainView v[2];
   int d;
   GLuint at = 0;
   if (s_failed || p->serial != s_serial)
     return 0;
+  near_tiles(p, vram);
   tiles(p, vram);
   terrain_stats_of(p)->packets++;
-  if (!(p->nhp + p->nlp) || !terrain_indices(p, s_idx, l->n.indices, cls, top))
+  if (!(p->nhp + p->nlp) || !terrain_indices(p, s_idx, TERRAIN_INDICES(l), cls, top))
     goto done;
   terrain_views(p, cx, cy, hw, hh, &v[0], &v[1]);
   glDisable(GL_BLEND);
   glFrontFace(hh < 0 ? GL_CCW : GL_CW); /* (a picture whose first row is the bottom one) */
   glCullFace(GL_BACK);
-  for (d = 0; d < 2 * TERRAIN_CLASSES; d++) {
-    const int moved = d / TERRAIN_CLASSES, k = d % TERRAIN_CLASSES, lp = TERRAIN_CLASS_IS_LP(k);
+  for (d = 0; d < 2 * TERRAIN_DRAWS; d++) {
+    const int moved = d / TERRAIN_DRAWS, k = d % TERRAIN_DRAWS, near = k == TERRAIN_HP_NEAR, lp = TERRAIN_CLASS_IS_LP(k);
     const int two_sided = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
     const TerrainRange r = cls[moved][k];
     const GLuint vbo = moved ? s_pool[p->pool][lp] : s_vbo[lp];
     if (!r.count)
       continue;
-    use(&s_prog[lp ? P_LP : k >= TERRAIN_HP_FLAT ? P_HP_FLAT : P_HP], &v[lp], lp);
+    if (near) { /* (the last draw; unit 1 is the active one) */
+      glBindTexture(GL_TEXTURE_2D, s_near.tex);
+      v[0].tex_v = 1.0f / TERRAIN_NEAR_H;
+    }
+    use(&s_prog[lp ? P_LP : !near && k >= TERRAIN_HP_FLAT ? P_HP_FLAT : P_HP], &v[lp], lp);
     if (at != vbo)
       attribs(vbo, lp);
     at = vbo;

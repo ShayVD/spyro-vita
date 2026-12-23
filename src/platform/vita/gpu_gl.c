@@ -3334,28 +3334,28 @@ static void fill_run(int kind, const uint16_t *list, int t0, int t1) {
 }
 
 /* The level's terrain from the buffers (#357), by the shader's C stage: x, y
- * as terrain_gl_draw's */
+ * as terrain_gl_draw's. A triangle that reaches behind the eye isn't counted. */
 static void fill_terrain(const TerrainPacket *p, float cx, float cy, float hw, float hh) {
   static uint16_t *idx;
   static uint32_t cap;
   const TerrainLevelMesh *const l = p->mesh;
-  TerrainRange cls[2][TERRAIN_CLASSES];
-  uint32_t top[2][TERRAIN_CLASSES], i;
+  TerrainRange cls[2][TERRAIN_DRAWS];
+  uint32_t top[2][TERRAIN_DRAWS], i;
   TerrainView view[2];
   int d, j;
-  if (cap < l->n.indices) {
+  if (cap < TERRAIN_INDICES(l)) {
     free(idx);
-    idx = malloc(l->n.indices * sizeof *idx);
-    cap = idx ? l->n.indices : 0;
+    idx = malloc(TERRAIN_INDICES(l) * sizeof *idx);
+    cap = idx ? TERRAIN_INDICES(l) : 0;
   }
   if (!idx || !(p->nhp + p->nlp) || !terrain_indices(p, idx, cap, cls, top))
     return;
   terrain_views(p, cx, cy, hw, hh, &view[0], &view[1]);
   s_fill_on = 1;
-  for (d = 0; d < 2 * TERRAIN_CLASSES; d++) {
-    const int moved = d / TERRAIN_CLASSES, k = d % TERRAIN_CLASSES;
+  for (d = 0; d < 2 * TERRAIN_DRAWS; d++) {
+    const int moved = d / TERRAIN_DRAWS, k = d % TERRAIN_DRAWS;
     const TerrainRange r = cls[moved][k];
-    const int kind = k >= TERRAIN_HP_FLAT ? FK_UNTEX : FK_PLAIN;
+    const int kind = k >= TERRAIN_HP_FLAT && k != TERRAIN_HP_NEAR ? FK_UNTEX : FK_PLAIN;
     const int sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
     s_fill.runs[kind] += r.count != 0;
     for (i = 0; i < r.count; i += 3) {
