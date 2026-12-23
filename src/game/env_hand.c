@@ -2358,6 +2358,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   s_proj = ngte_proj_get();
   fp = AT32(ADDR(D_800757B0));
   ot = MIPS_KUSEG(AT32(ADDR(g_WorldOT)));
+  ot_slots_terrain_begin(); /* terrain_gpu=2, 3 (#355) */
   if (!AT32(ADDR(g_SkipLowPolyWorld)))
     fp = DrawLowSectors(fp, ot, &pos);
   fp = DrawHighSectors(fp, ot, &lists);
@@ -2369,6 +2370,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   fp = Subdiv4x4Pass(fp, ot, 1);
   fp = SplitLast(fp, ot);
   PORT_LOD_ENV_END(fp);
+  ot_slots_terrain_end(AT32(ADDR(D_800757B0)), fp);
   AT32(ADDR(D_800757B0)) = fp;
   nd_end();
   return 0; /* v0 is dead at every caller (tools/oracle/ignore_ranges.txt) */

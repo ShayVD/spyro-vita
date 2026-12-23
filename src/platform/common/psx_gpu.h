@@ -159,7 +159,36 @@ typedef struct PsxGpuWalk {
   int nd;                  /* with own: the records' mode of its list (g_psx_walk_nd's) */
   const uint32_t *nd_pool; /* with own: its records' pool (native_draw.c), nd_pool_cap words */
   uint32_t nd_pool_cap;
+  int keyed; /* terrain_gpu=2, 3 (#355): the vertices so far have depth keys */
 } PsxGpuWalk;
+
+/* terrain_gpu=2 and 3 (#355, docs/terrain-gpu.md; config, default 0): each
+ * vertex a list's walk makes carries its triangle's depth key, 16 bits in
+ * the two bytes no GPU renderer reads: dither (high) and a (low). The low
+ * bit is 0 for an opaque terrain triangle, 1 for any other, and a larger key
+ * is nearer. A renderer draws the opaque terrain first, with a depth of
+ * 1 - key / 65536 tested (less or equal) and written, then the rest in
+ * order, tested only.
+ *  2: twice the triangle's place in the walk, so the picture is the walk's;
+ *  3: from its OT slot. What was put into the OT before the terrain counts
+ *     as one slot farther, so it stays under the terrain of its own slot,
+ *     and what came after it over it. The HUD's chain is over everything.
+ * Vertices the walk left without keys (mode 0, a list it can't key) have
+ * a = 255: not terrain. */
+#define PSX_KEY_OF(v) ((unsigned)(v)->dither << 8 | (v)->a)
+#define PSX_KEY_TERRAIN(v) (!((v)->a & 1))
+extern int g_terrain_gpu;
+/* The mode, before the first list; returns the mode now on (0 if there is no
+ * memory for its tables, or it isn't one) */
+int psx_terrain_gpu(int mode);
+/* since the last call (the platform's report): the lists keyed and those
+ * drawn as with 0, the triangles by kind, and for mode 3 the packets the
+ * tie rule puts on the other side of a terrain packet of their slot than the
+ * list has them */
+typedef struct {
+  unsigned lists, plain, terrain, semi, before, other, ties;
+} PsxTerrainStats;
+void psx_terrain_stats_take(PsxTerrainStats *out);
 
 /* What a walk of its own (stage 7f) draws with, in place of the GR_* calls,
  * which on the Vita are the game thread's command ring (D63): the vertex

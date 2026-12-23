@@ -107,6 +107,7 @@ typedef struct {
   int x, y, w, h;  /* VRAM rect */
   int pw, ph;      /* texture size */
   GLuint tex, fbo;
+  GLuint depth;    /* terrain_gpu=2, 3: its depth texture (#355) */
   int cpu_stale;   /* drawn since s_vram last got its pixels */
   int tex_stale;   /* s_vram changed in its rect (a clear) without an upload */
   unsigned used;   /* last use, for eviction */
@@ -186,6 +187,15 @@ static uint64_t now_us(void) { return enc_time_us(); }
 #define GLSL_MD                                                                \
   "float md(float qv, float qn, float qinv) { return qv - qn * floor(qv * qinv); }\n"
 
+/* terrain_gpu=2, 3 (#355), as the Vita's: with DEPTH the depth is the
+ * triangle's key (psx_gpu.h PSX_KEY_OF), 1 - key / 65536 */
+#define VS_DEPTH                                                               \
+  "#ifdef DEPTH\n"                                                             \
+  "  float qz = 1.0 - (a_tex.w * 256.0 + floor(a_col.w * 255.0 + 0.5)) * (1.0 / 65536.0);\n" \
+  "#else\n"                                                                    \
+  "  const float qz = 0.0;\n"                                                  \
+  "#endif\n"
+
 static const char k_vs_prim[] =
     "attribute vec4 a_pos;\n" /* x, y, tpage, clut (shorts) */
     "attribute vec4 a_tex;\n" /* u, v, bright, dither (bytes) */
@@ -196,7 +206,8 @@ static const char k_vs_prim[] =
     "varying vec4 v_pc;\n"    /* page x, y; clut x, y (VRAM words) */
     GLSL_MD
     "void main() {\n"
-    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, 0.0, 1.0);\n"
+    VS_DEPTH
+    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, qz, 1.0);\n"
     "  v_uv = a_tex.xy;\n"
     "  v_col = a_col;\n"
     "  float qpage = md(a_pos.z, 65536.0, 1.0 / 65536.0);\n"
@@ -218,8 +229,9 @@ static const char k_vs_prim_x[] =
     "varying vec4 v_pc;\n"
     GLSL_MD
     "void main() {\n"
+    VS_DEPTH
     "  vec2 qxy = a_pos.xy + a_qw.xy;\n"
-    "  gl_Position = vec4(((qxy + u_xf.xy) * u_xf.zw - 1.0) * a_qw.z, 0.0, a_qw.z);\n"
+    "  gl_Position = vec4(((qxy + u_xf.xy) * u_xf.zw - 1.0) * a_qw.z, qz * a_qw.z, a_qw.z);\n"
     "  v_uv = a_tex.xy;\n"
     "  v_col = a_col;\n"
     "  float qpage = md(a_pos.z, 65536.0, 1.0 / 65536.0);\n"
@@ -410,7 +422,8 @@ static int link(Prog *p, const char *const *vs, int nvs, const char *const *fs, 
 
 static int build_programs(void) {
   static const char *const fmt_def[3] = {"#define FMT 0\n", "#define FMT 1\n", "#define FMT 2\n"};
-  const char *qvs[1] = {k_vs_quad}, *vs[1] = {s_vc ? k_vs_prim_x : k_vs_prim};
+  const char *qvs[1] = {k_vs_quad};
+  const char *vs[2] = {g_terrain_gpu ? "#define DEPTH 1\n" : "", s_vc ? k_vs_prim_x : k_vs_prim};
   const char *fs[3];
   int i;
   fs[0] = k_fs_tex;
@@ -421,13 +434,13 @@ static int build_programs(void) {
     return -1;
   fs[0] = k_fs_prim_head;
   fs[1] = k_fs_untex;
-  if (link(&s_prog[P_UNTEX], vs, 1, fs, 2, 0, "untextured"))
+  if (link(&s_prog[P_UNTEX], vs, 2, fs, 2, 0, "untextured"))
     return -1;
   for (i = 0; i < 3; i++) {
     fs[0] = fmt_def[i];
     fs[1] = k_fs_prim_head;
     fs[2] = k_fs_tex_body;
-    if (link(&s_prog[P_T4 + i], vs, 1, fs, 3, 0, i == 0 ? "4-bit" : i == 1 ? "8-bit" : "15-bit"))
+    if (link(&s_prog[P_T4 + i], vs, 2, fs, 3, 0, i == 0 ? "4-bit" : i == 1 ? "8-bit" : "15-bit"))
       return -1;
   }
   return 0;
@@ -467,12 +480,15 @@ static void bind_fbo(GLuint fbo) {
   }
 }
 
+static void draws_flush(void); /* terrain_gpu=2, 3: the draws held back (#355) */
+
 /* s_vram -> the GPU, whole (1 MB) */
 static void upload_vram(void) {
   uint64_t t0;
   int i;
   if (!s_vram_dirty)
     return;
+  draws_flush();
   t0 = now_us();
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, s_vram_tex);
@@ -562,6 +578,7 @@ static void flush_pending(void) {
   int i;
   if (!s_npending)
     return;
+  draws_flush();
   upload_vram();
   for (i = 0; i < s_npending; i++)
     copy_into(s_pending[i].t, s_pending[i].x, s_pending[i].y, s_pending[i].w, s_pending[i].h);
@@ -688,6 +705,7 @@ static void readback(Target *t) {
   if (!t->cpu_stale)
     return;
   t0 = now_us();
+  draws_flush();
   flush_pending();
   if (replay(t) == 0)
     goto done;
@@ -741,12 +759,15 @@ static void sync_rect(int x, int y, int w, int h) {
 /* Pending copies hold Target pointers: they go out before any target is
  * dropped or moved (the last one moves into slot i). */
 static void drop_target(int i) {
+  draws_flush();
   flush_pending();
   readback(&s_targets[i]);
   if (s_targets[i].tex_stale)
     s_vram_dirty = 1;
   glDeleteFramebuffers(1, &s_targets[i].fbo);
   glDeleteTextures(1, &s_targets[i].tex);
+  if (s_targets[i].depth)
+    glDeleteTextures(1, &s_targets[i].depth);
   log_free(&s_targets[i]);
   s_bound_fbo = (GLuint)-1;
   s_targets[i] = s_targets[--s_ntargets];
@@ -801,6 +822,20 @@ static void rescale(void) {
     drop_target(0);
   s_cur = NULL; /* the next split finds its target again */
   s_sx = s_sy = 0;
+}
+
+static void new_depth(Target *t) {
+  glGenTextures(1, &t->depth);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, t->depth);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, t->pw, t->ph, 0, GL_DEPTH_COMPONENT,
+               GL_FLOAT, NULL);
+  glActiveTexture(GL_TEXTURE0);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t->depth, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    host_log("gpu: target FBO with depth %dx%d incomplete", t->pw, t->ph);
 }
 
 /* The target for draw area (x, y, w, h): one that contains it, or a new one
@@ -858,6 +893,8 @@ static Target *target_for(int x, int y, int w, int h) {
   t->ph = (int)(t->h * s_sy + 0.999f);
   t->tex = new_tex(t->pw, t->ph, NULL);
   t->fbo = new_fbo(t->tex, t->pw, t->ph, "target");
+  if (g_terrain_gpu)
+    new_depth(t);
   t->used = ++s_use;
   host_log("gpu: target %d: VRAM %d,%d %dx%d -> %dx%d", s_ntargets - 1, t->x, t->y, t->w, t->h,
            t->pw, t->ph);
@@ -943,6 +980,7 @@ static void expand(int count) {
  * are collapsed: the PS1 GPU skips them (gpu_soft.c's rule). */
 void gl_GR_UpdateVertexBuffer(const GrVertex *vertices, int count) {
   int i, k;
+  draws_flush();
   if (count > MAX_VERTEX_BUFFER_SIZE)
     count = MAX_VERTEX_BUFFER_SIZE;
   s_vorig = vertices;
@@ -997,15 +1035,146 @@ static int any_stale(void) {
   return 0;
 }
 
-static void draw(const Prog *p, int start, int n, float scale, float alpha, float sel) {
+/* a draw's state and its triangles */
+typedef struct {
+  Target *t;
+  int x0, y0, x1, y1; /* scissor, target pixels */
+  float xf[4];
+  int texmode;
+  BlendMode blend;
+  int start, n;
+} Draw;
+
+/* which triangles draw() sends: all (-1), or with terrain_gpu=2, 3 (#355) a
+ * pass's: the opaque terrain (1), or the others (0) */
+static int s_pass = -1;
+
+static void draw(const Prog *p, const Draw *d, float scale, float alpha, float sel) {
+  int i, e;
   glUniform3f(p->semi, scale, alpha, sel);
-  glDrawArrays(GL_TRIANGLES, start, n);
+  if (s_pass < 0) {
+    glDrawArrays(GL_TRIANGLES, d->start, d->n);
+    return;
+  }
+#define IN_PASS(v) ((d->blend == BM_NONE && PSX_KEY_TERRAIN(&s_vbuf[v])) == s_pass)
+  for (i = d->start; i < d->start + d->n; i = e) {
+    for (e = i; e < d->start + d->n && IN_PASS(e); e += 3)
+      ;
+    if (e > i)
+      glDrawArrays(GL_TRIANGLES, i, e - i);
+    else
+      e += 3;
+  }
+#undef IN_PASS
+}
+
+static void issue(const Draw *d) {
+  const Prog *p = &s_prog[d->texmode];
+  bind_fbo(d->t->fbo);
+  glViewport(0, 0, d->t->pw, d->t->ph);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(d->x0, d->y0, d->x1 - d->x0, d->y1 - d->y0);
+  glUseProgram(p->prog);
+  glUniform4f(p->xf, d->xf[0], d->xf[1], d->xf[2], d->xf[3]);
+  if (d->texmode != P_UNTEX) {
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, s_vram_tex);
+  }
+  glBindVertexArray(s_vao_prim);
+
+  switch (d->blend) {
+  case BM_NONE:
+    glDisable(GL_BLEND);
+    draw(p, d, 1, 1, 0);
+    break;
+  case BM_SUBTRACT:
+    if (d->texmode != P_UNTEX) { /* STP=0 texels opaque, then STP=1 subtract */
+      glDisable(GL_BLEND);
+      draw(p, d, 1, 1, 1);
+    }
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+    glBlendFunc(GL_ONE, GL_ONE);
+    draw(p, d, 1, 1, d->texmode != P_UNTEX ? 2 : 0);
+    glBlendEquation(GL_FUNC_ADD);
+    break;
+  default: /* B/2 + F/2, B + F, B + F/4: premultiplied, ONE, 1 - alpha */
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    if (d->blend == BM_AVERAGE)
+      draw(p, d, 0.5f, 0.5f, 0);
+    else if (d->blend == BM_ADD)
+      draw(p, d, 1, 0, 0);
+    else
+      draw(p, d, 0.25f, 0, 0);
+    break;
+  }
+}
+
+/* terrain_gpu=2, 3 (#355; the Vita's deferred_issue): the draws into one
+ * target are held back until something else needs the GPU, then sent in two
+ * passes, the opaque terrain with the depth test and write, then the rest in
+ * order with the test only. Without terrain among them, as with 0. */
+enum { MAX_HELD = 1024 };
+static Draw s_held[MAX_HELD];
+static int s_nheld;
+static unsigned s_parts;
+/* the only GL calls the renderer without a depth doesn't use */
+static __typeof__(glDepthFunc) *s_depth_func;
+static __typeof__(glDepthMask) *s_depth_mask;
+
+static void draws_flush(void) {
+  int i, k, terrain = 0;
+  if (!s_nheld)
+    return;
+  for (i = 0; i < s_nheld && !terrain; i++)
+    if (s_held[i].blend == BM_NONE)
+      for (k = 0; k < s_held[i].n && !terrain; k += 3)
+        terrain = PSX_KEY_TERRAIN(&s_vbuf[s_held[i].start + k]);
+  if (terrain) {
+    s_parts++;
+    bind_fbo(s_held[0].t->fbo);
+    glDisable(GL_SCISSOR_TEST);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    for (s_pass = 1; s_pass >= 0; s_pass--) {
+      s_depth_mask((GLboolean)s_pass);
+      for (i = 0; i < s_nheld; i++)
+        if (!s_pass || s_held[i].blend == BM_NONE)
+          issue(&s_held[i]);
+    }
+    s_depth_mask(GL_TRUE);
+    glDisable(GL_DEPTH_TEST);
+  } else {
+    for (i = 0; i < s_nheld; i++)
+      issue(&s_held[i]);
+  }
+  s_pass = -1;
+  s_nheld = 0;
+}
+
+extern int g_native_draw; /* native_draw.c, D82 */
+
+static int depth_init(void) {
+  const char *const e = getenv("SPYRO_TERRAIN_GPU"); /* the trial's switch: 2 or 3 */
+  if (!e || !psx_terrain_gpu(atoi(e)))
+    return 0;
+  s_depth_func = (__typeof__(s_depth_func))g_pc_gl_proc("glDepthFunc");
+  s_depth_mask = (__typeof__(s_depth_mask))g_pc_gl_proc("glDepthMask");
+  if (!s_depth_func || !s_depth_mask)
+    return -1;
+  s_depth_func(GL_LEQUAL);
+  if (!g_native_draw)
+    g_native_draw = 1; /* the slots go to the walk with the records' mode; before nd_init */
+  host_log("gpu: terrain_gpu=%d (#355)", g_terrain_gpu);
+  return 0;
 }
 
 void gl_GR_DrawTriangles(int start_vertex, int triangles) {
   Target *t = s_cur;
-  int n = triangles * 3, x0, y0, x1, y1;
-  const Prog *p;
+  int n = triangles * 3;
+  Draw d;
   if (!t || triangles <= 0 || start_vertex < 0 || start_vertex + n > s_nverts)
     return;
   if (s_texmode < 0) {
@@ -1020,53 +1189,25 @@ void gl_GR_DrawTriangles(int start_vertex, int triangles) {
   if (s_texmode != P_UNTEX)
     upload_vram();
 
-  x0 = (int)((s_clip_x0 - t->x) * s_sx + 0.5f);
-  y0 = (int)((s_clip_y0 - t->y) * s_sy + 0.5f);
-  x1 = (int)((s_clip_x1 - t->x) * s_sx + 0.5f);
-  y1 = (int)((s_clip_y1 - t->y) * s_sy + 0.5f);
-  bind_fbo(t->fbo);
-  glViewport(0, 0, t->pw, t->ph);
-  glEnable(GL_SCISSOR_TEST);
-  glScissor(x0, y0, x1 - x0, y1 - y0);
-  p = &s_prog[s_texmode];
-  glUseProgram(p->prog);
+  d.t = t;
+  d.x0 = (int)((s_clip_x0 - t->x) * s_sx + 0.5f);
+  d.y0 = (int)((s_clip_y0 - t->y) * s_sy + 0.5f);
+  d.x1 = (int)((s_clip_x1 - t->x) * s_sx + 0.5f);
+  d.y1 = (int)((s_clip_y1 - t->y) * s_sy + 0.5f);
   /* VRAM x = vertex x + org; + half a target pixel: the PS1 samples at the
    * pixel's corner, GL at its centre */
-  glUniform4f(p->xf, (float)(s_org_x - t->x) + 0.5f / s_sx, (float)(s_org_y - t->y) + 0.5f / s_sy,
-              2.0f / t->w, 2.0f / t->h);
-  if (s_texmode != P_UNTEX) {
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, s_vram_tex);
-  }
-  glBindVertexArray(s_vao_prim);
-
-  switch (s_blend) {
-  case BM_NONE:
-    glDisable(GL_BLEND);
-    draw(p, start_vertex, n, 1, 1, 0);
-    break;
-  case BM_SUBTRACT:
-    if (s_texmode != P_UNTEX) { /* STP=0 texels opaque, then STP=1 subtract */
-      glDisable(GL_BLEND);
-      draw(p, start_vertex, n, 1, 1, 1);
-    }
-    glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
-    glBlendFunc(GL_ONE, GL_ONE);
-    draw(p, start_vertex, n, 1, 1, s_texmode != P_UNTEX ? 2 : 0);
-    glBlendEquation(GL_FUNC_ADD);
-    break;
-  default: /* B/2 + F/2, B + F, B + F/4: premultiplied, ONE, 1 - alpha */
-    glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    if (s_blend == BM_AVERAGE)
-      draw(p, start_vertex, n, 0.5f, 0.5f, 0);
-    else if (s_blend == BM_ADD)
-      draw(p, start_vertex, n, 1, 0, 0);
-    else
-      draw(p, start_vertex, n, 0.25f, 0, 0);
-    break;
+  d.xf[0] = (float)(s_org_x - t->x) + 0.5f / s_sx;
+  d.xf[1] = (float)(s_org_y - t->y) + 0.5f / s_sy;
+  d.xf[2] = 2.0f / t->w;
+  d.xf[3] = 2.0f / t->h;
+  d.texmode = s_texmode, d.blend = s_blend;
+  d.start = start_vertex, d.n = n;
+  if (g_terrain_gpu) {
+    if (s_nheld == MAX_HELD || (s_nheld && s_held[0].t != t))
+      draws_flush();
+    s_held[s_nheld++] = d;
+  } else {
+    issue(&d);
   }
   {
     LogEntry *e = log_add(t, LOG_DRAW, (size_t)n * sizeof(GrVertex));
@@ -1196,6 +1337,7 @@ void gl_GR_ClearVRAM(int x, int y, int w, int h, unsigned char r, unsigned char 
                      unsigned char b) {
   if (w <= 0 || h <= 0)
     return;
+  draws_flush();
   /* each row's run in one go: the same pixels as one at a time (D111) */
   s_clear15 = (uint16_t)((r >> 3) | (g >> 3) << 5 | (b >> 3) << 10);
   pieces(x, y, w, h, clear_piece);
@@ -1218,6 +1360,7 @@ void gl_GR_CopyVRAM(unsigned short *src, int x, int y, int w, int h, int dst_x, 
   int i, j;
   if (w <= 0 || h <= 0)
     return;
+  draws_flush();
   if (!src) {
     static uint16_t tmp[VW * VH];
     pieces(x, y, w, h, sync_rect);
@@ -1250,6 +1393,7 @@ void gl_GR_CopyVRAM(unsigned short *src, int x, int y, int w, int h, int dst_x, 
 
 void gl_GR_ReadVRAM(unsigned short *dst, int x, int y, int dst_w, int dst_h) {
   int i, j;
+  draws_flush();
   pieces(x, y, dst_w, dst_h, sync_rect);
   for (i = 0; i < dst_h; i++) {
     const uint16_t *row = s_vram + ((y + i) & (VH - 1)) * VW;
@@ -1383,6 +1527,7 @@ void pc_gpu_capture(int slot, int x, int y, int w, int h, int *pw, int *ph) {
   h -= 2 * top;
   if (!s_sx)
     set_scale();
+  draws_flush();
   flush_pending();
   *pw = (int)(w * s_sx + 0.999f);
   *ph = (int)(h * s_sy + 0.999f);
@@ -1403,6 +1548,7 @@ int pc_gpu_display(int slot, int *pw, int *ph) {
     return -1;
   if (!s_sx)
     set_scale();
+  draws_flush();
   flush_pending();
   /* at the targets' own scale, so they are copied 1:1 (place); video.c
    * shows it 4:3 */
@@ -1422,6 +1568,7 @@ void pc_gpu_sync_display(void) {
   int w = d->disp.w > 0 ? d->disp.w : 320, h = d->disp.h > 0 ? d->disp.h : 240;
   if (d->isrgb24)
     w = w * 3 / 2;
+  draws_flush();
   pieces(d->disp.x, d->disp.y, w, h, sync_rect);
 }
 
@@ -1490,7 +1637,7 @@ int pc_gpu_init(void) {
   s_subpixel = g_pc_opts.subpixel != 0;
   s_vc = s_persp || s_subpixel;
   s_res = g_pc_opts.res;
-  if (build_programs() != 0)
+  if (depth_init() != 0 || build_programs() != 0)
     return -1;
   if (s_vc)
     psx_vcache_enable(2); /* the GTE's exact projections recorded (D39) */
@@ -1545,4 +1692,14 @@ void pc_gpu_report(int vblank) {
            s_st.replays, (unsigned long long)s_st.readback_us, s_ntargets,
            s_ntargets ? s_targets[0].pw : 0, s_ntargets ? s_targets[0].ph : 0);
   memset(&s_st, 0, sizeof s_st);
+  if (g_terrain_gpu) {
+    PsxTerrainStats k;
+    psx_terrain_stats_take(&k);
+    host_log("gpu %d: terrain_gpu=%d: %u lists keyed, %u not; triangles: %u opaque terrain, %u "
+             "semi-transparent terrain, %u others; %u packets put in before the terrain, %u on "
+             "the tie rule's other side; %u parts in two passes (#355)",
+             vblank, g_terrain_gpu, k.lists, k.plain, k.terrain, k.semi, k.other, k.before, k.ties,
+             s_parts);
+    s_parts = 0;
+  }
 }

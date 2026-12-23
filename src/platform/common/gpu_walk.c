@@ -27,14 +27,12 @@
  * cache are still the game's own. */
 #include "psx_gpu.h"
 #include "psx_arena.h"
+#include "psx_walk.h"
+#include "../../game/psx_mem.h"
+#include "../../game/native_draw.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-/* native_draw.c (the records' converter) */
-extern int g_nd_walk;
-int nd_packet(PsxGpuWalk *w, uintptr_t packet);
-void nd_poly(PsxGpuWalk *w, const u_int *cmd);
 
 /* the platform's log (PsyCross's eprintf and eprinterr) */
 void PsyX_Log(const char *fmt, ...);
@@ -65,6 +63,7 @@ void psx_gpu_clear_splits_in(PsxGpuWalk *w) {
   w->ns = 0;
   w->splits[0].texFormat = (TexFormat)0xFFFF; /* the next polygon starts split 1 */
   w->ndr = 0; /* the direct ranges go with the vertices */
+  w->keyed = 0;
 }
 
 void psx_gpu_clear_splits(void) { psx_gpu_clear_splits_in(&s_game); }
@@ -638,9 +637,156 @@ static uintptr_t subst_of(const PsxGpuWalk *w, uintptr_t pk) {
  * before the next), and only read elsewhere. */
 unsigned g_psx_walk_packets[2];
 
+/* ---- terrain_gpu=2 and 3 (#355): the depth keys (psx_gpu.h) ---- */
+
+int g_terrain_gpu;
+OtSlots *g_ot_slots[2], *g_pres_ot_slots;
+int g_ot_slots_cur;
+static PsxTerrainStats s_terrain[2]; /* the game thread's walk's, the presenter's */
+
+/* mode 3's ranks: slot 2047's things put in before the terrain, one slot
+ * farther, are 2; slot 0 is 2050; then the HUD, then what follows the list */
+enum { RANK_SLOT0 = OT_SLOTS_MAX + 2, RANK_HUD, RANK_LAST };
+
+int psx_terrain_gpu(int mode) {
+  g_terrain_gpu = 0;
+  if (mode != 2 && mode != 3)
+    return 0;
+  if (!g_pres_ot_slots) {
+    OtSlots *const t = calloc(3, sizeof *t);
+    if (!t)
+      return 0;
+    g_ot_slots[0] = t;
+    g_ot_slots[1] = t + 1;
+    g_pres_ot_slots = t + 2;
+  }
+  return g_terrain_gpu = mode;
+}
+
+void psx_terrain_stats_take(PsxTerrainStats *out) {
+  unsigned *const o = (unsigned *)out;
+  int i, k;
+  memset(out, 0, sizeof *out);
+  for (i = 0; i < 2; i++) {
+    for (k = 0; k < (int)(sizeof *out / sizeof *o); k++)
+      o[k] += ((unsigned *)&s_terrain[i])[k];
+    memset(&s_terrain[i], 0, sizeof s_terrain[i]);
+  }
+}
+
+/* The keys of the triangles from vertex `from` on, made since split ns was
+ * the last: rank (0: mode 2's, the triangle's place), terrain or not. A
+ * semi-transparent terrain triangle is drawn in its turn with the rest. */
+static void key_verts(PsxGpuWalk *w, int from, int ns, unsigned rank, int terrain) {
+  PsxTerrainStats *const st = &s_terrain[w->own != 0];
+  int i, k;
+  for (i = from; i + 3 <= w->nv; i += 3) {
+    GrVertex *const v = w->vb + i;
+    unsigned key = 2 * (rank ? rank : (unsigned)i / 3 + 1);
+    while (ns < w->ns && w->splits[ns + 1].startVertex <= i)
+      ns++;
+    if (!terrain)
+      key |= 1, st->other++;
+    else if (w->splits[ns].blendMode != BM_NONE)
+      key |= 1, st->semi++;
+    else
+      st->terrain++;
+    for (k = 0; k < 3; k++) {
+      v[k].dither = (u_char)(key >> 8);
+      v[k].a = (u_char)key;
+    }
+  }
+}
+
+/* Where the walk is in its list's table */
+typedef struct {
+  const OtSlots *t; /* NULL: no keys */
+  int next;         /* the next bucket to come */
+  int slot;         /* the bucket the walk is in; -1: the HUD's chain */
+  int terrain, after; /* packets of this bucket so far: the terrain's, and
+                         those the tie rule puts over it */
+} Keys;
+
+/* The table of the list at p that w is about to walk, if it is that list's
+ * (its first packet is) and the vertex buffer holds no keyed list yet */
+static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
+  Keys k = {NULL, 0, 0, 0, 0};
+  const int i = (w->own ? w->nd : psx_walk_nd()) >> ND_WALK_SLOTS;
+  const uintptr_t base = w->copy && p - w->copy < PSX_MEM_SIZE ? w->copy : g_psx_arena_base;
+  const OtSlots *const t = i <= 0 ? NULL : i == 3 ? g_pres_ot_slots : g_ot_slots[i - 1];
+  if (!t || t->bad || w->keyed || !(t->n || t->has_hud) ||
+      MEM_OT_OFS(t->n ? t->b[0].head : t->hud) != p - base) {
+    s_terrain[w->own != 0].plain++;
+    return k;
+  }
+  s_terrain[w->own != 0].lists++;
+  /* what is in the buffer already is under the list */
+  key_verts(w, 0, 0, g_terrain_gpu == 2 ? 0 : 1, 0);
+  w->keyed = 1;
+  k.t = t;
+  return k;
+}
+
+/* The keys of the packet the 24-bit link leads to, which made the vertices
+ * from nv on (split ns was the last before it) */
+static void keys_packet(Keys *k, PsxGpuWalk *w, uint32_t link, int nv, int ns) {
+  const OtSlots *const t = k->t;
+  const uint32_t at = (uint32_t)MEM_OT_OFS(link);
+  const int terrain = at >= t->lo && at < t->hi, before = at < t->lo;
+  unsigned rank = 0;
+  if (k->next < t->n && t->b[k->next].head == link)
+    k->slot = (int)t->b[k->next++].slot, k->terrain = k->after = 0;
+  else if (t->has_hud && t->hud == link)
+    k->slot = -1, k->terrain = k->after = 0;
+  if (g_terrain_gpu == 3)
+    rank = k->slot < 0 ? RANK_HUD : (unsigned)(RANK_SLOT0 - k->slot - before);
+  if (nv == w->nv)
+    return;
+  if (k->slot >= 0) {
+    PsxTerrainStats *const st = &s_terrain[w->own != 0];
+    if (terrain)
+      k->terrain++, st->ties += (unsigned)k->after, k->after = 0;
+    else if (before)
+      st->before++, st->ties += k->terrain > 0;
+    else
+      k->after++;
+  }
+  key_verts(w, nv, ns, rank, terrain);
+}
+
+/* A packet's words at q (its tag there): the records' converter, or this
+ * file's parsers */
+static inline void walk_packet(PsxGpuWalk *w, uintptr_t q, int len) {
+  if (!(g_nd_walk && nd_packet(w, q))) {
+    if (len > 32)
+      PsyX_Log_Error("[Psy-X] [%s] - got invalid tag length %d, code %d\n",
+                     "ParsePrimitivesLinkedList", len, ((const P_TAG *)q)->code);
+    parse_packet(w, (const u_int *)q, len);
+  }
+}
+
+/* psx_gpu_walk_in's loop with the keys; no check hooks */
+static unsigned walk_keyed(PsxGpuWalk *w, uintptr_t pk, PsxGpuNext next, Keys *k) {
+  uint32_t link = k->t->n ? k->t->b[0].head : k->t->hud;
+  unsigned packets = 0;
+  for (;; pk = next ? next(pk) : (uintptr_t)nextPrim(pk)) {
+    const int len = (int)getlen(pk), nv = w->nv, ns = w->ns;
+    if (len > 0) {
+      packets++;
+      walk_packet(w, w->subst ? subst_of(w, pk) : pk, len);
+    }
+    keys_packet(k, w, link, nv, ns);
+    close_split(w);
+    if (isendprim(pk))
+      return packets;
+    link = *(const uint32_t *)pk & 0xFFFFFFu;
+  }
+}
+
 void psx_gpu_walk_in(PsxGpuWalk *w, u_long *p, int single, PsxGpuNext next) {
   /* the check's hooks are the game thread's walk's (D126) */
   const PsxGpuCheck *const chk = w->own ? NULL : g_psx_gpu_check;
+  const int nv = w->nv, ns = w->ns, keyed = w->keyed; /* #355 */
   uintptr_t pk;
   unsigned packets = 0;
   if (!p)
@@ -653,11 +799,20 @@ void psx_gpu_walk_in(PsxGpuWalk *w, u_long *p, int single, PsxGpuNext next) {
     if (chk)
       chk->pre((uintptr_t)p, 1);
     parse_command(w, (const u_int *)p + 1, (int)t->len);
+    if (keyed) /* after a keyed list: over it */
+      key_verts(w, nv, ns, g_terrain_gpu == 2 ? 0 : RANK_LAST, 0);
     close_split(w);
     if (chk)
       chk->post((uintptr_t)p, 1);
     g_psx_walk_packets[w->own != 0]++;
     return;
+  }
+  if (g_terrain_gpu && !chk) { /* #355 */
+    Keys k = keys_begin(w, (uintptr_t)p);
+    if (k.t) {
+      g_psx_walk_packets[w->own != 0] += walk_keyed(w, (uintptr_t)p, next, &k);
+      return;
+    }
   }
   for (pk = (uintptr_t)p;; pk = next ? next(pk) : (uintptr_t)nextPrim(pk)) {
     const int len = (int)getlen(pk);
@@ -668,12 +823,7 @@ void psx_gpu_walk_in(PsxGpuWalk *w, u_long *p, int single, PsxGpuNext next) {
       const uintptr_t q = w->subst ? subst_of(w, pk) : pk;
       if (chk)
         chk->pre(q, 0);
-      if (!(g_nd_walk && nd_packet(w, q))) {
-        if (len > 32)
-          PsyX_Log_Error("[Psy-X] [%s] - got invalid tag length %d, code %d\n",
-                         "ParsePrimitivesLinkedList", len, ((const P_TAG *)q)->code);
-        parse_packet(w, (const u_int *)q, len);
-      }
+      walk_packet(w, q, len);
       close_split(w);
       if (chk)
         chk->post(q, 0);
@@ -683,6 +833,8 @@ void psx_gpu_walk_in(PsxGpuWalk *w, u_long *p, int single, PsxGpuNext next) {
     if (isendprim(pk))
       break;
   }
+  if (keyed) /* a second list in one vertex buffer: over the first */
+    key_verts(w, nv, ns, g_terrain_gpu == 2 ? 0 : RANK_LAST, 0);
   g_psx_walk_packets[w->own != 0] += packets;
 }
 
