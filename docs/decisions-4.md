@@ -559,3 +559,19 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Unit test `vcache_near` and two mutants. Vita3K 796/796 usual shots identical; those replay the primitives on the CPU, so they can neither show this bug nor prove the fix.
   - Gate: host tests ok (1,206 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-336-1`. Nothing ran on a Vita, and speed is unmeasured.
 - **Left:** a very near model is flattened as on the PS1 while the ground under it stays exact. A renderer's range that crosses a 16 MB boundary was lost, and then the rule didn't apply; fixed in #366 the same day.
+
+### D328. Terrain on the GPU takes its order from the OT slot as depth (#340's design and #355, step 1 of its trial, 2026-12-23)
+
+- **Why:** the terrain's vertices are to be transformed in float on the GPU, so its faces can no longer take their place in the ordering-table walk.
+- **Chosen:** opaque terrain is drawn first, each face with its own OT slot as a constant depth. The walk follows in its own order and tests depth without writing it. What went in before the terrain in the same slot counts as one slot farther. Design and go or no-go: `docs/terrain-gpu.md`.
+  - `terrain_gpu=2` (place in the walk) and `3` (slot) draw today's triangles this way. The default stays 0 until a hardware run.
+  - The key takes two vertex bytes no GPU renderer read, so the vertex keeps its size.
+- **Rejected:** OpenPete's true depth with a key image, stencil and moby snaps. On the SGX543 it needs a second terrain pass, dependent reads and depth written per fragment.
+- **Checked:**
+  - Vita3K window grabs, 8 routes: mode 2 the same as mode 0 in 269 of 270; the other had its text missing and was the same in two reruns. Mode 3 differs in 135, at most 1,296 of 2,088,960 pixels with the perspective fix on; with it off, 2 of 30 differed, and both were the same in a rerun.
+  - PC, OpenGL, 13 routes: mode 2 the same; mode 3 differs in 7 pictures, by 1 to 189 pixels. The cause there is depth rounding between two terrain faces in one slot: a trial build with flat depth gave mode 0's pictures. For Vita3K that cause is inferred.
+  - Mode 0: 9 Vita3K routes pixel-identical, same answers 0 changed on five routes. Gate: host tests ok (240 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-355-1`.
+- **Open:**
+  - `glDrawElements` drew wrong triangles in Vita3K, cause unknown, so the passes go out as ranges of vertices. Step 3 planned on indexed draws and waits for #367.
+  - 20 to 24 more draws a picture. The draw count drove GPU time on the SGX before (D74), so only a hardware run can say what this costs. It is queued.
+  - The Vita's shader cache compiles once more after the update, at mode 0 too.

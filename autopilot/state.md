@@ -382,6 +382,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-259-2/hw-session-259-2.sh (SHA-1 9622a736): base 3cbbb8a (VPK bc6dcbac) vs fix d561282 (VPK ab10aa9c), Artisans x3 each, Toasty x2 each, ~50 min; read with read-259-2.py. D322 is merged and has no switch: its speed is measured in Vita3K counters only"
+    },
+    {
+      "title": "Hardware A/B of #355 (D328: terrain ordered by depth, terrain_gpu 0, 2, 3)",
+      "expected": "GPU ms a picture up by at most 1.0 (drop above 2.0), captures of mode 2 the same as mode 0",
+      "issue": 355,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-355-1/hw-session-355-2.sh (SHA-1 cdcfd878), VPK spyro-vita-355-2.vpk (9afc42f8), Artisans and Toasty, ~60 min; read with read-355-1.py; not the .broken files"
     }
   ],
   "owner_decisions": [
