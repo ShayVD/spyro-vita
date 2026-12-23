@@ -24,20 +24,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "THIRD_PARTY_NOTICES.md"
       ],
       "started_at": "2026-12-23T03:46Z"
-    },
-    {
-      "issue": 367,
-      "attempt": 1,
-      "agent": "ad081a161e6d14bf7",
-      "branch": "fix/367-gpu-terrain-find-why-gldrawelements",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-367",
-      "files": [
-        "src/platform/vita/terrain_gl.c",
-        "docs/terrain-gpu.md",
-        "tools/vita/"
-      ],
-      "started_at": "2026-12-23T03:46Z",
-      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -398,6 +384,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-355-1/hw-session-355-2.sh (SHA-1 cdcfd878), VPK spyro-vita-355-2.vpk (9afc42f8), Artisans and Toasty, ~60 min; read with read-355-1.py; not the .broken files"
+    },
+    {
+      "title": "Hardware check of #367 (indexed draws on the SGX)",
+      "expected": "PASS for every case but t-6-rebase (should FAIL); time a frame for 1 and 6 indexed draws against 114 ranges",
+      "issue": 367,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-367-1/hw-session-367-1.sh (SHA-1 163ecda5), VPK drawpath-367-1.vpk (b363fba1), ~3 min; installs a second app SPYT00367, delete it afterwards; the program's readback has never been seen working"
     }
   ],
   "owner_decisions": [
@@ -947,3 +942,4 @@ continue.
 - 2026-12-23T03:56+0100 merged #336 (D327; gate ok, tests 1,206 s). Filed #366 (near-model rule lost across a 16 MB boundary; taken into scope since #336 depends on it) and started it. #355's Vita3K grabs so far: mode 2 differs as rarely as mode 0 against itself (2 and 3 of 193); mode 3 has small slot-tie differences.
 - 2026-12-23T04:35+0100 merged #366 (gate ok). Only #355 runs.
 - 2026-12-23T04:46+0100 merged #355 with #340's design (D328): GO for the slot as depth, terrain_gpu 0 by default; hardware A/B queued. Filed #367 (glDrawElements draws wrong triangles in Vita3K; #357 waits for it). Started #354 stage 2 and #367.
+- 2026-12-23T05:38+0100 merged #367 (D329: Vita3K's 64 MB ring, step 3 keeps glDrawElements; hardware check queued). Kit candidate: kb vita3k-macos-indexed-draws-overrun-64mb-vertex-ring (text in reports/367-1.md). Vita3K window grabs can miss menu text; atlas_cpu=0 avoids it. Running: #354 stage 2.

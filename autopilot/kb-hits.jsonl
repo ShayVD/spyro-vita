@@ -42,3 +42,4 @@
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "ran the vertex-cache route set as well as the byte checks`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#355"}
 {"date": "2026-12-23", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "draw logs stay in walk order, so the CPU replays are unchanged`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#355"}
 {"date": "2026-12-23", "id": "same-answers-hash-per-polygon", "note": "base against fix, per polygon`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#355"}
+{"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "judged everything by window grabs, since no host check sees the draw path`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#367"}
