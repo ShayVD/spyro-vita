@@ -643,6 +643,7 @@ unsigned g_psx_walk_packets[2];
 int g_terrain_gpu;
 OtSlots *g_ot_slots[2], *g_pres_ot_slots;
 int g_ot_slots_cur;
+int g_psx_own_noted;
 static PsxTerrainStats s_terrain[2]; /* the game thread's walk's, the presenter's */
 
 /* modes 1's and 3's ranks: slot 2047's things put in before the terrain, one slot
@@ -734,7 +735,7 @@ static void terrain_split(PsxGpuWalk *w, uint32_t id) {
  * (its first packet is) and the vertex buffer holds no keyed list yet */
 static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
   Keys k = {NULL, 0, 0, 0, 0};
-  w->noted = 0;
+  *(w->own ? &g_psx_own_noted : &w->noted) = 0;
   const int i = (w->own ? w->nd : psx_walk_nd()) >> ND_WALK_SLOTS;
   const uintptr_t base = w->copy && p - w->copy < PSX_MEM_SIZE ? w->copy : g_psx_arena_base;
   const OtSlots *const t = i <= 0 ? NULL : i == 3 ? g_pres_ot_slots : g_ot_slots[i - 1];
@@ -759,7 +760,7 @@ static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
   k.t = t;
   if (t->gpu) {
     terrain_split(w, t->gpu);
-    w->noted = !w->own;
+    *(w->own ? &g_psx_own_noted : &w->noted) = 1;
   }
   return k;
 }

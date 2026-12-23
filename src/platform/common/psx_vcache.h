@@ -331,9 +331,9 @@ void psx_vc_derive(int how, unsigned int sxy, unsigned int a, unsigned int b, in
  * Its own storage, one set for each of native_draw's record pools, found by
  * the record's address: the game writes a set only while it writes that
  * pool's records, and a pool is not written while its list is walked, so the
- * walk needs no other rule than the records' own. The presenter has neither
- * (its lists carry no packet): env_hand.c's copy for it compiles this out,
- * and its walk, which has another vertex buffer, never looks. */
+ * walk needs no other rule than the records' own. The presenter's lists
+ * (#358) have a set of their own, over its own pool, with counts of their
+ * own: it writes and walks them on its own thread. */
 enum { VC_NOTE_SETS = 2, VC_NOTE_FACES = 2048 };
 typedef struct VcNotes {
   uintptr_t base;    /* the pool's first word */
@@ -353,12 +353,17 @@ typedef struct {
   uint32_t lists, faces, full; /* noted (the game thread's), and past the room */
   uint32_t fixed, left; /* corners given their place; still on the whole pixel, or a cut piece's */
 } VcNoteStats;
-extern VcNoteStats g_vc_note_stats;
-void psx_vc_notes_line(char *out, size_t len); /* them, for a log, and back to 0 */
+extern VcNoteStats g_vc_note_stats, g_pres_vc_note_stats;
+/* them, for a log, and back to 0; pres 1: the in-between frames' ("" when
+ * there were none) */
+void psx_vc_notes_line(int pres, char *out, size_t len);
 /* The set of the pool at base begins (rows: the matrix), and ends at the
  * record `to` */
 void psx_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h);
 void psx_vc_notes_end(const void *to);
+extern VcNotes g_pres_vc_notes, *g_pres_vc_note;
+void pres_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h);
+void pres_vc_notes_end(const void *to);
 /* Room for the face whose record has its first xy at xy0, or NULL: the
  * caller fills in the corners (a triangle's three) */
 static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {

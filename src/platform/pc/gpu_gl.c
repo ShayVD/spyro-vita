@@ -671,7 +671,8 @@ static int replay(Target *t) {
     return -1;
   for (k = 0; k < l->nents; k++) /* a level's terrain whose buffers are gone */
     if (l->ents[k].kind == LOG_TERRAIN &&
-        ((const TerrainPacket *)(l->data + l->ents[k].off))->serial != terrain_gl_serial())
+        (((const TerrainPacket *)(l->data + l->ents[k].off))->serial != terrain_gl_serial() ||
+         !terrain_placed((const TerrainPacket *)(l->data + l->ents[k].off))))
       return -1;
   memcpy(sv, s_vram, sizeof s_vram);
   for (i = 0; i < t->h; i++)
@@ -1203,21 +1204,24 @@ static int depth_init(void) {
 }
 
 /* The packet's textures lie in VRAM: what a target drew over one comes back
- * first (none does in play) */
-static void terrain_ready(const TerrainPacket *p) {
+ * first (none does in play). Then its mesh, and its moved sectors, before the
+ * log keeps the packet. */
+static void terrain_ready(TerrainPacket *p) {
+  static uint32_t packets;
   int i;
   for (i = 0; i < s_ntargets; i++) {
     const Target *const t = &s_targets[i];
     uint32_t k;
     if (!t->cpu_stale)
       continue;
-    for (k = 0; k < p->mesh->tiles && !terrain_tile_in(p->mesh, k, t->x, t->y, t->w, t->h); k++)
+    for (k = 0; k < p->mesh->tiles && !(p->mesh->used[k] && terrain_tile_in(p->tex[k], t->x, t->y, t->w, t->h)); k++)
       ;
     if (k < p->mesh->tiles) {
       sync_rect(t->x, t->y, t->w, t->h);
       terrain_gl_vram(t->x, t->y, t->w, t->h);
     }
   }
+  (void)terrain_gl_take(p, ++packets); /* (a packet or two a picture: enough to count by) */
 }
 
 void gl_GR_DrawTriangles(int start_vertex, int triangles) {
@@ -1234,12 +1238,15 @@ void gl_GR_DrawTriangles(int start_vertex, int triangles) {
   }
   d.terrain = NULL;
   if (s_texmode == P_TERRAIN) {
-    d.terrain = terrain_packet(PSX_TERRAIN_ID(&s_vbuf[start_vertex]));
-    if (!d.terrain) {
-      g_terrain_stats.lost++;
+    TerrainPacket *const p = terrain_packet(PSX_TERRAIN_ID(&s_vbuf[start_vertex]));
+    if (!p) {
+      __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
       return;
     }
-    terrain_ready(d.terrain);
+    if (p->serial != terrain_gl_serial())
+      draws_flush();
+    terrain_ready(p);
+    d.terrain = p;
   } else if (s_texmode != P_UNTEX && any_stale()) {
     sync_pages(start_vertex, n);
   }
@@ -1777,9 +1784,14 @@ void pc_gpu_report(int vblank) {
   }
   if (g_terrain_gpu == 1) {
     char line[1024];
-    terrain_stats_line(line, sizeof line);
-    host_log("gpu %d: %s", vblank, line);
-    psx_vc_notes_line(line, sizeof line);
-    host_log("gpu %d: %s", vblank, line);
+    int pres;
+    for (pres = 0; pres < 2; pres++) {
+      terrain_stats_line(pres, line, sizeof line);
+      if (*line)
+        host_log("gpu %d: %s", vblank, line);
+      psx_vc_notes_line(pres, line, sizeof line);
+      if (*line)
+        host_log("gpu %d: %s", vblank, line);
+    }
   }
 }
