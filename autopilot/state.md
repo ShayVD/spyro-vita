@@ -45,7 +45,20 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/terrain-gpu.md",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-23T13:50Z"
+      "started_at": "2026-12-23T13:50Z",
+      "reported": true
+    },
+    {
+      "issue": 369,
+      "attempt": 1,
+      "agent": "main",
+      "branch": "fix/369-the-sweep-check-fails-at-once-when-run",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-369",
+      "files": [
+        "tests/sweep/sweep_check.py"
+      ],
+      "started_at": "2026-12-23T18:51:00+0100",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
