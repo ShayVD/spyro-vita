@@ -21,9 +21,14 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/game/lod.c",
         "src/game/terrain_fill.h",
         "docs/openpete-audit.md",
-        "THIRD_PARTY_NOTICES.md"
+        "docs/translation-log.md",
+        "THIRD_PARTY_NOTICES.md",
+        "tests/lod/CMakeLists.txt",
+        "tests/lod/test_terrain_fill.c",
+        "tests/lod/test_terrain_fill_env.c"
       ],
-      "started_at": "2026-12-23T03:46Z"
+      "started_at": "2026-12-23T03:46Z",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
