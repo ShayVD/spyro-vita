@@ -11,44 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 358,
-      "attempt": 1,
-      "agent": "a8287914db46ed980",
-      "branch": "feat/358-gpu-terrain-step-4-animated-sectors-and",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-358",
-      "files": [
-        "src/game/pres/",
-        "src/game/render_ctx.c",
-        "src/game/env_hand.c",
-        "src/platform/common/terrain_mesh.c",
-        "src/platform/vita/terrain_gl.c",
-        "src/platform/pc/terrain_gl.c",
-        "tests/terrain/",
-        "src/game/order_table.c",
-        "src/game/native_draw.h",
-        "src/platform/common/psx_terrain.h",
-        "src/platform/common/psx_gpu.h",
-        "src/platform/common/gpu_walk.c",
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/platform/linux32/gpu_soft.c",
-        "src/platform/vita/gpu_gl.c",
-        "src/platform/pc/gpu_gl.c",
-        "src/platform/vita/main.c",
-        "src/platform/vita/CMakeLists.txt",
-        "src/platform/pc/CMakeLists.txt",
-        "src/platform/linux32/CMakeLists.txt",
-        "tests/pres/",
-        "tests/walk/",
-        "tests/vcache/",
-        "tests/render_ctx/",
-        "docs/terrain-gpu.md",
-        "docs/translation-log.md"
-      ],
-      "started_at": "2026-12-23T13:50Z",
-      "reported": true
-    },
-    {
       "issue": 369,
       "attempt": 1,
       "agent": "main",
@@ -59,6 +21,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-23T18:51:00+0100",
       "reported": true
+    },
+    {
+      "issue": 368,
+      "attempt": 1,
+      "agent": "pending",
+      "branch": "fix/368-the-fill-rule-costs-0-5-ms-a-vblank-in",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-368",
+      "files": [
+        "src/game/env_hand.c",
+        "src/game/terrain_fill.h",
+        "src/game/lod.c",
+        "tests/lod/",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-23T18:59:52+0100"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1024,3 +1001,4 @@ continue.
 - 2026-12-23T14:49+0100 merged #357 (D331, terrain_gpu=1 draws the far and middle land; hardware A/B queued, asked the owner). Its gate waited an hour in the Docker queue behind kh1. Lesson: a presenter copy of env_hand.c must not touch the game's note sets or counters; render_ctx_link (linux32 only) catches it. Starting #358.
 - 2026-12-23T15:22+0100 hw session (partial): #355 GPU -0.27 ms Artisans; #354 costs env +0.5 ms a vblank in play at 4x, +1.4 ms a draw on the title (filed #368, after #358: both edit env_hand.c); #225/#259 Artisans +0.05 ms with the fix (no gain), Toasty still running.
 - 2026-12-23T15:45+0100 Vita session done (D332), hardware_pending cleared. When #358 merges: put #355's measured cost into docs/terrain-gpu.md (status line and 5a), then start #368.
+- 2026-12-23T18:59+0100 #358 merged (D333, gate PASS 18:58). Its hardware A/B queued after #357's. #368 started. #369 (one test script) waits for its gate. brief-359.md drafted (with #370).
