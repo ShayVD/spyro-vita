@@ -24,7 +24,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/vcache/",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-22T13:33Z"
+      "started_at": "2026-12-22T13:33Z",
+      "reported": true
     },
     {
       "issue": 355,
