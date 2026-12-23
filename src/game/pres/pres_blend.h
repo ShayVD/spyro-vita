@@ -96,4 +96,22 @@ static inline void pres_blend_letter(CreditsLetter *c, const CreditsLetter *p, i
   }
 }
 
+/* ---- a turn made with a new pose ----
+ *
+ * Town Square's bull turns half round in the tick its next animation starts,
+ * whose first pose is mirrored to match: the two cancel, and the picture
+ * doesn't turn. Between the ticks there is no pose, so this tick's is shown
+ * (mid_track), and then the turn has to be this tick's too. new_pose: the
+ * pose isn't on the last tick's track, or is another animation's. Less than
+ * a quarter turn is a moby turning while it starts to do something else, and
+ * is blended as ever. */
+#define PRES_REVERSAL 0x40
+static inline int pres_reversal(const unsigned char *prev, const unsigned char *cur, int new_pose) {
+  int k;
+  for (k = 0; new_pose && k < 3; k++)
+    if (pres_abs(pres_step8(prev[k], cur[k])) >= PRES_REVERSAL)
+      return 1;
+  return 0;
+}
+
 #endif

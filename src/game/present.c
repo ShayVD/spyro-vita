@@ -1062,9 +1062,15 @@ static int blend_on(Camera *camera, Spyro *sp, Moby *mobys, Particle *parts) {
       continue;
     if (mid_vec(&m->m_Position, &p->pos, &m->m_Position)) {
       Track t = moby_track(m);
+      const int blended = mid_track(&t, &p->track, MOBY_FRAME);
+      if (pres_reversal(&p->rot.x, &m->m_Rotation.x, !blended || m->m_AnimationState.m_Animation != p->track.anim)) {
+        if (g_present.interp_anim) /* this tick's pose, so its turn too (pres_blend.h, #353) */
+          count_track(0);
+        continue;
+      }
       mid_rot8(&m->m_Rotation, &p->rot);
       if (g_present.interp_anim) {
-        count_track(mid_track(&t, &p->track, MOBY_FRAME));
+        count_track(blended);
         set_moby_track(m, &t);
       }
     }
