@@ -173,8 +173,9 @@ static TerrainView view(int behind, int dist) {
   c.pos[2] = (3000 + 120) * 4;
   c.ofx = 256, c.ofy = 120, c.h = 341;
   c.cx = 256, c.cy = 120, c.hw = 256, c.hh = 120;
-  c.lod = 0x8000, c.cull = 0x40000;
+  c.lod = c.lod1 = 0x8000, c.cull = 0x40000;
   terrain_view_set(&v, &c);
+  v.borrow = 0; /* exact places here; test_terrain_env has the game's */
   return v;
 }
 
@@ -338,7 +339,10 @@ static void check_stage(void) {
       if (!near_edge)
         CHECK(o.row == (float)row, "stage: row %g, want %d", o.row, row);
       CHECK(o.pos[3] == (float)d, "stage: w %g at %d", o.pos[3], d);
-      CHECK(fabsf(o.pos[2] / o.pos[3] - (o.slot / 1024 - 1)) < 1e-5f, "stage: depth");
+      { /* terrain_gpu=3's key, less than TERRAIN_KEY_IN farther (psx_terrain.h) */
+        const float key = (1 - o.pos[2] / o.pos[3]) * 65536, at = 2 * (TERRAIN_KEY_SLOT0 - floorf(o.slot));
+        CHECK(key < at + 0.02f && key > at - TERRAIN_KEY_IN - 0.02f, "stage: key %g in slot %g", key, o.slot);
+      }
       w = d < 0x1000 ? 1 : d > 0x2000 ? 0 : (float)(0x2000 - d) / 4096;
       CHECK(fabsf(o.rgb[0] * 255 - (61 + (1 - 61) * w)) < 0.01f, "stage: colour %g", o.rgb[0] * 255);
       CHECK(fabsf(o.a[0] - o.rgb[0] * 255 / 128 * (15 - o.row) / 15) < 1e-5f &&

@@ -434,8 +434,8 @@ static inline __attribute__((always_inline)) void nd_chain_rec(NdChain *c, u32 *
     nd_chain_link(c, prim);
 }
 
-/* terrain_gpu=2 and 3 (#355, docs/terrain-gpu.md): what the walk needs to
- * give the list's triangles a depth. Per list, filled only when the mode is
+/* terrain_gpu=1, 2 and 3 (#355, #357, docs/terrain-gpu.md): what the walk
+ * needs to give the list's triangles a depth. Per list, filled only when the mode is
  * on: the 24-bit link of each bucket's first packet with the bucket's slot,
  * in the walk's order (func_80016784), the HUD chain's first packet, and
  * the primitive space the environment renderer took (EnvDraw), whose
@@ -451,12 +451,15 @@ typedef struct {
                        memory on (MEM_OT_OFS: links can wrap in their 24
                        bits where that isn't 16 MB-aligned) */
   u32 hud;          /* the HUD chain's first, if has_hud */
+  u32 gpu;          /* terrain_gpu=1: the packet of the terrain the GPU draws
+                       in this list (psx_terrain.h), 0 none. lo and hi are
+                       then its place in the list, empty or not. */
   int has_hud, n;   /* buckets that aren't empty */
   struct {
     u32 head, slot;
   } b[OT_SLOTS_MAX];
 } OtSlots;
-/* NULL with terrain_gpu 0 or 1 (gpu_walk.c psx_terrain_gpu) */
+/* NULL with terrain_gpu 0 (gpu_walk.c psx_terrain_gpu) */
 extern OtSlots *g_ot_slots[2], *g_pres_ot_slots;
 extern int g_ot_slots_cur;
 #ifdef RENDER_PRES
@@ -467,22 +470,25 @@ extern int g_ot_slots_cur;
 
 /* EnvDraw's start and end: no terrain record joins another renderer's
  * marker, nor another's a terrain marker, so a packet is all terrain or
- * none. The end gives the primitive space it took. */
+ * none. The end gives the primitive space it took, and the packet of what
+ * the GPU draws. With one, terrain drawn into the list a second time is
+ * keyed as anything else: over the first, in the walk's order. */
 static inline void ot_slots_terrain_begin(void) {
   if (OT_SLOTS_NOW())
     memset(g_nd_side, 0, sizeof(NdSide) * ND_SIDE_N);
 }
-static inline void ot_slots_terrain_end(u32 from, u32 to) {
+static inline void ot_slots_terrain_end(u32 from, u32 to, u32 gpu) {
   OtSlots *const t = OT_SLOTS_NOW();
   if (!t)
     return;
   memset(g_nd_side, 0, sizeof(NdSide) * ND_SIDE_N);
   if (t->linked)
-    t->linked = t->bad = 0, t->lo = t->hi = 0;
-  if (from == to)
+    t->linked = t->bad = 0, t->lo = t->hi = t->gpu = 0;
+  if (t->gpu || (from == to && !gpu))
     return;
   from = (u32)MEM_OT_OFS(from);
   to = (u32)MEM_OT_OFS(to);
+  t->gpu = gpu;
   if (from > to || (t->lo != t->hi && t->hi != from))
     t->bad = 1;
   else if (t->lo == t->hi)

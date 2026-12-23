@@ -46,7 +46,7 @@ static void link24(u32 *from, void *to) {
   p[2] = (unsigned char)(a >> 16);
 }
 
-/* terrain_gpu=2 and 3 (#355): the table of the list being linked (native_draw.h),
+/* terrain_gpu=1, 2 and 3 (#355): the table of the list being linked (native_draw.h),
  * started, a bucket's first packet noted, and handed to the walk with the
  * records' mode nd_list_linked has just set; it needs native_draw's. */
 static OtSlots *slots_begin(void) {
@@ -54,7 +54,7 @@ static OtSlots *slots_begin(void) {
   if (!t)
     return NULL;
   if (t->linked) /* no terrain since the last list */
-    t->bad = 0, t->lo = t->hi = 0;
+    t->bad = 0, t->lo = t->hi = t->gpu = 0;
   t->linked = 1;
   t->n = t->has_hud = 0;
   return t;

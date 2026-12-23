@@ -28,6 +28,7 @@
 #include "psx_gpu.h"
 #include "psx_arena.h"
 #include "psx_walk.h"
+#include "psx_terrain.h"
 #include "../../game/psx_mem.h"
 #include "../../game/native_draw.h"
 
@@ -637,20 +638,21 @@ static uintptr_t subst_of(const PsxGpuWalk *w, uintptr_t pk) {
  * before the next), and only read elsewhere. */
 unsigned g_psx_walk_packets[2];
 
-/* ---- terrain_gpu=2 and 3 (#355): the depth keys (psx_gpu.h) ---- */
+/* ---- terrain_gpu=1, 2 and 3 (#355): the depth keys (psx_gpu.h) ---- */
 
 int g_terrain_gpu;
 OtSlots *g_ot_slots[2], *g_pres_ot_slots;
 int g_ot_slots_cur;
 static PsxTerrainStats s_terrain[2]; /* the game thread's walk's, the presenter's */
 
-/* mode 3's ranks: slot 2047's things put in before the terrain, one slot
+/* modes 1's and 3's ranks: slot 2047's things put in before the terrain, one slot
  * farther, are 2; slot 0 is 2050; then the HUD, then what follows the list */
 enum { RANK_SLOT0 = OT_SLOTS_MAX + 2, RANK_HUD, RANK_LAST };
+_Static_assert(RANK_SLOT0 == TERRAIN_KEY_SLOT0, "the terrain shader's slot 0");
 
 int psx_terrain_gpu(int mode) {
   g_terrain_gpu = 0;
-  if (mode != 2 && mode != 3)
+  if (mode < 1 || mode > 3)
     return 0;
   if (!g_pres_ot_slots) {
     OtSlots *const t = calloc(3, sizeof *t);
@@ -707,6 +709,27 @@ typedef struct {
                          those the tie rule puts over it */
 } Keys;
 
+/* The split that stands for the terrain the GPU draws (psx_gpu.h) */
+static void terrain_split(PsxGpuWalk *w, uint32_t id) {
+  const TextureID over = w->override;
+  GrVertex *const v = w->vb + w->nv;
+  int k;
+  if (w->nv + 3 > MAX_VERTEX_BUFFER_SIZE)
+    return;
+  w->override = PSX_TERRAIN_TEXTURE;
+  psx_gpu_add_split_in(w, 0, 1);
+  w->override = over;
+  memset(v, 0, 3 * sizeof *v); /* (key 0: terrain) */
+  for (k = 0; k < 3; k++) {
+    v[k].bright = 1;
+    v[k].r = (u_char)id;
+    v[k].g = (u_char)(id >> 8);
+    v[k].b = (u_char)(id >> 16);
+  }
+  w->nv += 3;
+  w->splits[w->ns].numVerts = (u_short)(w->nv - w->splits[w->ns].startVertex);
+}
+
 /* The table of the list at p that w is about to walk, if it is that list's
  * (its first packet is) and the vertex buffer holds no keyed list yet */
 static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
@@ -714,9 +737,18 @@ static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
   const int i = (w->own ? w->nd : psx_walk_nd()) >> ND_WALK_SLOTS;
   const uintptr_t base = w->copy && p - w->copy < PSX_MEM_SIZE ? w->copy : g_psx_arena_base;
   const OtSlots *const t = i <= 0 ? NULL : i == 3 ? g_pres_ot_slots : g_ot_slots[i - 1];
-  if (!t || t->bad || w->keyed || !(t->n || t->has_hud) ||
-      MEM_OT_OFS(t->n ? t->b[0].head : t->hud) != p - base) {
+  if (!t || !(t->n || t->has_hud) || MEM_OT_OFS(t->n ? t->b[0].head : t->hud) != p - base) {
     s_terrain[w->own != 0].plain++;
+    if (t && t->gpu) /* the GPU's part of it is missing: none is claimed for a while */
+      __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
+    return k;
+  }
+  if (t->gpu && w->keyed) /* a list of its own: what came before it goes out */
+    psx_gpu_draw_splits_in(w);
+  if (t->bad || w->keyed) {
+    s_terrain[w->own != 0].plain++;
+    if (t->gpu)
+      __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
     return k;
   }
   s_terrain[w->own != 0].lists++;
@@ -724,6 +756,8 @@ static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
   key_verts(w, 0, 0, g_terrain_gpu == 2 ? 0 : 1, 0);
   w->keyed = 1;
   k.t = t;
+  if (t->gpu)
+    terrain_split(w, t->gpu);
   return k;
 }
 
@@ -738,7 +772,7 @@ static void keys_packet(Keys *k, PsxGpuWalk *w, uint32_t link, int nv, int ns) {
     k->slot = (int)t->b[k->next++].slot, k->terrain = k->after = 0;
   else if (t->has_hud && t->hud == link)
     k->slot = -1, k->terrain = k->after = 0;
-  if (g_terrain_gpu == 3)
+  if (g_terrain_gpu != 2)
     rank = k->slot < 0 ? RANK_HUD : (unsigned)(RANK_SLOT0 - k->slot - before);
   if (nv == w->nv)
     return;
