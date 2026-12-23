@@ -9,6 +9,7 @@
 - **Step 1 needs no terrain data at all.** It draws today's terrain triangles through that depth buffer. The picture must be identical to today's, so it tests the riskiest idea alone, pixel for pixel.
 - **The GPU takes the middle and far faces first.** Near faces, semi-transparent faces and sectors at the camera stay on today's path until a later step. That first cut removes about half of the terrain's CPU work, not all of it (section 3).
 - **No speed gain is proven.** Only a hardware run can show one, and the switch stays off until then.
+- **Step 1 on the real Vita (D332, 2026-12-23): the depth order costs the GPU nothing.** A picture takes 6.88 ms with `terrain_gpu=0`, 6.61 with 2 and 6.60 with 3 in Artisans (three runs each, within 0.01), and 6.37, 6.09, 6.09 in Toasty (one run each). Late vblanks in Toasty were 45, 54 and 64: one run each, so not yet told from chance.
 
 Units: "HP units" are world/4, the high-poly transform's units. Function and line claims are for develop at 8f6ecf8. Numbers marked *estimate* were not measured.
 
@@ -499,7 +500,7 @@ Passing these means "worth a hardware run". It doesn't mean faster.
 
 | After | Turn it on if | Drop if |
 |---|---|---|
-| Step 1 | GPU time rises at most 1.0 ms a picture (6.9 mean today) | It rises more than 2.0 ms |
+| Step 1: **passed** (D332) | GPU time rises at most 1.0 ms a picture (6.9 mean today): it fell by 0.27 | It rises more than 2.0 ms |
 | Step 3, CPU | Game thread plus walk fall by at least 2.0 ms a vblank in Artisans and Toasty at maximum distance | They fall by less than 1.0 ms and the picture isn't clearly better |
 | Step 3, GPU | Worst window at most 11 ms a picture | Over 13 ms |
 | Step 3, frame rate | No more late vblanks than with 0 | More, on either route |

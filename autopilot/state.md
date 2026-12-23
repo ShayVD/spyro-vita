@@ -459,6 +459,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-357-1/hw-session-357-1.sh (SHA-1 624b8a1f), VPK spyro-vita-357-1.vpk (9241a511), 19 runs, ~80 min; read run c1 (terrain_check=1) first, then read-357-1.py"
+    },
+    {
+      "title": "Hardware A/B of #358 (D333: terrain_gpu=1 with moving terrain and in-between frames)",
+      "expected": "moving terrain whole on the SGX (the 3-swap rule); presenter core time down; no more late vblanks. After the A/B of #357",
+      "issue": 358,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-358-1/hw-session-358-1.sh (SHA-1 764019ce), VPK spyro-vita-358-1.vpk (6d8ccea5), 21 runs, ~80 min; read-358-1.py"
     }
   ],
   "owner_decisions": [
