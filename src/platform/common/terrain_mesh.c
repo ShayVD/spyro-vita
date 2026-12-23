@@ -653,8 +653,8 @@ typedef struct {
 } Diff;
 
 /* Returns their version: the numbers and the words of all that differ, in 64
- * bits, so that no two moments of a sector are ever taken for one another; 0
- * when nothing does. */
+ * bits, so that two moments of a sector are as good as never taken for one
+ * another; 0 when nothing does. */
 static uint64_t sector_diff(const Sector *s, const uint32_t *base, int lp, Diff *d) {
   const uint8_t *const p = lp ? s->lv : s->hv;
   const uint32_t nv = lp ? s->nlv : s->nhv, nc = lp ? s->nlc : s->nhc, n = nv + (lp ? nc : 2 * nc);
