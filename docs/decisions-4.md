@@ -546,3 +546,16 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Unit test `pres_blend` and four mutants. Gate: host tests ok (1,407 s), `noassets` ok.
   - Run folder: `runtime/autopilot/runs/vita/issue-353-1`. Nothing ran on a Vita, and speed is unmeasured.
 - **Left:** the transition sky's pitch, the flame and the HUD counters' spin still move once a tick. Particle types other than lines 1 and 4 weren't checked for reused slots.
+
+### D327. With the wobble fix, a near model is drawn at the GTE's capped place (#336, 2026-12-23, after D195 and D296)
+
+- **Why:** nearer than H / 2 the PS1's divide stays at its cap, and the game culls and sorts a model's faces on those points. The cache drew the exact place instead (D195), so it showed faces chosen for another shape: gems without their backs, torn enemies and statues.
+- **Chosen:** a vertex nearer than H / 2 of a MobyDraw, LitDraw, SpecDraw or SpyroDraw polygon is drawn at the capped place, unrounded, at depth H / (0x1FFFF / 65536). Place and depth are continuous at the threshold. Only the polygon's finished answer changes, after its lookup (`near_model`, `src/platform/common/vcache.c`).
+  - Only the divide's overflow counts. A vertex clamped in X, Y or Z alone stays exact (D195, D296), and so do the world, shadows, effects and sprites.
+- **OpenPete's other cases** (sunk mobys, double-sided walls, neighbouring textures, Sparx and gems behind Spyro) are absent here, so nothing changed for them. No OpenPete code used.
+- **Checked:**
+  - Same answers on 8 routes: 3,337 of 114.2 million polygons changed, all near models, no scenery. The strict comparison fails on that count, as it must.
+  - Vita3K window grabs (`CAPTURE=1`): gems and sheep match the PS1-style picture; in normal play 6 of 32 (Artisans) and 2 of 31 (Dark Hollow) changed. Two of the Artisans grabs were held against the CPU's replay of the same frames: the same shape.
+  - Unit test `vcache_near` and two mutants. Vita3K 796/796 usual shots identical; those replay the primitives on the CPU, so they can neither show this bug nor prove the fix.
+  - Gate: host tests ok (1,206 s), `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-336-1`. Nothing ran on a Vita, and speed is unmeasured.
+- **Left:** a very near model is flattened as on the PS1 while the ground under it stays exact. A renderer's range that crosses a 16 MB boundary is lost, and then the rule doesn't apply (#366).
