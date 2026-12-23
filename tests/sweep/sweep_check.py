@@ -21,6 +21,7 @@ quick).
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -90,9 +91,14 @@ def main():
         print("sweep: skipped (set SPYRO_SWEEP=1 to run it; tests/sweep/CMakeLists.txt)")
         return 77
     disc, pad, flags = ROWS[row]
+    # an empty save folder: a run before this one left its cards there, in
+    # folders of their own (#369)
+    shutil.rmtree(f"{out}/save", ignore_errors=True)
     os.makedirs(f"{out}/save", exist_ok=True)
-    for f in os.listdir(f"{out}/save"):
-        os.remove(f"{out}/save/{f}")
+    left = os.listdir(f"{out}/save")
+    if left:
+        print(f"sweep {row}: can't clear {out}/save: {', '.join(left)}")
+        return 1
     if not os.access(spyro, os.X_OK):  # D136's lost execute bit (tools/tc)
         os.chmod(spyro, 0o755)
     # a blank card of its own (the pad is written for a new game), the
