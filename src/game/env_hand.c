@@ -384,13 +384,13 @@ u32 pres_sector_copy(u32 sec);
 
 /* Longer draw distance (lod.c): some land has only a low-poly model, and its
  * faces keep the original's distance (the fill rule, #354, terrain_fill.h).
- * fill is NULL at 1x and nothing here changes. Beside the low-poly list, its
- * sectors' numbers; LOW_ONLY_FILL: the sector is there for those faces alone. */
+ * fill is NULL at 1x and nothing here changes. low_sector is beside the
+ * low-poly list: its sectors' numbers, and LOW_ONLY_FILL where the sector is
+ * there for those faces alone. */
 #define LOW_ONLY_FILL 0x100u
 enum { LOW_SECTORS = TF_SECTORS + 1 };
-static u16 s_low_sector[LOW_SECTORS];
 
-static void SectorLists(s32 group, const CamPos *cam) {
+static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector) {
   const u32 env = ADDR(g_Environment);
   const TerrainFill *const fill = port_terrain_fill();
   const u32 lod = PORT_LOD_ENV(AT32(env + 0x24)) >> 4; /* m_LodDistance */
@@ -483,7 +483,7 @@ static void SectorLists(s32 group, const CamPos *cam) {
       if (fill) {
         const u32 num = seen - ADDR(D_800771C8), at = (low - LIST_LOW) >> 2;
         if (at < LOW_SECTORS)
-          s_low_sector[at] = (u16)(num | (far ? 0 : LOW_ONLY_FILL));
+          low_sector[at] = (u16)(num | (far ? 0 : LOW_ONLY_FILL));
         far = far || (tf_sector(fill, num) && (s32)(lod1 - (depth + r + 0x100)) < 0);
       }
       if (far) {
@@ -556,7 +556,7 @@ static inline u32 EmitBlendMode(u32 fp, u32 slot, u32 w1) {
  * the scratchpad), double-sided (0x80) and a depth bias (0x1F); word 1 the
  * four colours (6 bits each, x4), an OT bias (0xF8), semi-transparent (4)
  * and its blend mode (3). Quads are POLY_G4, triangles POLY_G3. */
-static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
+static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sector) {
   const u32 env = ADDR(g_Environment);
   const u32 cull = AT32(env + 0x28) >> 7; /* m_CullingDistance */
   const u32 lod = (PORT_LOD_ENV(AT32(env + 0x24)) >> 7) - 0x20;
@@ -579,7 +579,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
     if (!entry)
       break;
     if (fill && at < LOW_SECTORS) {
-      num = s_low_sector[at];
+      num = low_sector[at];
       only = (num & LOW_ONLY_FILL) != 0;
       num &= 0xFF;
       filled = tf_sector(fill, num);
@@ -2364,6 +2364,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   u32 fp, ot;
   CamPos pos;
   SubdivLists lists;
+  u16 low_sector[LOW_SECTORS];
   (void)a1;
   (void)a2;
   (void)a3;
@@ -2382,7 +2383,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   pos.x = (s32)AT32(cam + 0x28) >> 4;
   pos.y = (s32)AT32(cam + 0x2C) >> 4;
   pos.z = (s32)AT32(cam + 0x30) >> 4;
-  SectorLists((s32)a0, &pos);
+  SectorLists((s32)a0, &pos, low_sector);
 
   /* the projection matrix for drawing */
   CTC2(AT32(cam + 0x0), 0);
@@ -2395,7 +2396,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   ot = MIPS_KUSEG(AT32(ADDR(g_WorldOT)));
   ot_slots_terrain_begin(); /* terrain_gpu=2, 3 (#355) */
   if (!AT32(ADDR(g_SkipLowPolyWorld)))
-    fp = DrawLowSectors(fp, ot, &pos);
+    fp = DrawLowSectors(fp, ot, &pos, low_sector);
   fp = DrawHighSectors(fp, ot, &lists);
   AT32(lists.l2x2) = 0;
   AT32(lists.l4x4) = 0;
