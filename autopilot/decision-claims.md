@@ -61,3 +61,5 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D321 #272 helper not adopted (2026-12-20T18:47:49Z)
 - D322 #225 walk lookups without dividing (2026-12-20T18:53:51Z)
 - D323 #352 OpenPete audit (2026-12-22T14:39:46Z)
+- D324 #335 letterbox bars (2026-12-23T00:31:16Z)
+- D325 #335 letterbox bars (2026-12-23T00:31:47Z)
