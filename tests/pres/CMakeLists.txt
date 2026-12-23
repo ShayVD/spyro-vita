@@ -7,6 +7,17 @@
 #  - pres_demo: the attract demo to vblank 5,000 with --interp --pres-check:
 #    every in-between frame in play the same from the presenter as from
 #    D30's pass, record for record.
+#  - pres_border: the letterbox bars' height in the in-between frame
+#    (present_border.h, #335) lies between the two ticks'; pres_border_mutant
+#    (the presenter's step from the last tick's height, as before) must fail.
+add_executable(test_border test_border.c)
+target_include_directories(test_border PRIVATE "${CMAKE_SOURCE_DIR}/src/game")
+add_test(NAME pres_border COMMAND test_border)
+add_executable(test_border_mutant test_border.c)
+target_include_directories(test_border_mutant PRIVATE "${CMAKE_SOURCE_DIR}/src/game")
+target_compile_definitions(test_border_mutant PRIVATE BORDER_MUTANT)
+add_test(NAME pres_border_mutant COMMAND test_border_mutant)
+spyro_mutant_test(pres_border_mutant "border: [0-9]+ cases, 0 strictly between, [1-9][0-9]* bad")
 if(NOT TARGET spyro_pres_decomp)
   return()
 endif()

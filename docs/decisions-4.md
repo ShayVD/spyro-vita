@@ -509,3 +509,15 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Chosen:** the black row under the pause menu stays. PCSX-Redux shows it too.
 - **Not seen is not absent:** big mobys culled at the 16:9 edges, and mobys at the edges in dragon cutscenes (two rescues compared, not every dragon).
 - **Checked:** the macOS host build; linux32 for the locked chests; PCSX-Redux for the pause menu. Nothing ran on a Vita. Gate: host tests ok (57/57, 1,045 s), `noassets` ok. Run folder `runtime/autopilot/runs/vita/issue-352-1`.
+
+### D324. The letterbox bars move at 60 fps in the in-between frames (#335, 2026-12-23, after D306)
+
+- **Why:** the game's draw steps the bars' height itself (`func_80018F30`), so the presenter showed the next tick's height a vblank early, and the bars moved at 30 Hz over a 60 fps picture. All 22 in-between frames with moving bars on route H did so, and all 22 on the tour.
+- **Chosen:** the presenter's copy starts from the height whose step gives the one between the two ticks (`src/game/present_border.h`). With interpolation off nothing changes. The method is OpenPete's (865d192c, `core/renderer/native_render.c`); no code copied.
+- **OpenPete's other three interpolation bugs are absent here:** no colour crossfade between keyframes, fog worked out from the blended depth, 2D sprites not blended.
+- **Checked:**
+  - Route H's bar heights per vblank: 4, 4, 9, 9, 13, 13 before; 1, 4, 6, 9, 11, 13 after. Dark Hollow in Vita3K (`gpu=0`): one line every vblank, was two every second one. Only the bars' edge changes, only while they move.
+  - Same answers, strict, 8/8 routes: 0 changed. `--pres-check` on D and D60 identical. Sweep 5/5. Vita3K 796/796 shots identical (they read back the game's own frame, so they can't show in-between ones).
+  - Unit test `pres_border` and its mutant. Gate: host tests ok (59/59, 259 s), `noassets` ok.
+  - Run folder: `runtime/autopilot/runs/vita/issue-335-1`. Nothing ran on a Vita.
+- **Left:** on PAL (50 Hz ticks on a 60 Hz display) every fifth step holds and then moves two lines, because the height is a whole PS1 line; the cause wasn't tested.
