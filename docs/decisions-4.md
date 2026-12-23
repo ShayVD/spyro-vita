@@ -575,3 +575,13 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - `glDrawElements` drew wrong triangles in Vita3K, cause unknown, so the passes go out as ranges of vertices. Step 3 planned on indexed draws and waits for #367.
   - 20 to 24 more draws a picture. The draw count drove GPU time on the SGX before (D74), so only a hardware run can say what this costs. It is queued.
   - The Vita's shader cache compiles once more after the update, at mode 0 too.
+
+### D329. Step 3 draws the terrain with `glDrawElements`, one draw per class (#367, 2026-12-23, after D328)
+
+- **Why:** #355's indexed draws came out wrong in Vita3K, and step 3's design depends on them.
+- **Cause:** Vita3K on macOS. It copies every attribute, from the buffer's start to the draw's highest index, into a 64 MB ring that starts again without waiting for the GPU. Read in its source (92bda548). A test program without game data (`tools/vita/drawpath`) breaks between 59.7 and 66.0 MB a picture, and the game's broken pictures all had more than 64 MB.
+- **Chosen:** one draw per class, 16-bit indices in client memory, HP and LP in static buffers: 2.5 draws a picture on average, 5 at worst, and 12.3 MB of copies in the worst level (Artisans). The limit is 21 MB, for three pictures in flight.
+  - No attribute pointer past 64 KB into a buffer: vitaGL keeps the offset in 16 bits. No `glDrawElementsBaseVertex`.
+- **Not chosen:** `glMultiDrawArrays` over sectors, at least one GXM draw per visible sector (66 on average, 114 at worst). It stays the way back.
+- **Checked:** 69 case runs in Vita3K; every repeat gave the same verdict. `src/` is unchanged. Gate: host tests ok, `noassets` ok. Run folder: `runtime/autopilot/runs/vita/issue-367-1`.
+- **Not run on a real Vita.** By the code the SGX reads the vertices in place and has no such limit. A 3-minute check is queued.

@@ -1,0 +1,33 @@
+# The cases of #367 (docs/terrain-gpu.md 5b). Give each as a config line of v3k_run.sh or hw_run.sh (README.md).
+# An 8,000-vertex buffer renewed each frame, as the game's; Vita3K's copies stay under 64 MB up to 48 draws
+case=s-arrays arrays stream 8000 94 finish=1
+case=s-multi multi stream 8000 94 finish=1
+case=s-client-1 client stream 8000 1 finish=1
+case=s-client-47 client stream 8000 47 finish=1
+case=s-client-52 client stream 8000 52 finish=1
+case=s-client-94 client stream 8000 94 finish=1
+case=s-buffer-47 buffer stream 8000 47 finish=1
+case=s-buffer-94 buffer stream 8000 94 finish=1
+case=s-client32-94 client32 stream 8000 94 finish=1
+# the same 94 draws with less to copy: two attributes, or a shorter buffer
+case=s-94-2attr client stream 8000 94 finish=1 attrs=2
+case=s-94-short client stream 3000 94 finish=1
+# a static buffer as big as the largest level's; up to 8 draws under 64 MB
+case=t-arrays arrays static 40515 114 finish=1
+case=t-multi multi static 40515 114 finish=1
+case=t-client-1 client static 40515 1 finish=1
+case=t-client-6 client static 40515 6 finish=1
+case=t-client-8 client static 40515 8 finish=1
+case=t-client-10 client static 40515 10 finish=1
+case=t-buffer-1 buffer static 40515 1 finish=1
+case=t-buffer-8 buffer static 40515 8 finish=1
+case=t-buffer-10 buffer static 40515 10 finish=1
+case=t-lo-6 client static 40515 6 part=lo finish=1
+case=t-hi-6 client static 40515 6 part=hi finish=1
+case=t-20-2attr client static 40515 20 finish=1 attrs=2
+# attribute pointers over 64 KB into one buffer: vitaGL cuts them to 16 bits, on a Vita too
+case=t-6-rebase client static 40515 6 finish=1 rebase=1
+# frames in flight, as in a game
+case=f-t-client-1 client static 40515 1
+case=f-t-client-6 client static 40515 6
+case=f-t-multi multi static 40515 114

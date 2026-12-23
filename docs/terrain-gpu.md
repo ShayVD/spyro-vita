@@ -178,7 +178,7 @@ A sector's opaque faces are drawn by the GPU or by the CPU walk. The unit is a s
 - **No per-sector constants.** Level coordinates are whole numbers of at most 18 bits, so a 32-bit float holds them and the camera's exactly, and `position - camera` loses nothing.
 - **Vertex shader:** transform; key from the centroid; collapse the face when it is outside its band or past the distance limit; fog into A and B.
 - **Fragment shader:** one texture read, `texel * A + B`. A second, untextured program for LP and plain faces.
-- **One merged draw per class.** A draw per visible sector would add up to 114 to today's 104 a picture, and on the SGX the draw count drove GPU time (D74). So the visible sectors' indices are copied into one small index buffer per frame: at most 32 KB in the worst level measured. Every level has under 65,536 buffer vertices, so 16-bit indices are enough. **Open since step 1:** `glDrawElements` drew wrong triangles in Vita3K (section 5a).
+- **One merged draw per class.** A draw per visible sector would add up to 114 to today's 104 a picture, and on the SGX the draw count drove GPU time (D74). So the visible sectors' indices are copied into one small index buffer per frame: at most 32 KB in the worst level measured. Every level has under 65,536 buffer vertices, so 16-bit indices are enough. `glDrawElements` with the indices in client memory (section 5b).
 - **Winding** is fixed when the buffer is built. Double-sided faces get their own range with culling off.
 - **LP** may be drawn a little inside the HP's range. It sits at least 0x40 slots behind, so the HP covers it.
 
@@ -237,7 +237,7 @@ Each is its own merge. With `terrain_gpu=0` every step must give the same answer
 - **If same-slot terrain is drawn in reverse order** (the PC trial build), most pictures change, usually by a few hundred to a few thousand pixels. That is about what step 3 will see if its buffers keep no order inside a slot.
 - **Mode 0 is unchanged.** Nine Vita3K routes are pixel-identical to the baseline, the GPU counters equal those of a build without the switch, and the host gives the same answers (0 changed on five routes).
 
-**`glDrawElements` doesn't work here, and step 3 planned on it.** The first Vita version sent each pass as indices. In Vita3K, terrain was then missing or drawn between the wrong points in most level scenes. It also failed in one pass without the depth test, and with the indices in a bound buffer. The same triangles as ranges of vertices are right. Whether vitaGL or Vita3K is at fault isn't known, nor whether a real Vita does it. Step 3 needs that answered first, or a path without `glDrawElements`.
+**`glDrawElements` doesn't work here, and step 3 planned on it.** The first Vita version sent each pass as indices. In Vita3K, terrain was then missing or drawn between the wrong points in most level scenes. It also failed in one pass without the depth test, and with the indices in a bound buffer. The same triangles as ranges of vertices are right. The cause is Vita3K's, and step 3 can use indexed draws (5b).
 
 **What modes 2 and 3 cost in counters** (Vita3K, Artisans and Toasty): no vertex bytes, 22 to 35% more draws a picture (70 to 94, 89 to 109), 16 to 26% fewer program changes, and about 5% more list packets, because terrain and other triangles no longer share one.
 
@@ -270,11 +270,62 @@ Each is its own merge. With `terrain_gpu=0` every step must give the same answer
 | Title, credits, no terrain | nothing is terrain, so nothing is held to two passes |
 | A second list, or the same one again, over the first | keyed nearer than everything before it, with no terrain |
 
+### 5b. The draw path for step 3 (#367)
+
+**Step 3 uses `glDrawElements`: one draw per class, 16-bit indices in client memory, vertices in the two static buffers.** Step 1's wrong triangles came from Vita3K running out of room, not from our code or vitaGL. Not run on a real Vita yet; a check is prepared.
+
+**The cause.** On macOS, Vita3K (92bda548) can't let the host's GPU read the Vita's memory (`renderer/src/vulkan/renderer.cpp` turns the mapping off), so it copies vertices for every draw:
+- For each attribute it copies from the start of the buffer to the draw's **highest index** (`SceGxm.cpp`, `gxmDrawElementGeneral`; `vulkan/scene.cpp`, `bind_vertex_streams`). vitaGL makes every attribute a stream of its own, so six attributes mean six copies.
+- The copies go into one 64 MB ring (`vulkan/creation.cpp`). `RingBuffer::allocate` (`vkutil/src/objects.cpp`) starts again at 0 when it is full, without waiting for the GPU. Earlier draws then read later draws' vertices.
+- `glDrawArrays` and `glMultiDrawArrays` move the stream's start to the range's first vertex, so only the range is copied. That is why they were right.
+
+The SGX reads the vertices in place and has no such copy, so it should draw indexed draws correctly. That is from the code, not from a run.
+
+**The test** is `tools/vita/drawpath/`, a program without game data: 2,666 or 13,505 known triangles, every cell of the picture checked. "Copies" is a picture's, by the rule above. Six attributes and one picture in flight unless noted.
+
+| Path | Vertices | Draws | Copies | Result |
+|---|---|---|---|---|
+| `glDrawArrays`, `glMultiDrawArrays` | 7,998, new each frame | 94 | 1.3 MB | right |
+| the same | 40,515, static | 114 | 7.4 MB | right |
+| `glDrawElements`, indices in client memory | 7,998, new each frame | 1, 20, 40, 47 | up to 59.7 MB | right |
+| the same | | 52 | 66.0 MB | 104 triangles wrong |
+| the same, also from a buffer or with 32-bit indices | | 94 | 118.3 MB | about 1,240 wrong |
+| the same, two attributes | | 94 | 39.4 MB | right |
+| the same, 3,000 vertices | 3,000, new each frame | 94 | 43.1 MB | right |
+| `glDrawElements`, client memory or a buffer | 40,515, static | 1, 6, 8 | up to 59.3 MB | right |
+| the same | | 10 | 74.2 MB | 2,702 wrong |
+| the same, only indices under or only over 32,768 | | 6 | 36.0, 44.5 MB | right |
+| the same, frames not waited for | | 1, 2, 4, 6 | up to 44.5 MB | right |
+| `glDrawElements` with attribute pointers moved per draw | either | 6, 20, 94 | 1.3, 7.4 MB | **wrong**: see the first rule below |
+
+- Where indices live, their size and refilling the array straight after the call make no difference.
+- **In the game** (Artisans, 30 window grabs, `terrain_gpu=2` with `glDrawElements` put back): the 11 pictures with up to 61.5 MB of copies were right. Of the 19 with 65.6 to 369 MB, 14 were broken. With indexed draws only up to 20 MB of copies a picture, 13 of the 14 were identical again and one differed by a single Vita pixel (4 of the grab's).
+- Two others (1800 and 2100) had wrong menu text, with the cap too. It isn't the draw path: it also came in runs with ranges (2 of 3 short ones) and in #355's with `terrain_gpu=0`. With the texture atlas decoded by the GPU (`atlas_cpu=0`) it didn't come in 3 runs, so Vita3K probably misses some of the CPU's writes to the atlas.
+
+**What it costs** (all 35 levels, from the decoder's buffers):
+
+| | Mean | Worst |
+|---|---|---|
+| Draws a picture (classes a level has) | 2.5 | 5, Artisans and Peace Keepers |
+| Index bytes a picture | | 32 KB (section 4) |
+| Vita3K's copies a picture, HP with 6 attributes and LP with 4 | 6.1 MB | 12.3 MB, Artisans (High Caves 11.1, Toasty 2.7) |
+| Vertex bytes a picture | 0 | 0 |
+
+vitaGL copies the indices once, into its own memory for the frame. With every attribute in a buffer it doesn't scan them.
+
+Ranges (`glMultiDrawArrays`) would also be right, but each range is a GXM draw: at least one per visible sector, 66 a picture on average and 114 at worst, and each quad would need six vertices, not four. They stay the way back if the hardware check fails.
+
+**Rules for step 3**
+- **Don't move an attribute's pointer past 64 KB into a buffer.** vitaGL keeps the offset in 16 bits (`custom_shaders.c`, `handle_packed_vbo_attrib`, into `SceGxmVertexAttribute.offset`) and draws the wrong vertices, on a real Vita too by the code. Keep HP and LP in separate buffers with pointers at the start, as the decoder's are.
+- **Don't use `glDrawElementsBaseVertex`:** vitaGL adds the base to GXM's index-format value (`draw.c`; read, not tested).
+- **Keep a picture's copies under 21 MB** by the rule above, all indexed draws together. Vita3K can have three pictures in flight, so 64 MB is only safe for one. Artisans, at 12.3 MB, can't have every class drawn twice.
+
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
 
 | Ready after | A/B, one VPK | Measures | Question |
 |---|---|---|---|
+| **#367** | `tools/vita/drawpath`, a program of its own | Right or wrong per path; time a frame for 1 and 6 indexed draws against 114 ranges | Does the SGX draw indexed triangles right, as 5b expects? |
 | **Step 1** | `terrain_gpu` 0, 2, 3 on Artisans and Toasty | GPU ms per picture, render thread ms, late vblanks; window captures | Does the depth test cost anything on the SGX, and is the order right there too? |
 | **Step 3** (the main one) | `terrain_gpu` 0 and 1, same routes, distance 1× and maximum | The same, plus game thread, terrain, walk and `expand` ms; free video memory | Is it faster, and by how much? |
 | **Step 5** | 0 and 1, routes with walls at the camera | The same; captures of clipped faces | Does the SGX clip as Vita3K does? |
@@ -291,6 +342,7 @@ Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps
 | Step 3, pictures | Every difference is wobble removed, or a bug with a known fix | Order or crack errors remain that only the CPU walk can avoid |
 | Step 3, CPU work | At least 45% of the terrain's primitive bytes and wobble-fix records gone in Artisans and Toasty at maximum distance (section 3 predicts 52% and 58% of the bytes) | Under 25% |
 | Step 3, GPU work | At most 12,000 terrain vertices and 6 added draws a picture; pixels shaded (`gpu_fill=1`'s model) within 5% of today | Over 20,000 vertices, or a draw per sector is needed |
+| Step 3, Vita3K's copies (5b) | Under 21 MB a picture in every level | They can't be kept under 64 MB: then Vita3K can't judge it |
 | Step 3, memory | At most 6 MB of video memory in the worst level | Over 10 MB |
 | Any step | Game state identical on and off | The game must read or write differently |
 
@@ -314,7 +366,7 @@ The thresholds are my judgement. 11 ms leaves about 5 ms of a 16.7 ms frame. Bet
 - **Vita3K** gets some shader divisions and branches wrong (notes in `gpu_gl.c`). Keep the shaders free of both.
 - **Vertex load.** The GPU gets whole sectors, including faces it then collapses: up to 10,542 vertices a picture, against 2,831 triangles in all today (Artisans).
 - **Room for the slot:** solved in step 1. Two bytes no GPU renderer read hold it.
-- **Indexed draws.** `glDrawElements` failed in Vita3K in step 1 (5a), and step 3's merged draw depends on it.
+- **Indexed draws in Vita3K:** right only while a picture's copies stay under 64 MB, and sure to be under 21 MB (5b). Count them in every step; a level that goes over needs fewer attributes or draws, not another path.
 - **Draw count.** Step 1's two passes add 20 to 24 draws a picture, and the draw count drove GPU time on the SGX before (D74). Only a hardware run can tell.
 
 ## 8. If it works
