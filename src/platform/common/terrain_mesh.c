@@ -954,7 +954,19 @@ static TerrainPacket *side_begin(Side *d, TerrainLevelMesh *l, const uint8_t *te
   return p;
 }
 
+/* The vertices of the packet's sectors and near faces */
+static uint32_t packet_verts(const TerrainPacket *p) {
+  const TerrainSector *const sec = p->mesh->m.sec;
+  uint32_t n = p->cut_verts, i;
+  for (i = 0; i < p->nhp; i++)
+    n += sec[p->hp[i]].hp.count;
+  for (i = 0; i < p->nlp; i++)
+    n += sec[p->lp[i]].lp.count;
+  return n;
+}
+
 static uint32_t side_end(Side *d, TerrainPacket *p) {
+  p->verts = packet_verts(p);
   d->id = (d->id + 1) & (TERRAIN_ID_PRES - 1);
   if (!d->id)
     d->id = PACKETS; /* 0 is none; the ring's place stays the same */
@@ -2074,9 +2086,8 @@ uint32_t terrain_tiles_packet(TerrainTiles *t, const TerrainPacket *p) {
 
 uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAWS],
                             uint32_t top[2][TERRAIN_DRAWS]) {
-  const TerrainSector *const sec = p->mesh->m.sec;
   TerrainStats *const s = terrain_stats_of(p);
-  uint32_t draws = 0, indices = 0, verts = 0, copies = 0, i;
+  uint32_t draws = 0, indices = 0, copies = 0;
   int k, moved;
   for (moved = 0; moved < 2; moved++)
     for (k = 0; k < TERRAIN_DRAWS; k++)
@@ -2086,18 +2097,13 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
         copies += (top[moved][k] + 1) * TERRAIN_ATTRIBS *
                   (uint32_t)(TERRAIN_CLASS_IS_LP(k) ? sizeof(TerrainLpVertex) : sizeof(TerrainHpVertex));
       }
-  for (i = 0; i < p->nhp; i++)
-    verts += sec[p->hp[i]].hp.count;
-  for (i = 0; i < p->nlp; i++)
-    verts += sec[p->lp[i]].lp.count;
-  verts += p->cut_verts;
   s->draws += draws;
   s->indices += indices;
-  s->verts += verts;
+  s->verts += p->verts;
 #define MOST(m, v) (s->m = s->m > (v) ? s->m : (v))
   MOST(draws_max, draws);
   MOST(index_max, indices);
-  MOST(verts_max, verts);
+  MOST(verts_max, p->verts);
   MOST(copies_max, copies / 1024);
 #undef MOST
   return draws;
