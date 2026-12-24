@@ -325,8 +325,8 @@
  *                       options menu); 2 the regular and specular mobys' too
  *                       (#376). A vcache handover line with 1 and 2
  *       handover_pins=0 with handover=2, the mobys' triangles without area
- *                       are tested but pin no corner (cracks; it measures
- *                       the pins, #376); default 1
+ *                       pin no corner and aren't looked at (cracks; it
+ *                       measures what that costs, #376); default 1
  *       vc_helper=N     with persp or subpixel, the logic draw's kept
  *                       projections: 1 worked out by a helper on core 2
  *                       while the game thread records (#272, D270), 2

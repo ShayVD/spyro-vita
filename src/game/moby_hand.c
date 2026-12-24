@@ -430,8 +430,8 @@ static inline void HandNames(const FaceCtx *c, u32 i0, u32 i1, u32 i2, u32 i3, u
  * order in which it would face the camera; a two-sided one does in both */
 static inline void HandDrop(const FaceCtx *c, u32 m, u32 two, u32 i0, u32 i1, u32 i2, u32 xy0, u32 xy1, u32 xy2) {
   const MobyHand *const h = c->hand;
-  if (m != 0 || __builtin_expect(h == NULL, 1) || (xy0 != xy1 && xy1 != xy2 && xy2 != xy0))
-    return; /* (in a line, no two on a pixel: its neighbours meet along it) */
+  if (m != 0 || __builtin_expect(h == NULL, 1))
+    return;
   if (!h->named || i0 >> 2 >= h->n || i1 >> 2 >= h->n || i2 >> 2 >= h->n)
     return;
   i0 = h->first + (i0 >> 2), i1 = h->first + (i1 >> 2), i2 = h->first + (i2 >> 2);

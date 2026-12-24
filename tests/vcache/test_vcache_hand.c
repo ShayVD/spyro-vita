@@ -5,7 +5,7 @@
  *
  * #376's draws of many models too, as moby_hand.c lays them.
  *
- * VC_HAND_MUTANT=7..19 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * VC_HAND_MUTANT=7..20 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -322,6 +322,22 @@ int main(void) {
     psx_vc_hand_pin(s, first + (k == 1), first + (k != 1), first + 2, p, p, q, 1);
     CHECK(s->v[first].dx == 0 && s->v[first + 1].dy == 0 && s->v[first + 2].dx == v[2].dx,
           "a two-sided triangle dropped, order %d: its corners stay apart", k);
+    psx_vc_hand_end(s, s_pool[0] + 40, 0);
+  }
+  for (k = 0; k < 3; k++) { /* three corners in a line: pinned if the triangle faces the camera, left if not */
+    static const uint32_t xy[3] = {100 | 50u << 16, 104 | 52u << 16, 108 | 54u << 16};
+    uint32_t first;
+    VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 3, 0, 16, &first);
+    if (!s) {
+      CHECK(0, "no set for the triangle in a line");
+      break;
+    }
+    for (i = 0; i < 3; i++)
+      s->v[first + (uint32_t)i] = (VCacheVert){0.1f, i == 1 ? (k == 1 ? 0.4f : -0.4f) : 0.1f, 900};
+    psx_vc_hand_pin(s, first, first + 1, first + 2, xy[0], xy[1], xy[2], k == 2);
+    for (i = 0; i < 3; i++)
+      CHECK((s->v[first + (uint32_t)i].dy == 0) == (k != 1), "a triangle in a line, case %d: corner %d at %.1f", k, i,
+            s->v[first + (uint32_t)i].dy);
     psx_vc_hand_end(s, s_pool[0] + 40, 0);
   }
   { /* psx_vc_hand_pin leaves what psx_vc_hand_drop does (corners in any order, one, two or three on the pixel) */

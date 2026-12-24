@@ -417,7 +417,7 @@ typedef struct VcHand {
   uint32_t nverts, faces, models; /* the draw being written: its vertices, its records named, its models
                                      (#376: of a draw of many) */
   uint32_t full;                  /* ... and those without room */
-  uint32_t tests, pins;           /* psx_vc_hand_pin's: triangles looked at, those pinned */
+  uint32_t tests, pins;           /* psx_vc_hand_pin's: triangles with no area, those pinned */
   int pin;                        /* g_vc_hand_pins */
   float ox, oy, h; /* its projection (psx_vc_hand_proj) */
   struct {
@@ -434,13 +434,13 @@ typedef struct {
                                            projection; polygons whose names didn't fit ... */
   uint32_t stale; /* ... or whose set was written over; both looked up in the table */
   uint32_t models; /* the renderer's (#376): the models of the draws of many (in full: those without room) */
-  uint32_t tests, pins; /* ... their dropped triangles with two corners on a pixel, those pinned */
+  uint32_t tests, pins; /* ... their triangles dropped with no area, those pinned */
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
 extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too) */
 extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int mode); /* before the cache records */
-extern int g_vc_hand_pins; /* 1; 0 only to measure what the mobys' pins cost: tested, not pinned (cracks) */
+extern int g_vc_hand_pins; /* 1; 0 only to measure what the mobys' pins cost: none looked at (cracks) */
 
 /* A draw's begin, while the cache records: nverts entries (its vertices,
  * psx_vc_hand_vert, from *first on) and up to `more` appended (its clip
@@ -589,34 +589,46 @@ static inline void psx_vc_hand_drop(VcHand *s, uint32_t a, uint32_t b, uint32_t 
 
 /* #376: the same for the mobys, whose far models drop some hundreds of them a
  * draw, most with nothing to pin: the corner outside the shared pixel last, so
- * the test is one cross product of the two points' distance. two: the face is
- * drawn from both sides, so it would face the camera whichever way its exact
- * places turn it. The caller has seen that two corners share a pixel. */
+ * the test is one cross product of the two points' distance. And their
+ * triangles in a line, no two corners on a pixel: the neighbours met along it,
+ * and at the exact places leave a crack as long as the triangle, so all three
+ * are pinned. two: the face is drawn from both sides, so it would face the
+ * camera whichever way its exact places turn it. */
 static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c, uint32_t xa, uint32_t xb,
                                    uint32_t xc, int two) {
   VCacheVert *p = &s->v[a], *q = &s->v[b], *r = &s->v[c];
   uint32_t at = xa, last = xc;
   float ex, ey, m;
+  int line = 0;
+  if (!s->pin)
+    return;
   if (xa != xb) { /* turned, in the same order */
     VCacheVert *const t = p;
     if (xb == xc)
       p = q, q = r, r = t, at = xb, last = xa;
-    else
+    else if (xc == xa)
       p = r, r = q, q = t, last = xb;
+    else
+      line = 1;
   }
   s->tests++;
   if (!(p->w > 0) || !(q->w > 0) || !(r->w > 0))
     return; /* no projection, or its pixel isn't its own */
   ex = q->dx - p->dx, ey = q->dy - p->dy;
+  if (line) {
+    if (VC_HAND_MUTANT(20))
+      return;
+    ex += (float)((int16_t)xb - (int16_t)xa), ey += (float)((int16_t)(xb >> 16) - (int16_t)(xa >> 16));
+  }
   m = ex * ((float)((int16_t)(last >> 16) - (int16_t)(at >> 16)) + r->dy - p->dy) -
       ey * ((float)((int16_t)last - (int16_t)at) + r->dx - p->dx);
   if (two && !VC_HAND_MUTANT(16) ? m == 0 : !(m > 0))
     return;
-  if (!s->pin || VC_HAND_MUTANT(19))
+  if (VC_HAND_MUTANT(19))
     return;
   s->pins++;
   p->dx = p->dy = q->dx = q->dy = 0;
-  if (last == at)
+  if (line || last == at)
     r->dx = r->dy = 0;
 }
 
