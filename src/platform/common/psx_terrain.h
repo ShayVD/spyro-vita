@@ -371,6 +371,8 @@ typedef struct {
   uint32_t place_serial[TERRAIN_BLOCKS]; /* ... and which filling of it */
   uint8_t pool;      /* the renderer's (terrain_place): the pool they are in, */
   uint32_t pool_gen; /* ... and which filling of it */
+  uint32_t verts;    /* what the GPU transforms for it: its sectors' vertices and its pieces'
+                        (terrain_frame_end), for the distance's limiter (#360, lod.c) */
 } TerrainPacket;
 #define TERRAIN_ID_PRES 0x800000u
 

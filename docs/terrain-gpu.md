@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** steps 1 to 5 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included. Its cost on the Vita isn't measured, so the switch stays 0 by default.
+**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. Its cost on the Vita isn't measured, so the switch stays 0 by default. **Verdict (D337): keep it, off by default, until the Vita has measured it.**
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -193,7 +193,7 @@ The plan was a dynamic buffer per animated sector with two values a vertex, blen
 With 60 Hz logic (`interp=4`, the default) most pictures are real frames. The in-between frame comes from the presenter (`src/game/pres/`), which draws from a snapshot on its own core. It uses the same buffers with its own blended camera and visible-sector list (5d).
 
 ### Longer draw distance
-`lod.c` lengthens the HP range today by filling more of the primitive buffer. On the GPU path the limit is a shader value, so the primitive buffer isn't used. Culling, "was drawn" and the fog levels' 1× rule (D320) stay as they are. The game must not see a different distance (D30, D49).
+`lod.c` lengthens the HP range today by filling more of the primitive buffer. On the GPU path the limit is a shader value, so the primitive buffer isn't used. Since step 6 that terrain also has a distance of its own (5f). Culling, "was drawn" and the fog levels' 1× rule (D320) stay as they are. The game must not see a different distance (D30, D49).
 
 ### What stays on today's pipeline
 Sky, portals, mobys, Spyro, shadows, particles, flame, HUD, menus, semi-transparent terrain and the title and credits scenes.
@@ -585,6 +585,81 @@ No faces were noted, so net of the notes is the same.
 - Most wait for the game (flags 2 when the level starts): doors, gates and platforms. Magic Crafters, Alpine Ridge and Blowhard have 4, 8 and 2 that run from the start.
 - **One in pictures:** the wooden doors in Metalhead's outer wall, with Spyro placed in sight of them. Without the animation they are shut; with it they stand open in mode 0 and mode 1 alike, with the ground and wall behind them. The two shots are a vblank apart.
 
+### 5f. Step 6 as built (#360)
+
+**Steps 3 to 5 had already given most of the longer distance.** The terrain's limit and fade are numbers in the shader, and its bytes no longer count against the mobys. What was missing: `lod.c` had one distance for everything, so the mobys' bytes also held back terrain that writes none. Now that terrain has its own.
+
+**What holds the distance**, 4x asked for, macOS host, 60 Hz logic. Mean over the same draws of 30 levels (the flights' visits are too short to count):
+
+| | Mode 0 | Mode 1, step 5 | Mode 1 now: terrain | Mobys |
+|---|---|---|---|---|
+| Budget of 48 KB a draw | 1.14x | 2.53x | **3.50x** | 2.53x |
+| Buffer only | 3.57x | 3.68x | 3.70x | 3.68x |
+| 30 Hz logic | 1.89x | 1.89x | 1.90x | 1.89x |
+| Route S (Stone Hill), 48 KB | 2.77x | 3.53x | **4.00x** | 3.53x |
+| Route H (Dark Hollow), 48 KB | 2.24x | 2.38x | **3.61x** | 2.38x |
+
+- At 48 KB, 25 of the 30 levels end their visit with terrain at 4x. Beast Makers, Misty Bog and Jacques are fog levels and stay at 1x (D320). Dark Hollow and Haunted Towers stay at 1x at their start because the rest of the picture alone is over the budget.
+- These are distances, not times. On the Vita `dd_budget=auto` sets the budget from the game thread's time.
+
+**The rules** (`src/game/lod.c`, `limit_terrain`), in a draw whose terrain the GPU has:
+
+| What | Rule |
+|---|---|
+| **Time** (the 60 Hz budget) | The mobys give way first. Only when they are at 1x and the draw is still over does the terrain come back. The Vita's automatic budget may then go down to 2 KB instead of 48, or a late frame that writes little would never count as late; only after 4 late frames in a row, so one hitch changes nothing |
+| **The GPU** | The packet's vertex count. From 7/8 of `LOD_GPU_VERTS` on no distance grows, the mobys' neither, whatever bytes the CPU saves. Over it both come back |
+| **30 Hz logic** | At most 2x, as before. That cap is for draws whose *time* nothing measures, and each sector still costs the game thread a visit and a claim, so it stays until a hardware run says otherwise |
+| **The near list** | As before: no growth past 2x from 104 sectors, back from 117, the hard end at 127 |
+| **Fog levels, a level that loads, a demo's hidden draws, a new level** | 1x, as before. A new gamestate in the same level (a pause, a dialogue) keeps the terrain's distance |
+| **Steps** | Up 1/32 of 1x a draw, down 1/16. Never by halves |
+
+- **`LOD_GPU_VERTS` is 20,000 and isn't measured.** It is section 6's drop line, in one place (`src/game/lod.h`). No level reaches it. The hardware run gives it its value.
+- **`LOD_GPU_OWN` 0** (same place) ties the terrain back to the mobys' distance.
+- **One distance per sector.** The faces the CPU still draws of it (water and glass in 6 levels, a sector the packet has no room for) use the terrain's distance too, so they end where the land around them ends. They cost 11.7 KB a draw at most (Crystal Flight); the other five levels stay under 5.2 KB.
+- **When the GPU stops** (a lost packet, a load, `subpixel=0`), the CPU's terrain is at the mobys' distance in that same draw, and the GPU's starts from there again.
+- **The fill rule** (D330, D334) uses the terrain's distance, in the game's frame and the presenter's. The presenter gets both distances with the state it already copies.
+
+**Buffer safety.** `tests/lod/test_lod_gpu.c` draws every level from 30 random cameras with a packet that claims nothing, so the CPU has all terrain at 4x, behind 67,860 bytes of mobys (their most). The world wrote up to 169,988 bytes there. In 31 of 960 views the existing hard stop ended it, and at least the 31,604 bytes that everything after the world can need were left every time.
+
+**Limits at the longest distance** (35 levels, routes S and H): at most **17,140 vertices** and **6 draws** a picture, 12.1 MB of Vita3K copies, nothing lost, no sector sent back. No buffer grew, so the worst level still takes 5.5 MB. Levels over 12,000 vertices, the most at any distance:
+
+| Level | 1x | 2x | 4x | Most |
+|---|---|---|---|---|
+| Ice Cavern | 9,677 | 14,950 | 17,107 | **17,140** |
+| Lofty Castle | 13,778 | 15,384 | 15,361 | 15,463 |
+| Gnasty's Loot | 13,662 | 13,663 | 13,429 | 15,117 (1.5x) |
+| Stone Hill | 9,896 | 11,673 | 14,300 | 14,300 |
+| Dream Weavers | 7,506 | 13,408 | 12,720 | 13,555 |
+| Sunny Flight | 9,982 | 12,390 | 11,597 | 12,615 |
+
+The count isn't highest at the longest distance: a sector in the band where it fades gives both its models.
+
+**No pop.** Two runs of the same ticks, one a step further than the other, over the whole way from 1x to 4x (102 ticks, 960x544). Most pixels over 32 in any tick:
+
+| | 1/32 further | 1/16 | Half the extra distance at once |
+|---|---|---|---|
+| Ice Cavern | 452 (0.09%) | 823 (0.16%) | 19,181 (3.67%) |
+| Stone Hill | 206 | 285 | 966 |
+| Lofty Castle | 74 | 172 | 551 |
+
+**Pictures, mode 0 against mode 1 at a held 4x.** Nothing is missing anywhere. The differences are the classes of 5c to 5e (straighter texture lines, outlines, one-pixel edges):
+
+| Where | What | Most pixels over 32 that differ by more than a 2-pixel shift |
+|---|---|---|
+| #354's examples 1 to 3 (PC, 1920x1088) | Every face is there at 2x and 4x | 1,109; 4,763 on a horizon line that only mode 0 loses |
+| The six levels with semi-transparent faces (host, 960x544) | Water and glass end with the land | 131 to 5,206: textures on near ground and walls |
+| Gnasty's World, Alpine Ridge (many moving vertices; PC) | Whole | 241; 30,636 where the camera is inside a rock (below) |
+| Artisans, Toasty, Stone Hill, Dark Hollow (Vita3K, 2x and 4x) | The same to the eye | |
+
+- **Two views have the camera inside a wall or rock**, and there the modes differ over a large area: example 3's 7440 (mode 1 shows the wall, mode 0 a gap to the outside; the same count at 2x and 4x) and Alpine Ridge 8260 (mode 0's texture smears over the rock at the camera). Neither comes from the distance. Which one the PS1 would show wasn't checked.
+- **Moving textures in an in-between frame don't lag.** Lofty Castle's water and Jacques' lava, 6 vblanks in a row at 30 Hz logic: mode 1's picture is nearest to mode 0's of the same vblank every time.
+
+**What the mobys do.** Their rule is unchanged: they appear at their own, shorter distance, now sometimes on land that is already drawn in full. A moby past its distance isn't gone: it keeps its simple model without textures, as on the PS1. Tick-matched pictures of 33 levels' starts, land at 4x, mobys at 1x against 4x (two flights' visits were too short):
+
+- In 19 of 70 pictures there is no difference at all. The most is 0.51% of the picture (Dream Weavers: a far wizard's skirt is plain blue instead of white), then 0.20% (Blowhard: a tree and a chest without texture, a cloud puff missing) and 0.13% (Stone Hill).
+- No enemy, chest or gem was missing in the pictures looked at (Artisans, Stone Hill, Dream Weavers, Blowhard). A small effect can be. The land doesn't look empty; what shows is a plain figure before a sharp wall.
+- With the land at 1x too, that wall is plain as well: the longer land changes up to 4% of the picture (Stone Hill).
+
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
 
@@ -595,6 +670,7 @@ Each needs the owner's yes. The step's report leaves the script, the VPK and its
 | **Step 3** (the main one) | `terrain_gpu` 0 and 1, same routes, distance 1× and maximum | The same, plus game thread, terrain, walk and `expand` ms; free video memory | Is it faster, and by how much? |
 | **Step 4** | 0 and 1 in Metalhead, Tree Tops, Artisans and Toasty; Artisans also at 30 Hz logic with every in-between frame | The same, plus the presenter's thread | Does moving terrain stay whole on the SGX (the pools' fence), and what does the presenter's core gain? |
 | **Step 5** | 0 and 1, routes with walls at the camera | The same; captures of clipped faces | Does the SGX clip as Vita3K does? |
+| **Step 6**, after step 5's | Ice Cavern at a held 1x, 2x and 4x; Artisans and Toasty with the limiter on: 0, 1, and 1 tied to the mobys' distance | GPU ms against vertices; late vblanks, game thread, both distances | How many vertices may `LOD_GPU_VERTS` allow, and does the longer distance keep the frame rate? |
 
 Step 5's run replaces those of steps 3 and 4: it compares 0 and 1 with all of them in, on Metalhead, Artisans and Toasty (D335).
 
@@ -612,9 +688,12 @@ Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps
 | Step 3, GPU work: **vertices missed in 4 of 35 levels** (at most 15,049, 5c), draws and pixels **passed** | At most 12,000 terrain vertices and 6 added draws a picture; pixels shaded (`gpu_fill=1`'s model) within 5% of today | Over 20,000 vertices, or a draw per sector is needed |
 | Step 3, Vita3K's copies (5b): **passed**, 10.6 MB (Icy Flight) | Under 21 MB a picture in every level | They can't be kept under 64 MB: then Vita3K can't judge it |
 | Step 3, memory: **passed**, 1.8 MB with the atlas | At most 6 MB of video memory in the worst level | Over 10 MB |
+| Step 6, longest distance (5f): **vertices over the first line in 6 of 35 levels** (at most 17,140), under the drop line everywhere; 6 draws, 5.5 MB, 12.1 MB of copies | The same limits as step 3's | The same |
 | Any step | Game state identical on and off | The game must read or write differently |
 
 Passing these means "worth a hardware run". It doesn't mean faster.
+
+**Verdict (D337, 2026-12-24):** nothing in the first table reached its drop line, so the switch stays in with default 0. The second table decides whether it is turned on; #359's run answers it, and #360's run sets `LOD_GPU_VERTS`.
 
 ### What only hardware can settle
 

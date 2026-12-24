@@ -38,10 +38,32 @@ typedef struct {
   int fog_rule_off; /* tests: the longer distance also in a fog level, as
                        before #334 (host --lod-no-fog-rule, the mutant of
                        tests/lod lod_fog) */
+  int gpu_own; /* terrain_gpu=1 (#360): the GPU's terrain has a distance of its
+                  own; LOD_GPU_OWN */
+  unsigned gpu_verts; /* ... and the most of its vertices a picture may have;
+                         LOD_GPU_VERTS */
 } LodConfig;
+
+/* terrain_gpu=1 (#360, docs/terrain-gpu.md 5f, lod.c limit_terrain).
+ * LOD_GPU_OWN 0 ties the GPU's terrain back to the mobys' distance. */
+#ifndef LOD_GPU_OWN
+#define LOD_GPU_OWN 1
+#endif
+/* What that terrain may cost the GPU, the one number that keeps a longer
+ * distance from taking the GPU's part of a frame: from 7/8 of it on no
+ * distance grows, over it they come back. NOT MEASURED on hardware: it is
+ * where docs/terrain-gpu.md section 6 gives the design up. */
+#ifndef LOD_GPU_VERTS
+#define LOD_GPU_VERTS 20000
+#endif
 
 #define LOD_BUDGET_60 0xC000 /* 48 KB: the default budget (lod.c, #180), and the
                                 least the Vita's dd_budget=auto sets (#212) */
+#define LOD_BUDGET_GPU 0x800 /* the least it sets after a draw whose terrain the GPU
+                                had (#360): that one may write so little that 48 KB
+                                would never tell of a frame over its time */
+#define LOD_LATE_FRAMES 4 /* ... and only once this many frames in a row were over it:
+                             one hitch isn't the terrain's doing */
 
 extern LodConfig g_lod;
 
@@ -53,7 +75,8 @@ extern LodConfig g_lod;
  *    logic in play, the option on), with the bytes of primitives it wrote
  *    (what the budget is compared with) and the budget it had;
  *  - lod_set_budget: the budget for the next draws, clamped here between
- *    LOD_BUDGET_60 and the span the draw has (draw_room), with the frame's
+ *    LOD_BUDGET_60 (LOD_BUDGET_GPU when the GPU had that draw's terrain) and
+ *    the span the draw has (draw_room), with the frame's
  *    time it was sized from (used_us of target_us) for the lod line (its
  *    average, its longest and the budget's range per window, #224). Returns
  *    the budget as clamped. The host never calls it: its budget stays the
@@ -74,6 +97,19 @@ void lod_set_budget_hook(void (*fn)(void));
  * logic draws are hidden, are at 1x (the demo rule, D224, #236). */
 void port_lod_draw_begin(int shown);
 void port_lod_draw_end(int shown);
+
+/* Around the terrain's draw (env_hand.c EnvDraw), for the terrain's own
+ * distance with terrain_gpu=1 (#360). begin: gpu 1 when the GPU draws this
+ * list's terrain, before anything reads a distance; until end the renderer's
+ * reads give the terrain's, for the faces the CPU draws of it too. end: the
+ * bytes of primitives the terrain wrote all the same, and the vertices the
+ * GPU gets for it (0 without a claim). */
+#ifdef RENDER_PRES
+#define port_lod_terrain_begin pres_lod_terrain_begin
+#define port_lod_terrain_end pres_lod_terrain_end
+#endif
+void port_lod_terrain_begin(int gpu);
+void port_lod_terrain_end(unsigned bytes, unsigned verts);
 
 /* A save state was loaded (src/game/savestate.c, D51): the next draw is at
  * the chosen scale at once (the limiter backs off after it if that spot is
