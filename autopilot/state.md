@@ -11,20 +11,35 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 368,
+      "issue": 359,
       "attempt": 1,
-      "agent": "a0d9d89deab3f3ae9",
-      "branch": "fix/368-the-fill-rule-costs-0-5-ms-a-vblank-in",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-368",
+      "agent": "pending",
+      "branch": "feat/359-gpu-terrain-step-5-near-faces-on-the-gpu",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-359",
       "files": [
         "src/game/env_hand.c",
-        "src/game/terrain_fill.h",
-        "src/game/lod.c",
-        "tests/lod/",
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/pc/terrain_gl.c",
+        "tests/terrain/",
+        "src/platform/common/psx_terrain.h",
+        "src/platform/common/psx_vcache.h",
+        "src/platform/common/vcache.c",
+        "src/platform/common/gpu_walk.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/game/render_ctx.c",
+        "src/game/pres/pres_draw.c",
+        "src/platform/common/psx_gpu.h",
+        "src/platform/linux32/gpu_soft.c",
+        "tests/pres/",
+        "tests/walk/",
+        "tests/vcache/",
+        "THIRD_PARTY_NOTICES.md",
+        "docs/terrain-gpu.md",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-23T18:59:52+0100",
-      "reported": true
+      "started_at": "2026-12-23T22:24:00+0100"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1001,3 +1016,4 @@ continue.
 - 2026-12-23T15:45+0100 Vita session done (D332), hardware_pending cleared. When #358 merges: put #355's measured cost into docs/terrain-gpu.md (status line and 5a), then start #368.
 - 2026-12-23T18:59+0100 #358 merged (D333, gate PASS 18:58). Its hardware A/B queued after #357's. #368 started. #369 (one test script) waits for its gate. brief-359.md drafted (with #370).
 - 2026-12-23T19:59+0100 #369 merged (gate PASS; the first gate failed because main made the worktree without worktree-setup).
+- 2026-12-23T22:24+0100 #368 merged (D334, form A; its hardware A/B queued after #357's and #358's). #359 with #370 started. brief-360.md drafted. To file when its place is known: the same-answers hash should leave out the vertex cache's slot number (reports/368-1.md, New work 1).
