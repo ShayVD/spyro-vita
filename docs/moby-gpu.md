@@ -202,6 +202,10 @@ A GPU path must leave every line here as it is. All of it is **read** in code.
 - **Vertices:** 6,800 more on top of the terrain's 17,140 passes the 20,000 line of `docs/terrain-gpu.md`, whose real cost nobody has measured.
 - **Special faces:** metal faces, lit faces, sprites and the fade to low detail each need shader work for a few objects a draw.
 - **Proposal:** the hand-over for `MobyDraw` and `SpecDraw`, then `LitDraw`. Look at the GPU again after step 6.
+- **Built in #376 as `handover=2` (D340), off by default.** On S, H, the demo and 35 levels at 4x, all MobyDraw and SpecDraw polygons are answered from their own sets, with no table records. The record pool peaks at 121 of 1,024 KB; the three sets take 288 KB. On S the table works out 32% fewer projections and its overflow goes from 56 to 0. Speed on the Vita: not measured yet. Lessons for shadows and glows:
+  - They were the main users of the mobys' points. Most shadow corners now get their own exact point, but a few triangles lose perspective because their centre has no usable projection of its own.
+  - No-area triangles need the pin rule, in-line ones too. Without it mobys have more open pixels than before the hand-over.
+  - A crowded table can bend a wall in modes 0 and 1 (S, vb 14146), because only the sky may read the overflow (#379).
 
 ### Spyro: hand-over only
 - **Today:** 0.75 ms, always 242 records and about 160 polygons.

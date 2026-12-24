@@ -9,35 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 376,
-      "attempt": 1,
-      "agent": "a44157796b4b57aa3",
-      "branch": "perf/376-hand-over-of-exact-corners-for-regular",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-376",
-      "files": [
-        "src/game/moby_hand.c",
-        "src/game/pete_render_hand.c",
-        "src/game/native_draw.h",
-        "src/game/pres/",
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/platform/common/gpu_walk.c",
-        "src/platform/common/walk.c",
-        "src/platform/vita/main.c",
-        "src/platform/linux32/main.c",
-        "src/platform/pc/gpu_gl.c",
-        "tests/vcache/",
-        "tests/walk/",
-        "docs/moby-gpu.md",
-        "docs/translation-log.md",
-        "THIRD_PARTY_NOTICES.md"
-      ],
-      "started_at": "2026-12-24T14:00:00+0100",
-      "reported": true
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -476,13 +448,13 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "ab": "runs/vita/issue-360-1/hw-session-360-1.sh (SHA-1 0f314d2d), VPKs spyro-vita-360-1.vpk (9d09ed5b) and -tied (117df8c8), 18 runs, ~80 min; read-360-1.py"
     },
     {
-      "title": "Hardware A/B of #375 (D339: handover=1, Spyro's corners handed to the walk)",
-      "expected": "Spyro's line at least 0.15 ms a vblank less, the walk not slower (under 0.08 ms: correctness only). #376's A/B, with 0, 1 and 2 in one VPK, will replace it",
-      "issue": 375,
+      "title": "Hardware A/B of #376 and #375 (D340, D339: handover 0, 1, 2, and 2 without pins)",
+      "expected": "handover=2: the mobys' and Spyro's lines and the walk together clearly lower, no more late vblanks; Spyro's line at least 0.15 ms less with 1. The side without pins shows what the pins cost (cracks: for the clock only)",
+      "issue": 376,
       "needs": "hardware",
       "status": "queued",
       "target": "vita",
-      "ab": "runs/vita/issue-375-1/hw-session-375-1.sh (SHA-1 c744687c), VPK spyro-vita-375-1.vpk (521718c3, without 5b584443), 10 runs, ~45 min; read-375-1.py"
+      "ab": "runs/vita/issue-376-1/hw-session-376-1.sh (SHA-1 f907c57a), VPK spyro-vita-376-1.vpk (818bfe6b), 16 runs, ~90 min; read-376-1.py; replaces #375's"
     }
   ],
   "owner_decisions": [
@@ -1057,3 +1029,4 @@ continue.
 - 2026-12-24T16:11+0100 #376: main read its pin code (ok) and its logs: Vita3K 9 of 9 routes the same with 0, same answers 8 of 8 at 1x and 2x, sweep with 0 passed, sweep with 2 running. Asked which mode bends a wall at S vb 14146 (keep/env-14146.png). brief-329.md is ready for step 4 (#329 with #348).
 - 2026-12-24T17:02+0100 #376: the sweep with 2 passed 5 of 5. The bent wall at S vb 14146 is develop's (modes 0 and 1); 2 draws it straight. Open before the gate: stone60's PC shots don't repeat in mode 2 under load (looks like another in-between frame; main asked for proof by the walk's answers per list and the threads' guard from the code).
 - 2026-12-24T17:30+0100 #376: report in (reports/376-1.md), no race (main compared the answers per list: the same with the walk threaded, inline and delayed). Its gate runs since 17:29 (task by85mc4b6, reports/gate-376.log). On PASS: merge, tmp/d-376.md is the decision text, translation-log entry and docs/moby-gpu.md text in the report (sections 11 and 12), its A/B replaces #375's in perf_candidates, close #376 and #351. Filed #379 (a crowded table bends a wall on develop; with #378 after step 4).
+- 2026-12-24T18:00+0100 #376 merged (D340, gate PASS 17:59); #351 closed by it. Next: step 4, #329 with #348 (handover=3).

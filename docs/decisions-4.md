@@ -715,3 +715,16 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Checked:** gate PASS; with 0, the same answers on 8 of 8 routes at 1x and 2x and 796 Vita3K pictures the same; with 1, traces, saves and the draw distance the same as with 0; the sweep in both modes; the record pool at most 156 of 1,024 KB over 35 levels at 4x.
 - **Off by default.** Its hardware A/B (`runs/vita/issue-375-1/hw-session-375-1.sh`, about 45 minutes) needs the owner's yes. At least 0.15 ms off Spyro's line without a slower walk means it pays; under 0.08 ms it is for correctness only.
 - **Next:** #376 (regular and specular mobys) doesn't wait for that run: it also closes #351, which is about correct places, not speed.
+
+### D340. With `handover=2` the regular and specular mobys hand their exact corners to the walk too (#376, step 3 of D338)
+
+- **Chosen:** each `MobyDraw` or `SpecDraw` call opens one range in the set of the record pool it writes into, and each moby asks for room. Without room it is looked up as before, and counted (0 on every normal run). A sprite's four corners take its centre's place.
+- **What goes:** every table record and lookup of these two renderers, in both frames. On route S the table works out 32% fewer projections and its overflow goes from 56 to 0.
+- **One pin rule for all, Spyro too.** A triangle dropped for having no area, which would face the camera at its exact places, has the corners that share a pixel drawn at that pixel, or all three if they lie in a line. #375 left the in-line ones out and a slit stayed in his neck. Open pixels inside mobys at 4x on S: 7.25 million with 1, 6.79 with 2, 8.13 with 2 and no pins. So `handover=1` differs from D339 at those corners.
+- **No size limit on the pins:** mobys up to 4 px high make up a quarter of them. The hardware A/B has a side with `handover_pins=0` to show what they cost.
+- **Others gain:** shadows were the main users of the mobys' points. Now 13,241 of 18,653 changed shadow corners on H sit at their own exact point (493 before). 45 shadow triangles on S and H lose perspective because their centre has no usable point of its own; #329 with #348 takes that up.
+- **#351 is closed by it:** its 31 vertices at a clamped point are 0 with 2.
+- **No race:** a set is guarded by its record pool's own join (`psx_walk_join`; `port_present_pres_join` for the in-between frame). The walk's answers per list are the same with the walk on its own thread, inline and delayed (S and H pads, about 9,300 lists each), and ThreadSanitizer reports nothing. PC pictures that didn't repeat under load were a neighbouring vblank's, in mode 1 too. The presenter on a thread of its own was only checked in the code.
+- **Found on the way:** a crowded table can bend a wall on develop (#379).
+- **Checked:** gate PASS; with 0, the same answers on 8 of 8 routes at 1x and 2x and 9 Vita3K routes the same; traces and saves the same in every mode; the sweep with 0 and 2.
+- **Off by default.** Memory: 288 KB for the three sets (72 before). Its hardware A/B (`runs/vita/issue-376-1/hw-session-376-1.sh`, 0, 1, 2 and 2 without pins, about 90 minutes) replaces #375's and needs the owner's yes.

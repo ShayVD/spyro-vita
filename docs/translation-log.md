@@ -817,3 +817,11 @@ No function translated and nothing taken from OpenPete.
 | Function | Method | Verified by | Known differences |
 |---|---|---|---|
 | `func_80023AC4` (`src/game/pete_render_hand.c`: `PartVertices`, `DrawFaces`, `ClipTriangle`, `HandNames`, `HandDrop`, `ClipHand`), `psx_vc_hand_*` (`psx_vcache.h`, `vcache.c`), `poly_handed` (`vcache.c`) | The port's own. With `handover=1` his corners' exact places go to the walk with his records | `test_vcache_hand` with mutants 7 to 12; mode 0 same answers on 8 routes at 1x and 2x, 0 changed; 9 Vita3K routes identical; traces and saves the same in both modes | None with 0. With 1: exact places instead of whole pixels for shared corners, his and others' |
+
+## Regular and specular mobys' corners handed to the walk (2026-12-24, issue #376)
+
+No function translated and nothing taken from OpenPete.
+
+| Function | Method | Verified by | Known differences |
+|---|---|---|---|
+| `MobyDraw`, `SpecDraw` (`src/game/moby_hand.c`), `HandDrop` (`pete_render_hand.c`), `psx_vc_hand_model`, `_centre`, `_pin`, `_unnamed` (`psx_vcache.h`, `vcache.c`) | The port's own. With `handover=2` their corners' exact places go to the walk with their records | `test_vcache_hand` with mutants 7 to 19; mode 0 same answers on 8 routes at 1x and 2x, 0 changed; 9 Vita3K routes identical; traces and saves the same in every mode; answers per list the same with the walk on its own thread | None with 0. With 1: Spyro's no-area triangles pin in-line corners too. With 2: exact places for the mobys' shared corners, theirs and others' |
