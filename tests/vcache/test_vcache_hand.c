@@ -386,7 +386,6 @@ int main(void) {
           if (own)
             near_ = psx_vc_hand_vert(s, first + (uint32_t)i, t.m1, t.m2, t.m3, t.sz3, t.flag, t.sxy, cam[i]);
           CHECK(!own || near_ == (i == 4 || i == 5), "vertex %d: near %d", i, near_);
-          CHECK(!own || psx_vc_hand_capped(s, first + (uint32_t)i) == (i == 4 || i == 5), "vertex %d: capped", i);
           for (at = 0; at < 3; at++)
             if (corner[at] == i)
               wp[VC_HAND_NAMES + 3 + 3 * at] = t.sxy;

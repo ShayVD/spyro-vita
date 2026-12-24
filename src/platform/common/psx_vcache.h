@@ -544,12 +544,6 @@ static inline void psx_vc_hand_unmodel(VcHand *s, uint32_t first) {
 /* ... or has no room: psx_vc_hand_model's 0, counted */
 static inline void psx_vc_hand_full(VcHand *s) { s->full++; }
 
-/* whether entry at is the capped place of a point nearer than the cap */
-static inline int psx_vc_hand_capped(const VcHand *s, uint32_t at) {
-  const float w = s->v[at].w;
-  return w != 0 && (w < 0 ? -w : w) <= s->h * (1.0f / VC_HAND_QD);
-}
-
 /* #376: the centre of a square that faces the screen, the camera-space point
  * xyz drawn under pixel key: its entry, which names all four corners (each is
  * drawn as far from its own pixel as the centre is from its). Its real place

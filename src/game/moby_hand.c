@@ -218,7 +218,8 @@ typedef struct {
   u32 first, n; /* the moby's entries: its vertices' */
   int named;    /* ... it has them */
   u32 made;     /* the draw's projections */
-  float cam[0x100][3]; /* the camera-space points of its vertices nearer than H / 2 */
+  u32 near_[0x100 / 32]; /* its vertices nearer than H / 2, drawn at the GTE's cap ... */
+  float cam[0x100][3];   /* ... and their camera-space points (a sprite's centre, D327) */
 } MobyHand;
 
 /* The draw begins, if its corners are handed over (else NULL) */
@@ -245,12 +246,15 @@ static inline void HandMoby(MobyHand *h, u32 n, u32 bytes) {
                                              &h->first);
   if (!h->named)
     psx_vc_hand_full(h->set);
+  memset(h->near_, 0, sizeof h->near_);
 }
 
 static inline void HandVertex(MobyHand *h, const NgteRtp *t, u32 i) {
   float cam[3];
-  if (__builtin_expect(psx_vc_hand_vert(h->set, h->first + i, t->m1, t->m2, t->m3, t->sz3, t->flag, t->sxy, cam), 0))
+  if (__builtin_expect(psx_vc_hand_vert(h->set, h->first + i, t->m1, t->m2, t->m3, t->sz3, t->flag, t->sxy, cam), 0)) {
     memcpy(h->cam[i], cam, sizeof cam);
+    h->near_[i / 32] |= 1u << (i % 32);
+  }
 }
 
 /* the RTPS of vertex i: its entry (hand), or recorded in the vertex cache */
@@ -819,7 +823,7 @@ HAND_INLINE const u32 *DrawSprite(FaceCtx *c, const u32 *f, int wide) {
     const MobyHand *const m = c->hand;
     const u32 j = i0 >> 2;
     u32 at = m->first + j;
-    if (j < m->n && psx_vc_hand_capped(m->set, at))
+    if (j < m->n && (m->near_[j / 32] >> (j % 32) & 1))
       at = psx_vc_hand_centre(m->set, m->cam[j], xy);
     HandNames(c, i0, i0, i0, i0, at);
   } else if (__builtin_expect(g_psyxRtpDeriveHook != 0, 0)) {
