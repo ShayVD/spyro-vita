@@ -1,9 +1,12 @@
-/* The wobble fix's order log when it is full (#378): a corner the grid moved on
- * screen finds its own projection wherever its grid lies against the log's end.
+/* The wobble fix's table when it runs out of room (#378, #379): a corner the
+ * grid moved on screen finds its own projection in a frame whose order log is
+ * full, wherever its grid lies against the log's end; and a corner whose
+ * projection found no free slot in its probe is found in the overflow, whatever
+ * its renderer, instead of being guessed from the frame's order.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27 (vcache.c VH_MUTANT; the test must fail): the order read to
- * the log's end only. */
+ * VC_FULL_MUTANT=27|28 (vcache.c VH_MUTANT; the test must fail): 27 the order
+ * read to the log's end only; 28 the overflow read for SkyDraw's polygons only. */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -37,8 +40,8 @@ static int s_fail, s_checks;
     }                                                                                              \
   } while (0)
 
-/* vcache.c's sizes (VC_LOG, VC_XLOG) */
-enum { H = 341, OFX = 256, OFY = 120, LOG = 8192, XLOG = 8192 };
+/* vcache.c's sizes (VC_LOG, VC_XLOG, VC_BITS, VC_PROBE) */
+enum { H = 341, OFX = 256, OFY = 120, LOG = 8192, XLOG = 8192, BITS = 13, PROBE = 32 };
 
 typedef struct {
   int x, y, z;
@@ -168,7 +171,84 @@ static void log_two(int first, int second) {
   frame_end();
 }
 
+static uint32_t slot(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - BITS); }
+
+/* points that take the PROBE slots from key's on, one each; not the grid's
+ * pixels */
+static void crowd(uint32_t key, const uint32_t *not, int nn) {
+  int j, x, y, k;
+  for (j = 0; j < PROBE; j++) {
+    const uint32_t want = (slot(key) + (uint32_t)j) & ((1u << BITS) - 1);
+    int done = 0;
+    for (y = -200; y < 440 && !done; y++)
+      for (x = -300; x < 800 && !done; x++) {
+        const uint32_t c = (uint32_t)(x & 0xFFFF) | (uint32_t)y << 16;
+        const Pt3 v = {(int)floor((x + 0.5 - OFX) * 3 + 0.5), (int)floor((y + 0.5 - OFY) * 3 + 0.5), 3 * H};
+        if (slot(c) != want)
+          continue;
+        for (k = 0; k < nn && not[k] != c; k++)
+          ;
+        if (k < nn)
+          continue;
+        done = 1;
+        CHECK(rtps(v) == c, "crowd: %d %d is not its point's pixel", x, y);
+      }
+    CHECK(done, "crowd: no pixel for slot %u", want);
+  }
+}
+
+/* #379: a grid whose centre's record finds no free slot: a quad and a triangle
+ * using it, of renderer name */
+static void overflow(const char *name) {
+  Pt3 g[9];
+  uint32_t key[9], q[4], old;
+  VCacheVert a[4];
+  VCacheStats s0, s1;
+  int i;
+  grid(g, -200, 700);
+  frame_begin();
+  for (i = 0; i < 9; i++) /* the keys alone */
+    key[i] = rtps(g[i]);
+  frame_end();
+  frame_begin();
+  crowd(key[4], key, 9);
+  psx_vcache_stats_sum(&s0);
+  for (i = 0; i < 9; i++)
+    CHECK(rtps(g[i]) == key[i], "%s: point %d's pixel", name, i);
+  for (i = 0; i < 4; i++)
+    q[i] = key[k_quad[i]];
+  draw(name, q, 4, a);
+  for (i = 0; i < 4; i++)
+    at(name, i, &a[i], q[i], g[k_quad[i]]);
+  q[0] = key[4], q[1] = key[5], q[2] = key[7];
+  draw(name, q, 3, a);
+  at(name, 10, &a[0], q[0], g[4]);
+  at(name, 11, &a[1], q[1], g[5]);
+  psx_vcache_stats_sum(&s1);
+  CHECK(s1.ov_kept - s0.ov_kept == 1 && s1.ov_found - s0.ov_found == 2, "%s: %u in the overflow, %u found there", name,
+        s1.ov_kept - s0.ov_kept, s1.ov_found - s0.ov_found);
+  old = key[4];
+  frame_end();
+
+  /* the next frame has none there: last frame's is not read, and one with
+   * another point there leaves a key of neither at its pixel */
+  for (i = 0; i < 2; i++) {
+    int j;
+    frame_begin();
+    if (i)
+      crowd(old, key, 9), rtps((Pt3){g[4].x + 1, g[4].y, g[4].z}), rtps(g[4]);
+    for (j = 0; j < 9; j++)
+      if (j != 4)
+        rtps(g[j]);
+    q[0] = i ? old + 3 : old, q[1] = key[5], q[2] = key[7];
+    draw(name, q, 3, a);
+    on_pixel(i ? "a key of neither" : "last frame's overflow", i, &a[0]);
+    frame_end();
+  }
+}
+
 int main(void) {
+  static const char *const names[] = {"EnvDraw", "MobyDraw", "ParticlesDraw", "PortalSkyPlain", "SkyDraw"};
   const char *const mu = getenv("VC_FULL_MUTANT");
   int i, k;
   g_vh_test_mutant = mu ? atoi(mu) : 0;
@@ -197,6 +277,8 @@ int main(void) {
     log_two(100, 300);
     log_two(100, LOG + 300);
     log_two(LOG + 20, LOG + 300);
+    for (i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
+      overflow(names[i]);
   }
   printf("test_vcache_full: %s (%d checks, %d failed)\n", s_fail ? "FAILED" : "passed", s_checks, s_fail);
   return s_fail != 0;

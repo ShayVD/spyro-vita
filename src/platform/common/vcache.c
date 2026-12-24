@@ -796,10 +796,13 @@ static inline void rp_clear(Table *tb, int i) {
  * fan was missed. Such a record now makes its entry in the overflow, apart
  * from the slots, so every slot holds what it held before (a later key's
  * probe ends where it did). An overflow entry takes no place in the frame's
- * order (#183), is worked out at once (not kept, #179), is no hand-over's
- * source (those look in the slots), and the walk looks there only for a
- * SkyDraw polygon's vertex with no entry (the sky's records are its own
- * exact projections): every other polygon finds what it found before. */
+ * order (#183), is worked out at once (not kept, #179) and is no
+ * hand-over's source (those look in the slots). The walk looks there for a
+ * vertex with no entry in the slots, and only in a frame that has one there.
+ * Until #379 it did so for SkyDraw's polygons alone: another's vertex whose
+ * key was there was taken for one the grid had moved (derive), and found in
+ * an order its own projection is not in, so at a neighbour's place: a wall's
+ * corner 142 pixels off (Stone Hill at 2x). */
 static int s_ov = 1;
 void psx_vcache_set_overflow(int on) { s_ov = on != 0; }
 /* #228: the exact repeats whose maths was skipped, per kind of frame (each
@@ -961,8 +964,8 @@ static void sum_report(const VCacheStats k[2], VCacheStats *out) {
            out->sp_res, out->sp_part);
   /* #221 */
   PsyX_Log("vcache overflow: %u projections recorded in the overflow, their probe past %u slots "
-           "(none recorded before); %u vertices of SkyDraw polygons found there; %u not recorded "
-           "(table and overflow full) (ov=%d, #221)",
+           "(none recorded before); %u vertices found there; %u not recorded "
+           "(table and overflow full) (ov=%d, #221, #379)",
            out->ov_kept, VC_PROBE, out->ov_found, out->full, s_ov);
   /* #242 */
   PsyX_Log("vcache Spyro and shadows own: %u vertices found from their polygon's own clip point "
@@ -1151,9 +1154,10 @@ static int find(Rec *r, int kind, uint32_t key, int add, unsigned *probes, Touch
 
 /* #221: key's entry in tb's frame gen in the overflow (s[VC_SIZE...]), or
  * (add, kind) a free one made for it, or -1. Only a record whose probe ran
- * out makes one, and only the walk's lookup of a SkyDraw polygon's vertex
- * reads one, so a scan of the few each frame. Its last (#183) is VC_NOSEQ:
- * no place in the frame's order. */
+ * out makes one, and only the walk's lookup of a vertex with no entry in
+ * the slots (#379: any polygon's) reads one, in such a frame, so a scan of
+ * the few each frame. Its last (#183) is VC_NOSEQ: no place in the frame's
+ * order. */
 static int ov_find(Table *tb, uint32_t gen, uint32_t key, int add, int kind, unsigned *probes) {
   int i, fr = -1;
   for (i = VC_SIZE; i < (int)(VC_SIZE + VC_OV); i++) {
@@ -5974,7 +5978,6 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
   const Table *ptab = NULL; /* the table its vertices were looked up in (the same for each) */
   int i, pick[4] = {0, 0, 0, 0};
   int inv = 0, clamp = 0; /* a vertex's key invalid; a clamped vertex found (#178) */
-  int sky = -1; /* #221: a SkyDraw polygon (-1: not asked yet) */
   /* vertices with no entry (#183): the last one, how many; and all not found */
   int none = -1, nnone = 0, nmiss = 0;
   int der = 0, der_moved = 0, der_snap = 0; /* the one with no entry derived (#183) */
@@ -6026,13 +6029,13 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     uint32_t tag;
     if (k < 0 && s_ov &&
         tab->ov_gen == (pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen)) {
-      /* #221: a SkyDraw polygon's vertex with no entry in the slots: its
-       * record's in the overflow if its probe ran out (only this reads it,
-       * and only in a frame whose records made one) */
+      /* #221: a vertex with no entry in the slots: its record's in the
+       * overflow if its probe ran out (only this reads it, and only in a
+       * frame whose records made one). #379: any polygon's, not only
+       * SkyDraw's (mutant 28) */
       const uint32_t g = tab->ov_gen;
-      if (sky < 0)
-        sky = cx_find(tab, g, xy[0]) == VCX_SKY;
-      if (sky && (k = ov_find((Table *)tab, g, key, 0, 0, &cost[VCC_LOOK_PROBES])) >= 0)
+      if ((!VH_MUTANT(28) || cx_find(tab, g, xy[0]) == VCX_SKY) &&
+          (k = ov_find((Table *)tab, g, key, 0, 0, &cost[VCC_LOOK_PROBES])) >= 0)
         st->ov_found++;
     }
     if (k >= 0)
