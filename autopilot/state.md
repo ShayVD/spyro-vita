@@ -1040,4 +1040,4 @@ continue.
 - 2026-12-24T09:27+0100 #360 merged (gate PASS 09:25, D336); #340's verdict is D337: keep, default 0, needs-owner for #359's Vita run. #373 at the gate.
 - 2026-12-24T09:38+0100 #373 merged (D338, gate PASS). Running: #375.
 - 2026-12-24T10:40+0100 tick: #375 has five commits (code read by main, ok so far), comparisons running. Disk was 19 GB free: removed the test-route pictures of closed #272, #353 and #357 (logs, VPKs, scripts, keep/ and hw/ stay).
-- 2026-12-24T12:38+0100 tick: #375 code complete at 28551eeb and read; off changes nothing (same answers 8 of 8 at 1x and 2x, 796 Vita3K shots the same). Its Linux job is queued behind kh1's.
+- 2026-12-24T12:38+0100 tick: #375 code complete at 28551eeb and read; off changes nothing (same answers 8 of 8 at 1x and 2x, 796 Vita3K shots the same). Its first Linux job (before 28551eeb, which only adds counters) is running: build, ctest, traces and saves ok in both modes, sweep with 0 5 of 5, sweep with 1 under way.
