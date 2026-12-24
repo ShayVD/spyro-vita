@@ -515,7 +515,18 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
 - **Most sent a list:** Tree Tops 29.4 KB (net 50%, the least of all) and Peace Keepers 25.4 KB (net 70%). Their lights change colours every frame, and any change in a sector remakes its near faces.
 - These are counts, not times.
 
-**Limits** (all levels at 1x, 2x and 4x): at most 6 draws a picture (4 in most levels), 12.1 MB of Vita3K copies, 1,616 vertices of pieces and 22 near textures of 64. No sector went without room, no texture was soft, no pool was refilled early and nothing was lost.
+Vita3K, the owner's routes at 60 Hz logic (`dd_budget=0`), per vblank over the windows with GPU terrain:
+
+| | Terrain's KB | Records | Gone (step 4: bytes net, records) | Most vertices | Copies |
+|---|---|---|---|---|---|
+| Artisans, moving | 21.9 to 0.0 | 1,615 to 3 | 100% (58%, 42%) | 8,414 | 9.1 MB |
+| Toasty | 25.9 to 0.0 | 2,048 to 4 | 100% (63%, 53%) | 8,414 | 6.3 MB |
+| Stone Hill | 29.1 to 0.0 | 2,559 to 3 | 100% (67%, 61%) | 11,969 | 8.2 MB |
+| Dark Hollow | 16.7 to 0.0 | 1,247 to 3 | 100% (63%, 49%) | 8,414 | 5.5 MB |
+
+No faces were noted, so net of the notes is the same.
+
+**Limits** (all levels at 1x, 2x and 4x): at most 6 draws a picture (4 in most levels), 12.1 MB of Vita3K copies, 1,632 vertices of pieces and 22 near textures of 64. No sector went without room, no texture was soft, no pool was refilled early and nothing was lost.
 - **A picture's index list always fits** its buffer, even with every sector in view, some moved, and a full near atlas (`check_room`, mutant 23). Were it ever refused, the picture would have no terrain, so the renderers count it as a lost packet, and the CPU draws the next ones.
 - **Vertices over 12,000 in a picture** (1x / 2x / 4x): Ice Cavern 14,346 (2x) and **17,107** (4x), Lofty Castle 12,972 / 15,208 / 15,361, Sunny Flight 13,826 (2x) and 14,593 (4x), Gnasty's Loot 13,510 / 13,526 / 13,429, Dream Weavers 13,340 (2x) and 12,966 (4x), Crystal Flight 13,548 (4x).
 - **Memory in the worst level** (Sunny Flight): 1,431 KB of vertices and indices, 1,168 KB of pools, 2 MB of atlases and 1 MB for the near atlas: 5.5 MB of video memory.
@@ -531,9 +542,11 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
 | Dark Hollow 8820, 8823, consecutive vblanks | 332, 720 | 3, 3 | no wall at the camera there |
 | Twilight Harbor 7620 | 9,038 | 8,611 | a wall at the camera, warped in mode 0 |
 | Twilight Harbor 8740 to 9060 | 7,112 to 14,774 | 6,175 to 13,339 | the floor at the camera: **mode 0 tears it and shows holes, mode 1 doesn't** |
+| Twilight Harbor 8260 | 7,758 | 4,532 | a floor at the camera: perspective where mode 0 is affine |
+| Metalhead 7300 | 8,635 | 7,186 | boards at the camera, bent in mode 0 and straight in mode 1 |
 | Metalhead 8420 | 4,119 | 1,997 | inner points not moved |
 | Metalhead 8900 | 1,432 | 198 | a stray line on a wall's top that only mode 0 has |
-| Metalhead 9060 on | 13,196 | 10,361 | the pause screen's 512x240 backdrop, which takes one texel a pixel |
+| Metalhead 9060 on, Artisans 8700 | 13,196, 55,235 | 10,361, 43,182 | the pause screen's 512x240 backdrop, which takes one texel a pixel |
 
 - **No hole or crack in mode 1 that mode 0 doesn't have,** in ticks or in-between frames. `crack.py` looked for lines one or two pixels wide in one mode only, and the lines it found were looked at:
   - Twilight Harbor 8420: a line of a texture's border texels at the edge of a cut face. Mode 0 shows the same texels in a third of the columns. It is there without the edge triangles too.
