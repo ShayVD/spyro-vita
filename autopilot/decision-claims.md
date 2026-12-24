@@ -75,3 +75,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D335 #359 near faces and walls on the GPU (2026-12-24T03:51:25Z)
 - D336 #360 GPU terrain step 6 (2026-12-24T08:26:08Z)
 - D337 #340 verdict (2026-12-24T08:26:11Z)
+- D338 #373 design: mobys, Spyro, effects, sky (2026-12-24T08:37:55Z)
