@@ -29,7 +29,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md",
         "docs/moby-gpu.md"
       ],
-      "started_at": "2026-12-24T18:01:32+0100"
+      "started_at": "2026-12-24T18:01:32+0100",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1056,3 +1057,4 @@ continue.
 - 2026-12-24T18:07+0100 #329: plan for handover=3 approved. Cause of the affine shadows: MobyShadows work in quarter units, so a foreign point is 4x off, and stacked shadows cancel each other's points. To prove: moved corners take the line back, units, far glows, PortalFace's 84 corners on S, sparkles and the limiter.
 - 2026-12-24T19:00+0100 #329: main read its code up to 5e52aa96 (ok). Same answers 8 of 8 in modes 0 (1x, 2x), 1 and 2; affine moby shadow corners on S 24 before, 0 with 3; limiter and traces the same on the tour. Vita3K regression and pictures running; its Linux job waits behind a kh1 job.
 - 2026-12-24T20:01+0100 #329: 9 Vita3K routes the same with 0, traces and saves the same in every mode, the sweep with 0 passed, with 3 running; main viewed its crops (glow whole again, shadows right, PortalFace unchanged). Filed #380 (lit mobys), to be worked with #347 as handover=4; brief-347.md is ready.
+- 2026-12-24T20:13+0100 #329: report in (reports/329-1.md), logs, tests and pictures checked by main; its gate runs since 20:12 (reports/gate-329.log), first behind a kh1 job in the Docker queue. On PASS: tmp/d-329.md (decision), tl-329.md (translation log), doc-329.py, st-329.py are ready (DNNN = the claimed number); close #329 and #348; then step 5 (#347 with #380, brief-347.md).
