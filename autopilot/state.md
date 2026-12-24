@@ -13,7 +13,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
     {
       "issue": 359,
       "attempt": 1,
-      "agent": "pending",
+      "agent": "a4e986547ebe2fc0b",
       "branch": "feat/359-gpu-terrain-step-5-near-faces-on-the-gpu",
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-359",
       "files": [
@@ -39,7 +39,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/terrain-gpu.md",
         "docs/translation-log.md"
       ],
-      "started_at": "2026-12-23T22:24:00+0100"
+      "started_at": "2026-12-23T22:24:00+0100",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
