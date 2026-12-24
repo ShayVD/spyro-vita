@@ -9,7 +9,35 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 360,
+      "attempt": 1,
+      "agent": "aaeed4e496889b20c",
+      "branch": "feat/360-gpu-terrain-step-6-longer-draw-distance",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-360",
+      "files": [
+        "src/game/lod.c",
+        "src/game/lod.h",
+        "src/game/env_hand.c",
+        "src/game/pres/pres_draw.c",
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/common/psx_terrain.h",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/vita/lod_time.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/pc/terrain_gl.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/linux32/gpu_soft.c",
+        "tests/lod/",
+        "tests/terrain/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md",
+        "THIRD_PARTY_NOTICES.md"
+      ],
+      "started_at": "2026-12-24T04:53:00+0100"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
