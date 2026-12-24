@@ -7,9 +7,10 @@
  * the frame's order.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27|28|29 (vcache.c VH_MUTANT; the test must fail): 27 the order
+ * VC_FULL_MUTANT=27|28|29|31 (vcache.c VH_MUTANT; the test must fail): 27 the order
  * read to the log's end only; 28 the overflow read for SkyDraw's polygons only;
- * 29 resolve gives up on any full log. (30, no mutant: no memory for the places
+ * 29 resolve gives up on any full log; 31 an entry whose projections all lie past
+ * the log's end keeps the place it had in an earlier frame. (30, no mutant: no memory for the places
  * past the log, which the test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
@@ -151,6 +152,14 @@ static void log_full(const char *what, int before, int found) {
       if (i != 2)
         at(what, before, &a[i], q[i], g[k_quad[i]]);
   frame_end();
+}
+
+/* a frame with the grid's projections in the log, then one with the same grid
+ * past it: the places the corners had are other points' now. Before #378 the
+ * centre was drawn at one of those (one of fill's, 180 pixels off) */
+static void log_stale(int before, int found) {
+  log_full("stale, the frame before", 40, 1);
+  log_full("stale, the same keys past the log", before, found);
 }
 
 /* the same grid twice, its centre another point: two places, so none is taken */
@@ -305,7 +314,8 @@ int main(void) {
       log_full("the log's end", i, 1);
     log_full("past the log", LOG + 5000, 1);
     log_full("the last places", LOG + XLOG - 9, 1);
-    log_full("early again", 0, 1); /* (the next: the same keys with no place in the order) */
+    log_stale(LOG + 60, 1);
+    log_stale(LOG + XLOG, 0); /* (no place in the order at all) */
     log_full("both full", LOG + XLOG, 0);
     log_full("the frame after", 4000, 1);
     log_two(100, 300);

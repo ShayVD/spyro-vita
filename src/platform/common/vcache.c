@@ -1454,7 +1454,8 @@ static int xlog_put(Table *tb, int i, unsigned *cost) {
   }
   if (!tb->xl || tb->nx >= VC_XLOG || VH_MUTANT(30)) { /* (30: the test's, no memory) */
     tb->nlost++;
-    tb->last[i] = VC_NOSEQ; /* #378: (log_index sets it if i has a place; else it held an earlier frame's) */
+    if (!VH_MUTANT(31))
+      tb->last[i] = VC_NOSEQ; /* #378: (log_index sets it if i has a place; else it held an earlier frame's) */
     return -1;
   }
   r = tb->nx++;
@@ -4844,7 +4845,7 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
     return;
   for (r = 0; r < tab->nlog; r++)
     tab->last[LOG_E(VC_LOG_LD(tab, r))] = VC_NOSEQ;
-  for (r = 0; r < nx; r++)
+  for (r = 0; r < nx && !VH_MUTANT(31); r++) /* (mutant 31: an entry with places here alone keeps an earlier frame's) */
     tab->last[LOG_E(tab->xl->log[r])] = VC_NOSEQ;
   for (r = 0; r < tab->nlog; r++) {
     const unsigned e = LOG_E(VC_LOG_LD(tab, r)); /* (#296: one relaxed load) */
