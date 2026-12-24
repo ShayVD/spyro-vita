@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. Its cost on the Vita isn't measured, so the switch stays 0 by default.
+**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. Its cost on the Vita isn't measured, so the switch stays 0 by default. **Verdict (D337): keep it, off by default, until the Vita has measured it.**
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -692,6 +692,8 @@ Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps
 | Any step | Game state identical on and off | The game must read or write differently |
 
 Passing these means "worth a hardware run". It doesn't mean faster.
+
+**Verdict (D337, 2026-12-24):** nothing in the first table reached its drop line, so the switch stays in with default 0. The second table decides whether it is turned on; #359's run answers it, and #360's run sets `LOD_GPU_VERTS`.
 
 ### What only hardware can settle
 

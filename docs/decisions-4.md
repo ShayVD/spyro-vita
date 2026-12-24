@@ -663,3 +663,33 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - `GridCorrect`'s shift of inner points isn't copied, so some texels sit a pixel or two off.
 - **Open, only hardware can settle:** whether the SGX clips faces through the camera as Vita3K does. The W clamp stays on, gxm's default; Vita3K ignores it. A second VPK has it off.
 - **Default stays 0** until the hardware A/B (`runs/vita/issue-359-1/hw-session-359-1.sh`). It compares modes 0 and 1 with all of steps 3 to 5 in, so it answers #357's go or no-go question for the code as it is now.
+
+### D336. With `terrain_gpu=1` the land has a draw distance of its own (#360, step 6, after D335)
+
+- **Why:** `lod.c` had one distance for everything, so the mobys' bytes also held back land that writes almost none.
+- **Chosen:** in a draw whose terrain the GPU has, the land uses its own scale and the mobys keep today's rule. All faces of a sector share one distance, water and glass included.
+  - **Time:** the mobys come back first, then the land. The Vita's automatic budget may fall from 48 KB to 2 KB, but only after 4 late frames in a row.
+  - **The GPU:** `LOD_GPU_VERTS`, 20,000 vertices, one number and **not measured**. From 7/8 of it no distance grows, whatever the CPU saves.
+  - **Steps:** up 1/32 of 1x a draw, down 1/16, never by halves. At most 0.16% of the picture changes in a tick.
+  - **30 Hz logic** keeps the 2x cap, because nothing measures those draws' time. Fog levels stay at 1x (D320).
+- **Mean distance, 30 levels, 4x asked, 48 KB budget:** 1.14x with 0; 2.53x after step 5; now 3.50x for the land and 2.53x for the mobys. Distances, not times.
+- **What it looks like:** a far moby can be in its simple model before land in full detail. In 70 matched pictures the most is 0.51% of the picture (Dream Weavers), and 19 show no difference. Two pictures were sent to the owner on 2026-12-24; `LOD_GPU_OWN 0` ties the two distances together again.
+- **Limits at the longest distance:** 17,140 vertices, 6 added draws, 5.5 MB of video memory, 12.1 MB of Vita3K copies.
+- **Checked:** gate PASS; mode 0 the same answers on 8 of 8 routes at 1x, 2x and 4x, and pixel-identical on 9 Vita3K routes; game state the same in modes 0 and 1 in 35 levels under four limits; the sweep in both modes; every level drawn with all its land sent back to the CPU at 4x, with room left in the buffer; 14 new mutants.
+  - Same answers and the sweep ran on 5d317941. After it only the Vita's budget rule, its test and docs changed.
+- **Open:** two views with the camera inside a wall or rock differ over a large area; which one the PS1 shows wasn't checked.
+- **Not chosen:** raising the mobys' distance too. Their bytes are real.
+- **Default stays 0.** Its A/B (`runs/vita/issue-360-1/hw-session-360-1.sh`) comes after #359's.
+
+### D337. The verdict on terrain on the GPU: keep it, off by default, until the Vita has measured it (#340, after D336)
+
+- **Verdict:** (a) of #340. Steps 1 to 6 stay in as `terrain_gpu=1`, default 0. Everything the host and Vita3K can settle has passed (`docs/terrain-gpu.md`, section 6). Whether it is **faster** isn't known.
+- **What it gives:**
+  - Straight near textures and no wobble on land, by construction.
+  - No stray triangles with the camera inside a wall or a tree.
+  - Land at 3.50x on average instead of 1.14x under the same byte budget.
+  - The CPU's opaque terrain down to 3 or 4 records a vblank on four routes.
+- **What it costs:** up to 17,140 vertices and 6 more draws a picture, 5.5 MB of video memory, and byte-for-byte checks that can't judge its pictures.
+- **Missed thresholds:** six levels pass 12,000 vertices (all under the drop line of 20,000).
+- **What turns it on:** #359's hardware A/B. Game thread plus walk at least 2.0 ms a vblank less, the GPU's worst window at most 11 ms, no more late vblanks, and faces through the camera drawn right on the SGX. **What drops it:** under 1.0 ms with no clearly better picture, or over 13 ms.
+- **Next:** #373, a design only, for mobys, Spyro, shadows, glows, particles and the sky. Nothing of it is built before those numbers are in. #329, #347, #348 and #351 stay behind it.

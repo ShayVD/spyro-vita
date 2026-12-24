@@ -11,34 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 360,
-      "attempt": 1,
-      "agent": "aaeed4e496889b20c",
-      "branch": "feat/360-gpu-terrain-step-6-longer-draw-distance",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-360",
-      "files": [
-        "src/game/lod.c",
-        "src/game/lod.h",
-        "src/game/env_hand.c",
-        "src/game/pres/pres_draw.c",
-        "src/platform/common/terrain_mesh.c",
-        "src/platform/common/psx_terrain.h",
-        "src/platform/vita/terrain_gl.c",
-        "src/platform/vita/lod_time.c",
-        "src/platform/vita/gpu_gl.c",
-        "src/platform/pc/terrain_gl.c",
-        "src/platform/pc/gpu_gl.c",
-        "src/platform/linux32/gpu_soft.c",
-        "tests/lod/",
-        "tests/terrain/",
-        "docs/terrain-gpu.md",
-        "docs/translation-log.md",
-        "THIRD_PARTY_NOTICES.md"
-      ],
-      "started_at": "2026-12-24T04:53:00+0100",
-      "reported": true
-    },
-    {
       "issue": 373,
       "attempt": 1,
       "agent": "a73a55dedbf1ddce5",
@@ -506,6 +478,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-359-1/hw-session-359-1.sh (SHA-1 7f8fb150), VPKs spyro-vita-359-1.vpk (215897f5) and -wclamp-off (5e035a5a), 19 runs, ~75 min; pictures first, then read-359-1.py. Replaces the A/Bs of #357 and #358"
+    },
+    {
+      "title": "Hardware A/B of #360 (D336: the GPU terrain with its own draw distance)",
+      "expected": "GPU ms per 1,000 vertices, which sets LOD_GPU_VERTS; late vblanks level with the longer distance; whether 30 Hz logic may pass 2x. After the A/B of #359",
+      "issue": 360,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-360-1/hw-session-360-1.sh (SHA-1 0f314d2d), VPKs spyro-vita-360-1.vpk (9d09ed5b) and -tied (117df8c8), 18 runs, ~80 min; read-360-1.py"
     }
   ],
   "owner_decisions": [
@@ -1068,3 +1049,4 @@ continue.
 - 2026-12-24T04:55+0100 #359 with #370 merged (D335, gate PASS 04:51). Its hardware A/B replaces #357's and #358's. Filed #371, #372 (held, p3). #360 starts next.
 - 2026-12-24T09:02+0100 #373 filed and started (docs only: mobys, Spyro, shadows, glows, particles, sky on the GPU). #360's sweeps passed in both modes; its last linux32 ctest waits behind two kh1 Docker jobs.
 - 2026-12-24T09:24+0100 #360 and #373 reported. #360's gate waits for the Docker queue (kh1's job may run until 11:47); #373's comes after it. #373's answer: the sky goes to the GPU after the terrain's hardware numbers (#377, blocked); mobys, Spyro and effects stay on the CPU and hand their exact corners to the walk (#375 started, then #376; #329, #347, #348, #351 follow from them). Filed #374 (two camera-in-a-wall views against the PS1, held).
+- 2026-12-24T09:27+0100 #360 merged (gate PASS 09:25, D336); #340's verdict is D337: keep, default 0, needs-owner for #359's Vita run. #373 at the gate.
