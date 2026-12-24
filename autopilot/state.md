@@ -1054,3 +1054,4 @@ continue.
 - 2026-12-24T18:00+0100 #376 merged (D340, gate PASS 17:59); #351 closed by it. Next: step 4, #329 with #348 (handover=3).
 - 2026-12-24T18:01+0100 #329 with #348: worker a9643e13134992812 started on brief-329.md (handover=3), run folder runs/vita/issue-329-1.
 - 2026-12-24T18:07+0100 #329: plan for handover=3 approved. Cause of the affine shadows: MobyShadows work in quarter units, so a foreign point is 4x off, and stacked shadows cancel each other's points. To prove: moved corners take the line back, units, far glows, PortalFace's 84 corners on S, sparkles and the limiter.
+- 2026-12-24T19:00+0100 #329: main read its code up to 5e52aa96 (ok). Same answers 8 of 8 in modes 0 (1x, 2x), 1 and 2; affine moby shadow corners on S 24 before, 0 with 3; limiter and traces the same on the tour. Vita3K regression and pictures running; its Linux job waits behind a kh1 job.
