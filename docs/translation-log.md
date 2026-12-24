@@ -825,3 +825,11 @@ No function translated and nothing taken from OpenPete.
 | Function | Method | Verified by | Known differences |
 |---|---|---|---|
 | `MobyDraw`, `SpecDraw` (`src/game/moby_hand.c`), `HandDrop` (`pete_render_hand.c`), `psx_vc_hand_model`, `_centre`, `_pin`, `_unnamed` (`psx_vcache.h`, `vcache.c`) | The port's own. With `handover=2` their corners' exact places go to the walk with their records | `test_vcache_hand` with mutants 7 to 19; mode 0 same answers on 8 routes at 1x and 2x, 0 changed; 9 Vita3K routes identical; traces and saves the same in every mode; answers per list the same with the walk on its own thread | None with 0. With 1: Spyro's no-area triangles pin in-line corners too. With 2: exact places for the mobys' shared corners, theirs and others' |
+
+## Shadows', glows' and the dragon ring's corners handed to the walk (2026-12-24, issues #329 and #348)
+
+No function translated and nothing taken from OpenPete.
+
+| Function | Method | Verified by | Known differences |
+|---|---|---|---|
+| `SpyroShadow`, `MobyShadows` (`src/game/shadows_hand.c`), `GlowsAndSparkles`, `DragonRing` (`src/game/particles_hand.c`), `psx_vc_hand_point`, `psx_vc_hand_unmodel` (`psx_vcache.h`, `vcache.c`) | The port's own. With `handover=3` their projections go to a `VcHand` set instead of the vertex table; `MobyShadows`' RTPT becomes three RTPS | `test_vcache_hand` with mutants 7 to 23; the same answers with 0, 1 and 2 on 8 routes; every corner on S and H within 0.0005 px of its double-precision place; 9 Vita3K routes identical with 0; traces, saves and limiter values the same; ctest and the sweep with 0 and 3 | With 3, corners that had taken another object's point move to their own. With 0 to 2 nothing changes |

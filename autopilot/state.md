@@ -471,13 +471,13 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "ab": "runs/vita/issue-360-1/hw-session-360-1.sh (SHA-1 0f314d2d), VPKs spyro-vita-360-1.vpk (9d09ed5b) and -tied (117df8c8), 18 runs, ~80 min; read-360-1.py"
     },
     {
-      "title": "Hardware A/B of #376 and #375 (D340, D339: handover 0, 1, 2, and 2 without pins)",
-      "expected": "handover=2: the mobys' and Spyro's lines and the walk together clearly lower, no more late vblanks; Spyro's line at least 0.15 ms less with 1. The side without pins shows what the pins cost (cracks: for the clock only)",
-      "issue": 376,
+      "title": "Hardware A/B of #329, #376 and #375 (D341, D340, D339: handover 0, 2, 3)",
+      "expected": "handover=3: the mobys', Spyro's and shadows' lines and the walk together clearly lower than with 0, and no worse than with 2; no more late vblanks. If 2 doesn't pay, #376's session (1, and 2 without pins) says why",
+      "issue": 329,
       "needs": "hardware",
       "status": "queued",
       "target": "vita",
-      "ab": "runs/vita/issue-376-1/hw-session-376-1.sh (SHA-1 f907c57a), VPK spyro-vita-376-1.vpk (818bfe6b), 16 runs, ~90 min; read-376-1.py; replaces #375's"
+      "ab": "runs/vita/issue-329-1/hw-session-329-1.sh (SHA-1 86b0dcb8), VPK spyro-vita-329-1.vpk (a5112048), 15 runs, ~70 min; read-329-1.py; replaces #376's (runs/vita/issue-376-1/hw-session-376-1.sh, SHA-1 f907c57a, kept)"
     }
   ],
   "owner_decisions": [

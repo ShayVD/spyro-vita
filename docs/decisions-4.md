@@ -728,3 +728,20 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Found on the way:** a crowded table can bend a wall on develop (#379).
 - **Checked:** gate PASS; with 0, the same answers on 8 of 8 routes at 1x and 2x and 9 Vita3K routes the same; traces and saves the same in every mode; the sweep with 0 and 2.
 - **Off by default.** Memory: 288 KB for the three sets (72 before). Its hardware A/B (`runs/vita/issue-376-1/hw-session-376-1.sh`, 0, 1, 2 and 2 without pins, about 90 minutes) replaces #375's and needs the owner's yes.
+
+### D341. With `handover=3` shadows, glows and the dragon ring hand over their exact corners too (#329 with #348, step 4 of D338)
+
+- **Why:** the table is shared by pixel, so these faces took other objects' depths and gave theirs away. Moby shadows and particles work in quarter units, so a foreign point was 4 times off and the face lost its perspective.
+- **Chosen:** `SpyroShadow`, `MobyShadows`, `GlowsAndSparkles` and `DragonRing` join mode 2's renderers. Each corner goes to the walk at its exact place and depth, without D327's near cap (that is the models').
+  - A glow has one entry, its centre, which all its corners name. It keeps its size and stays square to the screen.
+  - A shadow corner the renderer moved a line keeps the place it was projected to.
+  - A corner behind the eye stays affine (D218).
+  - Sparkles are lines, which the walk never looks up, so they are no longer recorded. The draw distance limiter still counts them.
+  - Without room, a shadow or glow is looked up as before, and counted (0 on every normal run).
+- **What goes:** every table record and lookup of these four, in both frames. With 3, polygons with depths 4x apart and invalid projections near: 0 for all four. That closes #329 and #348.
+- **Others gain:** `PortalFace` and `PortalSkyPlain` had taken sparkles' and glows' points on S (up to 2.99 px off); now their corners fit the frames before and after. A terrain corner on H no longer jumps 7 px for one frame.
+- **Seen in pictures:** a dark wedge cut out of a fairy's glow is gone (0 and 2 have it); the rest is shadow texture, about 1 px of ground texture, and edge pixels.
+- **Height above the ground is the same as with 2.** Far shadows on S (over 2,500 units) measure 46% behind the terrain at their pixel in both modes. The measure can't tell a hidden shadow, or one standing on something else, from a wrong one, so this is neither explained nor shown to be a fault.
+- **Checked:** gate PASS; the same answers with 0 (1x and 2x), 1 and 2 on 8 of 8 routes; 9 Vita3K routes the same with 0; traces, saves and the limiter's values the same; the sweep with 0 and 3; `test_vcache_hand` with mutants 20 to 23.
+- **Off by default.** Its hardware A/B (`runs/vita/issue-329-1/hw-session-329-1.sh`, 0, 2 and 3 from one VPK, about 70 minutes) replaces #376's and needs the owner's yes. #376's extra sides (1, and 2 without pins) are only worth a run if 2 doesn't pay.
+- **Next:** lit mobys and the portal sky (#380, #347).

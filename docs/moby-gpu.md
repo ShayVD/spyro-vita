@@ -220,6 +220,10 @@ A GPU path must leave every line here as it is. All of it is **read** in code.
 - **Today:** 0.2 to 0.3 ms and about 30 polygons. A draw of their own can't pay for itself.
 - **OpenPete:** shadows as footprint decals, glows as additive fans, all in float on the CPU (`shadow.c`, `shadow_player.c`, `glow.c`).
 - **Proposal:** the hand-over, because these corners are built from other points and the table can't always tell whose they are. That is what #329 and #348 are about.
+- **Built in #329 with #348 as `handover=3` (D341), off by default.** Entries: Spyro's shadow 17 (centre and 16 rim points), a moby's shadow 5, a glow 1, the ring 17. No table records or lookups are left for these four, and no polygon of theirs has mixed depths. Speed on the Vita: not measured yet. Lessons for lit mobys and the portal sky:
+  - Moby shadows are in quarter units and glows in full units. That is safe because the depth is only used as a ratio within a polygon, and a polygon's corners all come from one set or all from the table.
+  - `PortalFace` and `PortalSkyPlain` got better without being touched: they had been taking sparkles' points.
+  - `psx_vc_hand_point` takes any single exact corner, uncapped, and a set can give an object's entries back when it is dropped midway.
 
 ### Particles: leave them
 0.06 to 0.08 ms and 1 or 2 polygons a draw. Their "was rendered" byte is game state. OpenPete also draws them from the CPU (`particles.c`).
