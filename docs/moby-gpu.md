@@ -208,6 +208,9 @@ A GPU path must leave every line here as it is. All of it is **read** in code.
 - **OpenPete:** float on the CPU (`player.c`).
 - **Why not the GPU:** one object, at most about 1.8 ms on both threads together, with three matrices, a floor clip and a colour filter to rebuild in a shader.
 - **It makes the best test of the hand-over:** one renderer, a constant load, one line in the log.
+- **Built in #375 as `handover=1` (D339), off by default.** On routes S and H all his polygons are answered from his own set, with no table records. The record pool peaks at 156 of 1,024 KB over 35 levels at 4x. Speed on the Vita: not measured yet. Two lessons for step 3:
+  - A triangle culled for having no area must pin its corners that share a pixel, or cracks open.
+  - Taking a renderer's records out changes others' corners that shared its pixels, or that its records pushed out of the order log (8,192 entries, #378). On S the largest is 26 px in the game's frame and 37 px in between, both to the place those corners usually get.
 
 ### Shadows, flame, glows, sparkles, dragon ring: hand-over only
 - **Today:** 0.2 to 0.3 ms and about 30 polygons. A draw of their own can't pay for itself.

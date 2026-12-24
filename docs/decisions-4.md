@@ -703,3 +703,15 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Why not GPU mobys now:** not the order. One key a face reproduces the PS1's order (measured, 35 levels). But every frame's positions take up to 6.5 MB a level, a draw a moby breaks Vita3K's copy limit, and 6,800 more vertices on the terrain's 17,140 pass a line nobody has measured.
 - **OpenPete** (f5ec9f6f) keeps these classes on the CPU too, with float places handed on as triangles.
 - **Order of work:** #375 (Spyro), #376 (regular and specular mobys), then shadows, glows and the dragon ring (#329, #348), then lit mobys and the portal sky (#347). These need no hardware result to start. #377 waits for the terrain's A/B.
+
+### D339. With `handover=1` the walk reads Spyro's corners from his own draw (#375, step 2 of D338)
+
+- **Why:** each of his vertices was filed in the wobble-fix table under its pixel and looked up again on the other core. 16% of his corners shared a pixel with another point and were drawn at the whole pixel.
+- **Chosen:** the draw keeps each corner's exact place in a set tied to its records by two head words in the record pool, and each record names its corners in two words in front of it. The set is good while its head is there, however often the list is walked. Without room, or with names that don't fit, the polygon is looked up as before, and counted. All those counts were 0 on every normal run.
+- **What goes:** all his table records (1.34 million on route S) and all his lookups, in both frames. The perspective work stays.
+- **A triangle dropped for having no area pins its two corners that share a pixel**, if it would face the camera at the exact places. Without this, cracks opened along his wings and neck. It takes back 2.3% of his corners; 14% of all now move to their exact place.
+- **Others change too, towards what they usually get.** No glow, shadow or flame leaned on his points. A grid corner the game moves is drawn at its own projection in 98% of cases (#183); Spyro's records broke that where he shared a pixel or filled the frame's order log. Without them it holds more often. The largest case, 37 px on a floor corner, leaves no gap or overlap in either mode, and the floor's edge is straight with 1 and kinked with 0 (route S, reports/375-1b.md).
+- **Fixed before the merge:** the room check wrapped around in a pool already past its limit (5b584443, main). Not reached on any run.
+- **Checked:** gate PASS; with 0, the same answers on 8 of 8 routes at 1x and 2x and 796 Vita3K pictures the same; with 1, traces, saves and the draw distance the same as with 0; the sweep in both modes; the record pool at most 156 of 1,024 KB over 35 levels at 4x.
+- **Off by default.** Its hardware A/B (`runs/vita/issue-375-1/hw-session-375-1.sh`, about 45 minutes) needs the owner's yes. At least 0.15 ms off Spyro's line without a slower walk means it pays; under 0.08 ms it is for correctness only.
+- **Next:** #376 (regular and specular mobys) doesn't wait for that run: it also closes #351, which is about correct places, not speed.

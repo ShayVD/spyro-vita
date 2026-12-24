@@ -11,26 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 375,
-      "attempt": 1,
-      "agent": "a6781e0130f911ebe",
-      "branch": "perf/375-hand-spyro-s-exact-corners-to-the-walk",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-375",
-      "files": [
-        "src/game/pete_render_hand.c",
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/platform/linux32/main.c",
-        "src/platform/pc/gpu_gl.c",
-        "src/platform/vita/main.c",
-        "tests/vcache/",
-        "docs/moby-gpu.md",
-        "docs/translation-log.md"
-      ],
-      "started_at": "2026-12-24T09:24:00+0100",
-      "reported": true
-    },
-    {
       "issue": 376,
       "attempt": 1,
       "agent": "a44157796b4b57aa3",
@@ -493,6 +473,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-360-1/hw-session-360-1.sh (SHA-1 0f314d2d), VPKs spyro-vita-360-1.vpk (9d09ed5b) and -tied (117df8c8), 18 runs, ~80 min; read-360-1.py"
+    },
+    {
+      "title": "Hardware A/B of #375 (D339: handover=1, Spyro's corners handed to the walk)",
+      "expected": "Spyro's line at least 0.15 ms a vblank less, the walk not slower (under 0.08 ms: correctness only). #376's A/B, with 0, 1 and 2 in one VPK, will replace it",
+      "issue": 375,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-375-1/hw-session-375-1.sh (SHA-1 c744687c), VPK spyro-vita-375-1.vpk (521718c3, without 5b584443), 10 runs, ~45 min; read-375-1.py"
     }
   ],
   "owner_decisions": [
@@ -1063,3 +1052,4 @@ continue.
 - 2026-12-24T14:04+0100 stopped #375's gate by hand (third in the Docker queue, nothing run yet): it held the build lock while it waited, so #376 couldn't build. Restart it (runtime/autopilot/tmp/gate-375.sh into reports/gate-375.log) once #376's worker says it has its builds. Kit lesson: a gate should not hold the build lock while it waits in the Docker queue, only the test slot is given up.
 - 2026-12-24T14:10+0100 #376's table and plan in (at most 3,509 vertices and 50 mobys a list; shadows, glows, terrain find a moby's point by accident as far as read); approved with four points: the shadows on H, the cost of the no-area pins, memory, mixed lists.
 - 2026-12-24T15:02+0100 #375: main added 5b584443 (no room in a pool past its limit); its gate is queued for Docker again. #376: code in, mode 2 runs on S, H and the demo with nothing lost; shadows go to their own places; open pixels inside mobys fewer than before; Spyro's drops get the same pin rule.
+- 2026-12-24T15:09+0100 #375 merged (D339, gate PASS 15:09). Running: #376.
