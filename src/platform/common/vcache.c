@@ -7249,7 +7249,7 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
   if (!s->nr)
     s->n = 0;
   if (s->nr == VC_HAND_RANGES || nverts + more > VC_HAND_VERTS - s->n ||
-      (words + VC_HAND_HEAD) * 4 > bytes - at) {
+      at + (words + VC_HAND_HEAD) * 4 > bytes) { /* (at is past bytes in a full pool) */
     st->full++;
     return NULL;
   }
