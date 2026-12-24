@@ -247,6 +247,11 @@ int main(void) {
     walk(&o, 4, a);
     CHECK(st->walked == walked, "a later list's record drawn from the old array");
     CHECK(!(a[0].ref & VREF_PERSP), "a later list's record found in an empty table");
+    CHECK(st->stale == 0, "another renderer's record counted as his");
+    psx_vc_ctx("SpyroDraw", 0, 0, (uintptr_t)o.rec, (uintptr_t)o.end, 0); /* his own, without its set */
+    walk(&o, 4, a);
+    CHECK(st->walked == walked && st->stale == 1, "his record without its set: %u answered, %u counted",
+          st->walked - walked, st->stale);
   }
   { /* names that don't fit: another draw's mark, an entry past the last */
     Rec o = emit(&t[0], 0, s_pool[0]);

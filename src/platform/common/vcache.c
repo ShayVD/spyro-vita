@@ -7281,8 +7281,10 @@ VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32
   int i;
   for (i = 0; i < VC_HAND_SETS && s->base && s->base != (uintptr_t)base; i++)
     s = &s_hands[(i + 1) % VC_HAND_SETS];
-  if (i == VC_HAND_SETS)
-    return NULL; /* a third pool: native_draw has two */
+  if (i == VC_HAND_SETS) { /* a third pool: native_draw has two */
+    g_vc_hand_stats[0].full++;
+    return NULL;
+  }
   return hand_begin(s, &g_vc_hand_stats[0], base, bytes, from, nverts, more, words, first);
 }
 
@@ -7328,8 +7330,14 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
   for (i = 0; i < (int)s->nr; i++)
     if (at >= s->r[i].lo && at < s->r[i].hi)
       break;
-  if (i == (int)s->nr || !hand_good(s, i))
-    return 0; /* another renderer's, or a later list's */
+  if (i == (int)s->nr)
+    return 0; /* another renderer's */
+  if (!hand_good(s, i)) { /* a later list's words are there: another renderer's record, or his without its set */
+    const int cur = pres || !s_rtab;
+    if (cx_find(cur ? s_rec[pres].tab : s_rtab, cur ? s_rec[pres].gen : s_rgen, xy[0]) == VCX_SPYRO)
+      st->stale++;
+    return 0;
+  }
 #ifdef VH_TEST
   if (VH_MUTANT(10) && s_hand_gen != s_rec[VC_LOGIC].gen)
     return 0;
@@ -7383,11 +7391,11 @@ static void hand_lines(int window) {
       if (window)
         b[i] = v;
     }
-    if (s.draws | s.full | s.walked | s.lost)
+    if (s.draws | s.full | s.walked | s.lost | s.stale)
       PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
-               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit (#375)",
+               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375)",
                k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
-               s.lost);
+               s.lost, s.stale);
   }
 }
 

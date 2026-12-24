@@ -421,7 +421,8 @@ typedef struct VcHand {
 typedef struct {
   uint32_t draws, verts, faces, full; /* the renderer's: draws handed over, those without room */
   uint32_t walked, corners, none, lost; /* the walk's: polygons answered, their corners, those with no
-                                           projection; polygons whose names didn't fit */
+                                           projection; polygons whose names didn't fit ... */
+  uint32_t stale; /* ... or whose set was written over; both looked up in the table */
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
 extern int g_vc_handover;      /* handover= (default 0) */
