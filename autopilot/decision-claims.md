@@ -78,3 +78,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D338 #373 design: mobys, Spyro, effects, sky (2026-12-24T08:37:55Z)
 - D339 #375 handover=1, Spyro (2026-12-24T14:09:46Z)
 - D340 #376 handover=2, regular and specular mobys (2026-12-24T17:00:16Z)
+- D341 #329 #348 handover=3 (2026-12-24T19:42:27Z)
