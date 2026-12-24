@@ -7401,7 +7401,7 @@ static void hand_lines(int window) {
     }
     if (s.draws | s.full | s.walked | s.lost | s.stale)
       PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
-               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models, %u triangles dropped without area, %u pinned (#376)",
+               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376)",
                k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
                s.lost, s.stale, s.models, s.tests, s.pins);
   }

@@ -614,7 +614,7 @@ static inline void HandNames(const Faces *f, u32 a, u32 b, u32 c, u32 d) {
 /* #375: a triangle dropped with no area (n, its NCLIP): its corners by index */
 static inline void HandDrop(const Faces *f, s32 n, u32 a, u32 b, u32 c, u32 xa, u32 xb, u32 xc) {
   if (n == 0 && __builtin_expect(f->hand != NULL, 0))
-    psx_vc_hand_drop(f->hand->set, f->hand->first + a, f->hand->first + b, f->hand->first + c, xa, xb, xc);
+    psx_vc_hand_pin(f->hand->set, f->hand->first + a, f->hand->first + b, f->hand->first + c, xa, xb, xc, 0);
 }
 
 /* A face's depth bucket from its summed SZ (with the face's bias, its

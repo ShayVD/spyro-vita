@@ -434,13 +434,13 @@ typedef struct {
                                            projection; polygons whose names didn't fit ... */
   uint32_t stale; /* ... or whose set was written over; both looked up in the table */
   uint32_t models; /* the renderer's (#376): the models of the draws of many (in full: those without room) */
-  uint32_t tests, pins; /* ... their triangles dropped with no area, those pinned */
+  uint32_t tests, pins; /* triangles dropped with no area, those pinned */
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
 extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too) */
 extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int mode); /* before the cache records */
-extern int g_vc_hand_pins; /* 1; 0 only to measure what the mobys' pins cost: none looked at (cracks) */
+extern int g_vc_hand_pins; /* 1; 0 only to measure what the pins cost: none looked at (cracks) */
 
 /* A draw's begin, while the cache records: nverts entries (its vertices,
  * psx_vc_hand_vert, from *first on) and up to `more` appended (its clip
@@ -560,40 +560,16 @@ static inline uint32_t psx_vc_hand_centre(VcHand *s, const float *xyz, uint32_t 
 
 /* A triangle the renderer dropped because the PS1's cull found no area in it
  * (entries a, b, c under pixels xa, xb, xc; it would face the camera in this
- * order). With two of its corners on one pixel its neighbours meet there on
- * the PS1; at their exact places, up to a pixel apart, they would leave a
- * crack as wide where the triangle is missing. So where the exact triangle
- * faces the camera, those two corners are drawn at their pixel, as the vertex
- * cache draws different points of one pixel. */
-static inline void psx_vc_hand_drop(VcHand *s, uint32_t a, uint32_t b, uint32_t c, uint32_t xa, uint32_t xb,
-                                    uint32_t xc) {
-  const uint32_t id[3] = {a, b, c}, xy[3] = {xa, xb, xc};
-  float x[3], y[3];
-  int i;
-  if (VC_HAND_MUTANT(12) || (xa != xb && xb != xc && xc != xa))
-    return;
-  for (i = 0; i < 3; i++) {
-    const VCacheVert *const v = &s->v[id[i]];
-    if (!(v->w > 0))
-      return; /* no projection, or its pixel isn't its own */
-    x[i] = (float)(int16_t)xy[i] + v->dx, y[i] = (float)(int16_t)(xy[i] >> 16) + v->dy;
-  }
-  if (!((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]) > 0))
-    return;
-  for (i = 0; i < 3; i++) {
-    const int j = i == 2 ? 0 : i + 1;
-    if (xy[i] == xy[j])
-      s->v[id[i]].dx = s->v[id[i]].dy = s->v[id[j]].dx = s->v[id[j]].dy = 0;
-  }
-}
-
-/* #376: the same for the mobys, whose far models drop some hundreds of them a
- * draw, most with nothing to pin: the corner outside the shared pixel last, so
- * the test is one cross product of the two points' distance. And their
- * triangles in a line, no two corners on a pixel: the neighbours met along it,
- * and at the exact places leave a crack as long as the triangle, so all three
- * are pinned. two: the face is drawn from both sides, so it would face the
- * camera whichever way its exact places turn it. */
+ * order, or, two, in both: a face drawn from both sides). With two of its
+ * corners on one pixel its neighbours meet there on the PS1; at their exact
+ * places, up to a pixel apart, they would leave a crack as wide where the
+ * triangle is missing. With its corners in a line they meet along it, and
+ * would leave a crack as long. So where the exact triangle faces the camera,
+ * those two corners, or all three, are drawn at their pixel, as the vertex
+ * cache draws different points of one pixel.
+ * Far models drop some hundreds of them a draw, most with nothing to pin
+ * (#376): so the corner outside the shared pixel comes last, and the test is
+ * one cross product of the two points' distance. */
 static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c, uint32_t xa, uint32_t xb,
                                    uint32_t xc, int two) {
   VCacheVert *p = &s->v[a], *q = &s->v[b], *r = &s->v[c];
@@ -616,7 +592,7 @@ static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c
     return; /* no projection, or its pixel isn't its own */
   ex = q->dx - p->dx, ey = q->dy - p->dy;
   if (line) {
-    if (VC_HAND_MUTANT(20))
+    if (VC_HAND_MUTANT(19))
       return;
     ex += (float)((int16_t)xb - (int16_t)xa), ey += (float)((int16_t)(xb >> 16) - (int16_t)(xa >> 16));
   }
@@ -624,7 +600,7 @@ static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c
       ey * ((float)((int16_t)last - (int16_t)at) + r->dx - p->dx);
   if (two && !VC_HAND_MUTANT(16) ? m == 0 : !(m > 0))
     return;
-  if (VC_HAND_MUTANT(19))
+  if (VC_HAND_MUTANT(12))
     return;
   s->pins++;
   p->dx = p->dy = q->dx = q->dy = 0;

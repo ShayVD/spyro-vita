@@ -5,7 +5,7 @@
  *
  * #376's draws of many models too, as moby_hand.c lays them.
  *
- * VC_HAND_MUTANT=7..20 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * VC_HAND_MUTANT=7..19 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -58,6 +58,27 @@ static NgteProj proj(void) { /* the vertex is the view-space point (z less 1) */
 static NgteRtp rtp(const NgteProj *p, const int v[3], int record) {
   const unsigned xy = (unsigned)(v[0] & 0xFFFF) | (unsigned)v[1] << 16, z = (unsigned)((v[2] - 1) & 0xFFFF);
   return record ? ngte_rtps_w(p, xy, z) : ngte_rtps(p, ngte_vx(xy), ngte_vy(xy), ngte_vz(z));
+}
+
+/* psx_vc_hand_pin for two corners or more on a pixel, written out: the area of
+ * the three exact places */
+static void pin_plain(VcHand *s, uint32_t a, uint32_t b, uint32_t c, uint32_t xa, uint32_t xb, uint32_t xc) {
+  const uint32_t id[3] = {a, b, c}, xy[3] = {xa, xb, xc};
+  double x[3], y[3];
+  int i;
+  for (i = 0; i < 3; i++) {
+    const VCacheVert *const v = &s->v[id[i]];
+    if (!(v->w > 0))
+      return;
+    x[i] = (int16_t)xy[i] + (double)v->dx, y[i] = (int16_t)(xy[i] >> 16) + (double)v->dy;
+  }
+  if (!((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]) > 0))
+    return;
+  for (i = 0; i < 3; i++) {
+    const int j = i == 2 ? 0 : i + 1;
+    if (xy[i] == xy[j])
+      s->v[id[i]].dx = s->v[id[i]].dy = s->v[id[j]].dx = s->v[id[j]].dy = 0;
+  }
 }
 
 static uint32_t s_pool[3][WORDS]; /* the game's two, the presenter's */
@@ -284,7 +305,7 @@ int main(void) {
     static const VCacheVert v[3] = {{-0.4f, 0.3f, 900}, {0.45f, -0.2f, 950}, {0.1f, 0.2f, 1000}};
     const uint32_t p = 100 | 50u << 16, q = 90 | 20u << 16; /* a and b, c */
     uint32_t first;
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < 3; k++) {
       VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 3, 0, 16, &first);
       const int shut = k == 0;
       if (!s) {
@@ -295,11 +316,9 @@ int main(void) {
       if (k == 2)
         s->v[first + 1].w = -950; /* clamped */
       if (k == 1)
-        psx_vc_hand_drop(s, first, first + 1, first + 2, p, p, q); /* faces away */
-      else if (k == 3)
-        psx_vc_hand_drop(s, first + 1, first, first + 2, p, p + 1, q); /* three pixels: a line */
+        psx_vc_hand_pin(s, first, first + 1, first + 2, p, p, q, 0); /* faces away */
       else
-        psx_vc_hand_drop(s, first + 1, first, first + 2, p, p, q);
+        psx_vc_hand_pin(s, first + 1, first, first + 2, p, p, q, 0);
       for (i = 0; i < 3; i++) {
         const VCacheVert *const o = &s->v[first + i];
         const int there = shut && i < 2;
@@ -340,7 +359,7 @@ int main(void) {
             s->v[first + (uint32_t)i].dy);
     psx_vc_hand_end(s, s_pool[0] + 40, 0);
   }
-  { /* psx_vc_hand_pin leaves what psx_vc_hand_drop does (corners in any order, one, two or three on the pixel) */
+  { /* psx_vc_hand_pin leaves what the plain test does (corners in any order, one, two or three on the pixel) */
     static const uint32_t px[4][3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}};
     uint32_t seed = 1, first, pins = 0;
     VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 6, 0, 16, &first);
@@ -357,7 +376,7 @@ int main(void) {
         s->v[first + 3 + (uint32_t)j] = *o;
       }
       psx_vc_hand_pin(s, first, first + 1, first + 2, xy[0], xy[1], xy[2], 0);
-      psx_vc_hand_drop(s, first + 3, first + 4, first + 5, xy[0], xy[1], xy[2]);
+      pin_plain(s, first + 3, first + 4, first + 5, xy[0], xy[1], xy[2]);
       CHECK(!memcmp(&s->v[first], &s->v[first + 3], 3 * sizeof s->v[0]), "dropped triangle %d: the two tests differ", k);
       pins += s->v[first].dx == 0 && s->v[first].dy == 0;
     }

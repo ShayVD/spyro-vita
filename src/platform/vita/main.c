@@ -324,9 +324,9 @@
  *                       docs/moby-gpu.md; a trial, default 0, not in the
  *                       options menu); 2 the regular and specular mobys' too
  *                       (#376). A vcache handover line with 1 and 2
- *       handover_pins=0 with handover=2, the mobys' triangles without area
- *                       pin no corner and aren't looked at (cracks; it
- *                       measures what that costs, #376); default 1
+ *       handover_pins=0 with handover=1 or 2, the triangles dropped without
+ *                       area pin no corner and aren't looked at (cracks;
+ *                       it measures what that costs, #376); default 1
  *       vc_helper=N     with persp or subpixel, the logic draw's kept
  *                       projections: 1 worked out by a helper on core 2
  *                       while the game thread records (#272, D270), 2
@@ -1291,10 +1291,8 @@ int main(int argc, char **argv) {
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
   psx_vcache_set_handover(s_handover);        /* #375 */
   if (s_handover)
-    vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376)", s_handover,
-             s_handover > 1 ? g_vc_hand_pins ? " and the regular and specular mobys'"
-                                             : " and the regular and specular mobys' (handover_pins=0: with cracks)"
-                            : "");
+    vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376)%s", s_handover,
+             s_handover > 1 ? " and the regular and specular mobys'" : "", g_vc_hand_pins ? "" : "; handover_pins=0: with cracks");
   if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
     s_vc_helper = 0;
     psx_vcache_set_helper(0);
