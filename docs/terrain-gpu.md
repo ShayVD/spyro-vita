@@ -642,9 +642,23 @@ The count isn't highest at the longest distance: a sector in the band where it f
 | Stone Hill | 206 | 285 | 966 |
 | Lofty Castle | 74 | 172 | 551 |
 
-PICTURES_HERE
+**Pictures, mode 0 against mode 1 at a held 4x.** Nothing is missing anywhere. The differences are the classes of 5c to 5e (straighter texture lines, outlines, one-pixel edges):
 
-**What the mobys do.** Their rule is unchanged: they appear at their own, shorter distance, now sometimes on land that is already drawn in full. MOBYS_HERE
+| Where | What | Most pixels over 32 that differ by more than a 2-pixel shift |
+|---|---|---|
+| #354's examples 1 to 3 (PC, 1920x1088) | Every face is there at 2x and 4x | 1,109; 4,763 on a horizon line that only mode 0 loses |
+| The six levels with semi-transparent faces (host, 960x544) | Water and glass end with the land | 131 to 5,206: textures on near ground and walls |
+| Gnasty's World, Alpine Ridge (many moving vertices; PC) | Whole | 241; 30,636 where the camera is inside a rock (below) |
+| Artisans, Toasty, Stone Hill, Dark Hollow (Vita3K, 2x and 4x) | The same to the eye | |
+
+- **Two views have the camera inside a wall or rock**, and there the modes differ over a large area: example 3's 7440 (mode 1 shows the wall, mode 0 a gap to the outside; the same count at 2x and 4x) and Alpine Ridge 8260 (mode 0's texture smears over the rock at the camera). Neither comes from the distance. Which one the PS1 would show wasn't checked.
+- **Moving textures in an in-between frame don't lag.** Lofty Castle's water and Jacques' lava, 6 vblanks in a row at 30 Hz logic: mode 1's picture is nearest to mode 0's of the same vblank every time.
+
+**What the mobys do.** Their rule is unchanged: they appear at their own, shorter distance, now sometimes on land that is already drawn in full. A moby past its distance isn't gone: it keeps its simple model without textures, as on the PS1. Tick-matched pictures of 33 levels' starts, land at 4x, mobys at 1x against 4x (two flights' visits were too short):
+
+- In 19 of 70 pictures there is no difference at all. The most is 0.51% of the picture (Dream Weavers: a far wizard's skirt is plain blue instead of white), then 0.20% (Blowhard: a tree and a chest without texture, a cloud puff missing) and 0.13% (Stone Hill).
+- No enemy, chest or gem was missing in the pictures looked at (Artisans, Stone Hill, Dream Weavers, Blowhard). A small effect can be. The land doesn't look empty; what shows is a plain figure before a sharp wall.
+- With the land at 1x too, that wall is plain as well: the longer land changes up to 4% of the picture (Stone Hill).
 
 ### Hardware runs to queue
 Each needs the owner's yes. The step's report leaves the script, the VPK and its SHA-1.
@@ -674,6 +688,7 @@ Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps
 | Step 3, GPU work: **vertices missed in 4 of 35 levels** (at most 15,049, 5c), draws and pixels **passed** | At most 12,000 terrain vertices and 6 added draws a picture; pixels shaded (`gpu_fill=1`'s model) within 5% of today | Over 20,000 vertices, or a draw per sector is needed |
 | Step 3, Vita3K's copies (5b): **passed**, 10.6 MB (Icy Flight) | Under 21 MB a picture in every level | They can't be kept under 64 MB: then Vita3K can't judge it |
 | Step 3, memory: **passed**, 1.8 MB with the atlas | At most 6 MB of video memory in the worst level | Over 10 MB |
+| Step 6, longest distance (5f): **vertices over the first line in 6 of 35 levels** (at most 17,140), under the drop line everywhere; 6 draws, 5.5 MB, 12.1 MB of copies | The same limits as step 3's | The same |
 | Any step | Game state identical on and off | The game must read or write differently |
 
 Passing these means "worth a hardware run". It doesn't mean faster.
