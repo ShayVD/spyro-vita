@@ -1,12 +1,16 @@
 /* The wobble fix's table when it runs out of room (#378, #379): a corner the
  * grid moved on screen finds its own projection in a frame whose order log is
- * full, wherever its grid lies against the log's end; and a corner whose
- * projection found no free slot in its probe is found in the overflow, whatever
- * its renderer, instead of being guessed from the frame's order.
+ * full, wherever its grid lies against the log's end; so does a corner on a
+ * pixel with too many points (resolve), unless a projection of the frame got no
+ * place at all; and a corner whose projection found no free slot in its probe is
+ * found in the overflow, whatever its renderer, instead of being guessed from
+ * the frame's order.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27|28 (vcache.c VH_MUTANT; the test must fail): 27 the order
- * read to the log's end only; 28 the overflow read for SkyDraw's polygons only. */
+ * VC_FULL_MUTANT=27|28|29 (vcache.c VH_MUTANT; the test must fail): 27 the order
+ * read to the log's end only; 28 the overflow read for SkyDraw's polygons only;
+ * 29 resolve gives up on any full log. (30, no mutant: no memory for the places
+ * past the log, which the test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -171,6 +175,36 @@ static void log_two(int first, int second) {
   frame_end();
 }
 
+/* a pixel with six points at depths 1.5 times apart, more than an entry holds
+ * (ambiguous), each projected with two points beside it: every triangle takes
+ * its own, by the order. The triangles' records start after `before` others,
+ * 300 apart (resolve looks 256 round a polygon's other corners) */
+static void many_points(const char *what, int before, int found) {
+  Pt3 v[6][3];
+  uint32_t key[6][3];
+  VCacheVert a[3];
+  int i, k, z = 600;
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 6; i++, z = z * 3 / 2) {
+    if (i)
+      fill(300);
+    for (k = 0; k < 3; k++) {
+      const int sx = k == 0 ? 60 : k == 1 ? 90 + 9 * i : 40 + 9 * i, sy = k == 0 ? 50 : k == 1 ? 70 : 90;
+      v[i][k] = (Pt3){(int)floor((sx + 0.5) * z / H + 0.5), (int)floor((sy + 0.5) * z / H + 0.5), z};
+      key[i][k] = rtps(v[i][k]);
+    }
+    CHECK(key[i][0] == key[0][0], "%s: point %d's pixel", what, i);
+  }
+  for (i = 0; i < 6; i++) {
+    draw("EnvDraw", key[i], 3, a);
+    on_pixel(what, before + i, &a[0]);
+    CHECK(found ? fabs(a[0].w - v[i][0].z) < 0.02 * v[i][0].z : a[0].w == 1 && a[1].w == 1,
+          "%s %d, point %d: depth %.0f, want %d", what, before, i, a[0].w, found ? v[i][0].z : 1);
+  }
+  frame_end();
+}
+
 static uint32_t slot(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - BITS); }
 
 /* points that take the PROBE slots from key's on, one each; not the grid's
@@ -277,6 +311,20 @@ int main(void) {
     log_two(100, 300);
     log_two(100, LOG + 300);
     log_two(LOG + 20, LOG + 300);
+    many_points("many points, early", 0, 1);
+    for (i = LOG - 1530; i <= LOG + 20; i += 31)
+      many_points("many points, the log's end", i, 1);
+    many_points("many points, the last places", LOG + XLOG - 1518, 1);
+    many_points("many points, one without a place", LOG + XLOG - 1517, 0);
+    many_points("many points, the frame after", 0, 1);
+    if (!mu) { /* no memory for the places past the log: what is in it is found, nothing guessed */
+      g_vh_test_mutant = 30;
+      log_full("no memory, in the log", 4000, 1);
+      log_full("no memory, past it", LOG + 100, 0);
+      many_points("many points, no memory", 0, 1);
+      many_points("many points, no memory, a full log", LOG, 0);
+      g_vh_test_mutant = 0;
+    }
     for (i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
       overflow(names[i]);
   }

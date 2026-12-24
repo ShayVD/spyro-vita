@@ -146,10 +146,11 @@ foreach(m 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26)
   spyro_mutant_test(vcache_hand_mutant${m} "test_vcache_hand: FAILED")
 endforeach()
 
-# #378, #379: the table out of room: a corner the grid moved in a frame whose
-# order log is full, and a vertex whose record's probe found no free slot. The
-# mutants: 27 the order read to the log's end only; 28 the overflow read for
-# SkyDraw's polygons only.
+# #378, #379: the table out of room: a corner the grid moved, and one on a pixel
+# with many points, in a frame whose order log is full; and a vertex whose
+# record's probe found no free slot. The mutants: 27 the order read to the log's
+# end only; 28 the overflow read for SkyDraw's polygons only; 29 resolve gives
+# up on any full log.
 add_executable(test_vcache_full test_vcache_full.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
@@ -160,7 +161,7 @@ target_compile_definitions(test_vcache_full PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_full PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_full PRIVATE -m32 -no-pie)
 add_test(NAME vcache_full COMMAND test_vcache_full)
-foreach(m 27 28)
+foreach(m 27 28 29)
   add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
   set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT VC_FULL_MUTANT=${m})
   spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")
