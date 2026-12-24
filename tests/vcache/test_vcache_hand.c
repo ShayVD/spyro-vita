@@ -4,9 +4,10 @@
  * psx_vcache_poly on one thread.
  *
  * #376's draws of many models too, as moby_hand.c lays them, and #329's
- * shadows and glows, as shadows_hand.c and particles_hand.c do.
+ * shadows and glows, as shadows_hand.c and particles_hand.c do, and #380's lit
+ * mobys (moby_hand.c's LitMoby).
  *
- * VC_HAND_MUTANT=7..23 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * VC_HAND_MUTANT=7..26 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -489,8 +490,7 @@ int main(void) {
     Rec r[7];
     VcHand *s;
     psx_vcache_ot_done();
-    psx_vcache_set_handover(4);
-    CHECK(g_vc_handover == 3 && g_pres_vc_handover == 3, "handover=4 is mode %d", g_vc_handover);
+    psx_vcache_set_handover(3);
     s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &first);
     CHECK(s && psx_vc_hand_model(s, wp + VC_HAND_HEAD, 8, 0, 7 * (11 + VC_HAND_NAMES), &first), "no set for a shadow");
     if (s) {
@@ -562,6 +562,92 @@ int main(void) {
       }
     }
     psx_vcache_set_handover(1);
+  }
+  { /* #380: lit mobys: a draw of two models, the second a HUD model with a screen offset of its own */
+    static const int off[2][2] = {{OFX, OFY}, {OFX - 90, OFY + 35}};
+    static const int at[3] = {0, 2, 3};
+    const uint32_t walked = st->walked;
+    uint32_t *wp = s_pool[0], first = 0;
+    Rec r[2];
+    VcHand *s;
+    psx_vcache_ot_done();
+    psx_vcache_set_handover(5);
+    CHECK(g_vc_handover == 4 && g_pres_vc_handover == 4, "handover=5 is mode %d", g_vc_handover);
+    s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &first);
+    CHECK(s != NULL, "no set for the lit mobys");
+    if (s) {
+      wp += VC_HAND_HEAD;
+      for (k = 0; k < 2; k++) {
+        NgteProj pr = proj();
+        pr.ofx = off[k][0] << 16, pr.ofy = off[k][1] << 16;
+        ngte_proj_regen(&pr);
+        CHECK(psx_vc_hand_model(s, wp, 8, 0, 11 + VC_HAND_NAMES, &first), "no room for lit moby %d", k);
+        psx_vc_hand_proj(s, pr.ofx, pr.ofy, pr.h);
+        r[k].rec = wp + VC_HAND_NAMES;
+        r[k].rec[0] = 0xFFFFFFFFu, r[k].rec[1] = 6;
+        for (i = 0; i < 8; i++) {
+          const NgteRtp t = rtp(&pr, v[i], 0);
+          int j;
+          psx_vc_hand_vert(s, first + (uint32_t)i, t.m1, t.m2, t.m3, t.sz3, t.flag, t.sxy, NULL);
+          for (j = 0; j < 3; j++)
+            if (at[j] == i) {
+              r[k].rec[3 + 3 * j] = t.sxy;
+              r[k].xy[j] = (short *)&r[k].rec[3 + 3 * j];
+            }
+        }
+        psx_vc_hand_name(s, wp, first, first + 2, first + 3, first);
+        wp = r[k].rec + 11;
+      }
+      psx_vc_hand_end(s, wp, 16);
+      for (k = 0; k < 2; k++) {
+        walk(&r[k], 3, a);
+        for (i = 0; i < 3; i++) {
+          const int *const q = v[at[i]];
+          CHECK(fabs(a[i].x - (off[k][0] + (double)q[0] * H / q[2])) < 0.003 &&
+                    fabs(a[i].y - (off[k][1] + (double)q[1] * H / q[2])) < 0.003 && fabs(a[i].w - q[2]) < 0.01,
+                "lit moby %d: corner %d at %.3f %.3f depth %.1f", k, i, a[i].x, a[i].y, a[i].w);
+        }
+      }
+      CHECK(st->walked == walked + 2, "%u of the lit mobys' 2 answered", st->walked - walked);
+      for (k = 3; k < 5; k++) { /* a record whose set a later list wrote over: theirs from mode 4 on */
+        const uint32_t stale = st->stale;
+        psx_vcache_set_handover(k);
+        psx_vcache_ot_done();
+        psx_vc_ctx("LitDraw", 0, 0, (uintptr_t)s_pool[0], (uintptr_t)wp, 0);
+        s_pool[0][1] ^= 1;
+        walk(&r[0], 3, a);
+        s_pool[0][1] ^= 1;
+        CHECK(st->stale == stale + (k == 4), "mode %d: a lit moby's record without its set: %u counted", k,
+              st->stale - stale);
+      }
+    }
+    psx_vcache_set_handover(1);
+  }
+  for (k = 0; k < 6; k++) { /* a lit quad dropped whole: a half without area is pinned if it faces the camera */
+    /* k 0 to 2: the first half's corners 0 and 1 share a pixel; 3 to 5: the second's, 1 and 3; it faces the
+     * camera, away, and, last, m or m2 says that it has an area */
+    const int half = k / 3, away = k % 3 == 1, area = k % 3 == 2, p0 = half ? 1 : 0, p1 = half ? 3 : 1;
+    const uint32_t p = 100 | 50u << 16, q = 90 | 20u << 16;
+    const float x = away ? -0.4f : 0.4f;
+    uint32_t first, id[4], xy[4] = {110 | 90u << 16, 0, q, 120 | 95u << 16};
+    VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 4, 0, 16, &first);
+    if (!s) {
+      CHECK(0, "no set for the dropped quad");
+      break;
+    }
+    for (i = 0; i < 4; i++) {
+      id[i] = first + (uint32_t)i;
+      s->v[id[i]] = (VCacheVert){0.1f, 0.2f, 900};
+    }
+    xy[p0] = xy[p1] = p;
+    s->v[id[p0]].dx = x, s->v[id[p1]].dx = -x; /* faces with p1 left of p0: the third corner is above them */
+    psx_vc_hand_drop(s, id, xy, half || area ? -5 : 0, half && !area ? 0 : 5);
+    for (i = 0; i < 4; i++) {
+      const int pinned = k % 3 == 0 && (i == p0 || i == p1);
+      CHECK((s->v[id[i]].dx == 0 && s->v[id[i]].dy == 0) == pinned, "dropped quad %d: corner %d at %g %g", k, i,
+            s->v[id[i]].dx, s->v[id[i]].dy);
+    }
+    psx_vc_hand_end(s, s_pool[0] + 40, 0);
   }
   { /* a pool written past its last record's start has no room */
     const size_t bytes = 1024 * 4;

@@ -7227,7 +7227,7 @@ static __attribute__((noinline)) void poly_noted(int pres, GrVertex *vertex, sho
 static VcHand s_hands[VC_HAND_SETS], s_pres_hand;
 VcHandStats g_vc_hand_stats[2];
 int g_vc_handover, g_pres_vc_handover, g_vc_hand_pins = 1;
-void psx_vcache_set_handover(int mode) { g_vc_handover = g_pres_vc_handover = mode < 0 ? 0 : mode > 3 ? 3 : mode; }
+void psx_vcache_set_handover(int mode) { g_vc_handover = g_pres_vc_handover = mode < 0 ? 0 : mode > 4 ? 4 : mode; }
 _Static_assert(VC_HAND_VERTS <= 1 << 14, "a name is 14 bits");
 #ifdef VH_TEST
 static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in only) */
@@ -7344,7 +7344,8 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
     const int cx = cx_find(cur ? s_rec[pres].tab : s_rtab, cur ? s_rec[pres].gen : s_rgen, xy[0]);
     if (cx == VCX_SPYRO || (g_vc_handover >= 2 && (cx == VCX_MOBY || cx == VCX_SPEC) && !VH_MUTANT(17)) ||
         (g_vc_handover >= 3 && !VH_MUTANT(22) &&
-         (cx == VCX_SPYRO_SHADOW || cx == VCX_MOBY_SHADOWS || cx == VCX_GLOWS || cx == VCX_RING)))
+         (cx == VCX_SPYRO_SHADOW || cx == VCX_MOBY_SHADOWS || cx == VCX_GLOWS || cx == VCX_RING)) ||
+        (g_vc_handover >= 4 && !VH_MUTANT(24) && cx == VCX_LIT))
       st->stale++;
     return 0;
   }
@@ -7912,7 +7913,7 @@ void psx_vcache_enable(int mode) {
     if (f && f[0] >= '0' && f[0] <= '7')
       psx_vcache_set_fast_record(f[0] - '0');
   }
-  { /* #375, #376, #329: VC_HANDOVER=0 to 3, handover= (host builds) */
+  { /* #375, #376, #329, #380: VC_HANDOVER=0 to 4, handover= (host builds) */
     const char *const o = getenv("VC_HANDOVER");
     if (o && *o)
       psx_vcache_set_handover(atoi(o));

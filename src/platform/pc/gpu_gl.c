@@ -1771,7 +1771,8 @@ void pc_gpu_report(int vblank) {
   unsigned n = s_st.pictures ? s_st.pictures : 1;
   if (g_vc_handover)
     host_log("gpu %d: handover: %u and %u (in-between) of Spyro's%s polygons answered from their own corners (#375)", vblank,
-             g_vc_hand_stats[0].walked, g_vc_hand_stats[1].walked, g_vc_handover > 2   ? " and the mobys', shadows' and glows'"
+             g_vc_hand_stats[0].walked, g_vc_hand_stats[1].walked, g_vc_handover > 3   ? " and the mobys', lit mobys', shadows' and glows'"
+             : g_vc_handover > 2 ? " and the mobys', shadows' and glows'"
              : g_vc_handover > 1 ? " and the mobys'"
                                  : "");
   host_log("gpu %d: %u draws, %u triangles, %u pictures (%u of the display; %llu us each on the "

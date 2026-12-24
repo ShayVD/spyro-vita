@@ -408,7 +408,9 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
  * (psx_vc_hand_model). One without room is recorded in the table, its records
  * with names that never fit (psx_vc_hand_unnamed), and counted. The moby
  * shadows and the glows (handover=3) are such draws, a shadow or a glow a
- * model; Spyro's shadow and the dragon ring are whole ones. */
+ * model, and the lit mobys (handover=4, #380), each with the projection of its
+ * own (a HUD model's screen offset); Spyro's shadow and the dragon ring are
+ * whole ones. */
 enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2 };
 #define VC_HAND_MAGIC 0x37505950u
 #define VC_HAND_AT(lo) ((lo) / 4 ^ 0x5AA5A5u) /* the second word, for a draw at byte lo */
@@ -440,7 +442,7 @@ typedef struct {
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
 extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too, 3 the
-                                  shadows', the glows' and the dragon ring's too) */
+                                  shadows', the glows' and the dragon ring's too, 4 the lit mobys' too) */
 extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int mode); /* before the cache records */
 extern int g_vc_hand_pins; /* 1; 0 only to measure what the pins cost: none looked at (cracks) */
@@ -467,7 +469,11 @@ void pres_vc_hand_end(VcHand *s, const void *to, unsigned made);
 #define VC_HAND_SAT (1u << 24 | 1u << 23 | 1u << 18 | 1u << 17 | 1u << 14 | 1u << 13)
 #define VC_HAND_LOST 0x7E000000u
 
+/* the projection of the vertices that follow: a draw's, or a model's of its
+ * own (#380: a HUD model has a screen offset of its own) */
 static inline void psx_vc_hand_proj(VcHand *s, int ofx, int ofy, int h) {
+  if (VC_HAND_MUTANT(25) && s->models > 1)
+    return;
   s->ox = (float)ofx * (1.0f / 65536), s->oy = (float)ofy * (1.0f / 65536), s->h = (float)h;
 }
 
@@ -637,6 +643,19 @@ static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c
   p->dx = p->dy = q->dx = q->dy = 0;
   if (line || last == at)
     r->dx = r->dy = 0;
+}
+
+/* #380: a quad (entries id under pixels xy, in the primitive's order) that the
+ * renderer dropped whole; m and m2: its NCLIPs (0 1 2) and (3 1 2). The first
+ * half faces the camera with m above 0, the second with m2 below 0, so a half
+ * without area is pinned in the order (0 1 2) or (1 3 2). A triangle: m2 not 0. */
+static inline void psx_vc_hand_drop(VcHand *s, const uint32_t *id, const uint32_t *xy, int m, int m2) {
+  if (m == 0)
+    psx_vc_hand_pin(s, id[0], id[1], id[2], xy[0], xy[1], xy[2], 0);
+  if (m2 == 0 && VC_HAND_MUTANT(26))
+    psx_vc_hand_pin(s, id[3], id[1], id[2], xy[3], xy[1], xy[2], 0);
+  else if (m2 == 0)
+    psx_vc_hand_pin(s, id[1], id[3], id[2], xy[1], xy[3], xy[2], 0);
 }
 
 /* The names of a record's corners, in the primitive's order (d: 0 for a
