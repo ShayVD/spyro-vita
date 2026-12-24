@@ -422,6 +422,14 @@ static void soft_vert(const TerrainVsOut *o, int flat, SoftVert *v) {
   v->at[7] = o->uv[1] * iw;
 }
 
+/* A texel of the near textures' atlas, from the PS1's VRAM (psx_terrain.h) */
+static uint16_t near_texel(int u, int v) {
+  const TerrainPlace *const o = &g_terrain_places[(v >> 6 & 7) * 8 + (u >> 6 & 7)];
+  const TerrainTile t = terrain_tile(o->b.rec[(v >> 5 & 1) * 2 + (u >> 5 & 1)]);
+  return texel(t.fmt, t.px, t.py, t.cx, t.cy, (t.u + (u & 31)) & 0xFF, (t.v + (v & 31)) & 0xFF);
+}
+static const TerrainTile k_near; /* soft_tri's texture: that atlas */
+
 /* t: its texture, or NULL. The pixel is sampled at its corner and a face's
  * right and bottom edges aren't drawn, as raster_tri's. */
 static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, const TerrainTile *t, int two_sided) {
@@ -469,8 +477,9 @@ static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, co
       w = 1.0f / (w0 * v[0]->iw + w1 * v[1]->iw + w2 * v[2]->iw);
 #define AT(k) ((w0 * v[0]->at[k] + w1 * v[1]->at[k] + w2 * v[2]->at[k]) * w)
       if (t) {
-        const uint16_t c = texel(t->fmt, t->px, t->py, t->cx, t->cy, (t->u + (int)(AT(6) + 0.002f)) & 0xFF,
-                                 (t->v + (int)(AT(7) + 0.002f)) & 0xFF);
+        const int tu = (int)(AT(6) + 0.002f), tv = (int)(AT(7) + 0.002f);
+        const uint16_t c = t == &k_near ? near_texel(tu, tv)
+                                        : texel(t->fmt, t->px, t->py, t->cx, t->cy, (t->u + tu) & 0xFF, (t->v + tv) & 0xFF);
         for (k = 0; k < 3; k++)
           out[k] = (int)((float)((c >> (5 * k) & 31) << 3) * AT(k) + AT(3 + k));
       } else {
@@ -488,8 +497,36 @@ static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, co
 
 void gpu_soft_depth(int on) { s_depth_on = on && s_depth; }
 
-static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_CLASSES],
-                        uint32_t top[2][TERRAIN_CLASSES]) {
+/* The triangle's part in front of the eye, as a GPU cuts it: at least this far
+ * away. Into o, 0, 3 or 4 corners */
+#define SOFT_NEAR 1.0f
+static int soft_clip(const TerrainVsOut v[3], TerrainVsOut o[4]) {
+  int k, a, n = 0;
+  for (k = 0; k < 3; k++) {
+    const TerrainVsOut *const p = &v[k], *const q = &v[(k + 1) % 3];
+    const int in = p->pos[3] >= SOFT_NEAR;
+    if (in)
+      o[n++] = *p;
+    if (in != (q->pos[3] >= SOFT_NEAR)) {
+      const float t = (SOFT_NEAR - p->pos[3]) / (q->pos[3] - p->pos[3]);
+      TerrainVsOut *const m = &o[n++];
+#define MIX(f, count)                                                          \
+  for (a = 0; a < count; a++)                                                  \
+    m->f[a] = p->f[a] + (q->f[a] - p->f[a]) * t
+      *m = *p;
+      MIX(pos, 4);
+      MIX(a, 3);
+      MIX(b, 3);
+      MIX(rgb, 3);
+      MIX(uv, 2);
+#undef MIX
+    }
+  }
+  return n;
+}
+
+static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAWS],
+                        uint32_t top[2][TERRAIN_DRAWS]) {
   static uint16_t *idx;
   static uint32_t cap;
   const TerrainLevelMesh *const l = p->mesh;
@@ -498,49 +535,54 @@ static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_CLAS
   int d, y;
   if (!s_depth && !(s_depth = malloc(VW * VH * sizeof *s_depth)))
     return 0;
-  if (cap < l->n.indices) {
-    uint16_t *const n = realloc(idx, l->n.indices * sizeof *n);
+  if (cap < TERRAIN_INDICES(l)) {
+    uint16_t *const n = realloc(idx, TERRAIN_INDICES(l) * sizeof *n);
     if (!n)
       return 0;
-    idx = n, cap = l->n.indices;
+    idx = n, cap = TERRAIN_INDICES(l);
   }
-  if (!terrain_indices(p, idx, cap, cls, top))
+  if (!terrain_indices(p, idx, cap, cls, top)) {
+    __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
     return 0;
+  }
   for (y = s_clip_y0; y <= s_clip_y1; y++)
     memset(s_depth + y * VW, 0, VW * sizeof *s_depth);
   s_depth_on = 1;
   /* clip x = VRAM x / 65536, y the same way down */
   terrain_views(p, -(float)s_ofs_x, -(float)s_ofs_y, 65536.0f, -65536.0f, &hp, &lp);
-  for (d = 0; d < 2 * TERRAIN_CLASSES; d++)
-    for (i = 0; i < cls[d / TERRAIN_CLASSES][d % TERRAIN_CLASSES].count; i += 3) {
-      const int moved = d / TERRAIN_CLASSES, k = d % TERRAIN_CLASSES;
+  for (d = 0; d < 2 * TERRAIN_DRAWS; d++)
+    for (i = 0; i < cls[d / TERRAIN_DRAWS][d % TERRAIN_DRAWS].count; i += 3) {
+      const int moved = d / TERRAIN_DRAWS, k = d % TERRAIN_DRAWS;
       const uint16_t *const t = idx + cls[moved][k].first + i;
-      const int flat = k >= TERRAIN_HP_FLAT, sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
-      TerrainVsOut o;
-      SoftVert v[3];
+      const int flat = k >= TERRAIN_HP_FLAT && k != TERRAIN_HP_NEAR, sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
+      TerrainVsOut o[3], in[4];
+      SoftVert v[4];
       TerrainTile tile;
-      int n;
+      int n, corners;
       for (n = 0; n < 3; n++) {
         if (TERRAIN_CLASS_IS_LP(k))
-          terrain_vs_lp(&lp, &terrain_lp(p, moved)[t[n]], &o);
+          terrain_vs_lp(&lp, &terrain_lp(p, moved)[t[n]], &o[n]);
         else
-          terrain_vs_hp(&hp, &terrain_hp(p, moved)[t[n]], &o);
-        if (o.keep != 1.0f || o.pos[3] < 1.0f)
+          terrain_vs_hp(&hp, &terrain_hp(p, moved)[t[n]], &o[n]);
+        if (o[n].keep != 1.0f)
           break;
-        soft_vert(&o, flat, &v[n]);
       }
       if (n < 3)
         continue;
-      if (!flat)
+      corners = soft_clip(o, in);
+      for (n = 0; n < corners; n++)
+        soft_vert(&in[n], flat, &v[n]);
+      if (!flat && k != TERRAIN_HP_NEAR)
         tile = terrain_tile(p->tex[terrain_hp(p, moved)[t[0]].tile]);
-      soft_tri(&v[0], &v[1], &v[2], flat ? NULL : &tile, sides);
+      for (n = 2; n < corners; n++)
+        soft_tri(&v[0], &v[n - 1], &v[n], flat ? NULL : k == TERRAIN_HP_NEAR ? &k_near : &tile, sides);
     }
   return 1;
 }
 
 void gpu_soft_terrain(const TerrainPacket *p) {
-  TerrainRange cls[2][TERRAIN_CLASSES];
-  uint32_t top[2][TERRAIN_CLASSES];
+  TerrainRange cls[2][TERRAIN_DRAWS];
+  uint32_t top[2][TERRAIN_DRAWS];
   (void)soft_terrain(p, cls, top);
 }
 
@@ -549,8 +591,8 @@ void gpu_soft_terrain(const TerrainPacket *p) {
 static void draw_terrain(const GrVertex *v) {
   static uint32_t serial, lists;
   TerrainPacket *const p = terrain_packet(PSX_TERRAIN_ID(v));
-  TerrainRange cls[2][TERRAIN_CLASSES];
-  uint32_t top[2][TERRAIN_CLASSES];
+  TerrainRange cls[2][TERRAIN_DRAWS];
+  uint32_t top[2][TERRAIN_DRAWS];
   if (!p) {
     __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
     return;

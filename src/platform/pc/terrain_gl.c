@@ -36,7 +36,7 @@ typedef struct {
   GLint u[5];
 } Prog;
 static Prog s_prog[PROGS];
-static GLuint s_vao[2], s_vbo[2], s_ibo, s_atlas; /* 0 HP, 1 LP */
+static GLuint s_vao[2], s_vbo[2], s_ibo, s_atlas, s_near; /* 0 HP, 1 LP; s_near: the near textures' (#359) */
 static GLuint s_pool_vao[TERRAIN_POOLS][2], s_pool_vbo[TERRAIN_POOLS][2];
 static uint32_t s_serial; /* the mesh in the buffers */
 static int s_failed;
@@ -127,6 +127,8 @@ static void layout(GLuint vao, int lp) {
     attrib(TERRAIN_A_CENTRE, 3, GL_SHORT, 0, LP(centre));
     attrib(TERRAIN_A_NEAR, 4, GL_UNSIGNED_BYTE, 1, LP(c));
     attrib(TERRAIN_A_TILE, 2, GL_UNSIGNED_BYTE, 0, LP(near_bias));
+    attrib(TERRAIN_A_FAR, 3, GL_SHORT, 0, LP(other[0]));
+    attrib(TERRAIN_A_UV, 3, GL_SHORT, 0, LP(other[1]));
 #undef LP
   }
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_ibo);
@@ -140,13 +142,17 @@ static int once(void) {
   glGenVertexArrays(2, s_vao);
   glGenBuffers(1, &s_ibo);
   glGenTextures(1, &s_atlas);
+  glGenTextures(1, &s_near);
   glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, s_atlas);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, TERRAIN_ATLAS_W, TERRAIN_ATLAS_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  for (k = 0; k < 2; k++) {
+    glBindTexture(GL_TEXTURE_2D, k ? s_near : s_atlas);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, k ? TERRAIN_NEAR_W : TERRAIN_ATLAS_W, k ? TERRAIN_NEAR_H : TERRAIN_ATLAS_H, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  }
   glActiveTexture(GL_TEXTURE0);
   for (k = 0; k < 2 * TERRAIN_POOLS; k++) {
     const int lp = k & 1;
@@ -176,7 +182,7 @@ static int upload(TerrainLevelMesh *l) {
   layout(s_vao[1], 1);
   terrain_tiles_new(&s_tiles, l);
   g_terrain_stats.uploads++;
-  return room && glGetError() == GL_NO_ERROR && l->n.indices <= sizeof s_idx / sizeof *s_idx;
+  return room && glGetError() == GL_NO_ERROR && TERRAIN_INDICES(l) <= sizeof s_idx / sizeof *s_idx;
 }
 
 /* What went into pool k's copy, into its buffer. GL keeps the order: a draw
@@ -190,13 +196,26 @@ static void pool_wrote(int k, int lp, uint32_t first, uint32_t n) {
 }
 static const TerrainPoolOps k_pool_ops = {pool_wrote, NULL};
 
-void terrain_gl_vram(int x, int y, int w, int h) { terrain_tiles_vram(&s_tiles, x, y, w, h); }
+void terrain_gl_vram(int x, int y, int w, int h) {
+  terrain_tiles_vram(&s_tiles, x, y, w, h);
+  terrain_places_vram(x, y, w, h);
+}
 
 static void tiles(const TerrainPacket *p, const uint16_t *vram) {
   TerrainStats *const st = terrain_stats_of(p);
-  uint8_t px[32 * 32 * 4];
+  uint8_t px[32 * 32 * 4], big[64 * 64 * 4];
   uint32_t k;
   glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, s_near);
+  for (k = 0; k < TERRAIN_PLACES; k++)
+    if (g_terrain_places[k].dirty) {
+      glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+      terrain_place_decode((int)k, vram, big, 64 * 4);
+      glTexSubImage2D(GL_TEXTURE_2D, 0, (GLint)(k % 8) * 64, (GLint)(k / 8) * 64, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, big);
+      g_terrain_places[k].dirty = 0;
+      st->tiles++;
+      st->tile_bytes += sizeof big;
+    }
   glBindTexture(GL_TEXTURE_2D, s_atlas);
   if (!terrain_tiles_packet(&s_tiles, p))
     return;
@@ -333,16 +352,20 @@ int terrain_gl_take(TerrainPacket *p, uint32_t swaps) {
 }
 
 int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float hh, const uint16_t *vram) {
-  TerrainRange cls[2][TERRAIN_CLASSES];
-  uint32_t top[2][TERRAIN_CLASSES], total;
+  TerrainRange cls[2][TERRAIN_DRAWS];
+  uint32_t top[2][TERRAIN_DRAWS], total;
   TerrainView v[2];
   int d;
   if (s_failed || p->serial != s_serial)
     return 0;
   tiles(p, vram);
   terrain_stats_of(p)->packets++;
-  if (!(p->nhp + p->nlp) || !terrain_indices(p, s_idx, sizeof s_idx / sizeof *s_idx, cls, top))
+  if (!(p->nhp + p->nlp))
     goto done;
+  if (!terrain_indices(p, s_idx, sizeof s_idx / sizeof *s_idx, cls, top)) { /* never (test_terrain's check_room): no terrain */
+    __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
+    goto done;
+  }
   terrain_views(p, cx, cy, hw, hh, &v[0], &v[1]);
   {
     static uint32_t checked;
@@ -352,19 +375,23 @@ int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float 
     checked = s_serial;
   }
   glBindVertexArray(s_vao[0]);
-  total = cls[1][TERRAIN_CLASSES - 1].first + cls[1][TERRAIN_CLASSES - 1].count;
+  total = cls[1][TERRAIN_DRAWS - 1].first + cls[1][TERRAIN_DRAWS - 1].count;
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_ibo);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)total * 2, s_idx, GL_STREAM_DRAW);
   glDisable(GL_BLEND);
   p_glFrontFace(hh < 0 ? GL_CCW : GL_CW); /* (a picture whose first row is the bottom one) */
   p_glCullFace(GL_BACK);
-  for (d = 0; d < 2 * TERRAIN_CLASSES; d++) {
-    const int moved = d / TERRAIN_CLASSES, k = d % TERRAIN_CLASSES, lp = TERRAIN_CLASS_IS_LP(k);
+  for (d = 0; d < 2 * TERRAIN_DRAWS; d++) {
+    const int moved = d / TERRAIN_DRAWS, k = d % TERRAIN_DRAWS, near = k == TERRAIN_HP_NEAR, lp = TERRAIN_CLASS_IS_LP(k);
     const int two_sided = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
     const TerrainRange r = cls[moved][k];
     if (!r.count)
       continue;
-    use(&s_prog[lp ? P_LP : k >= TERRAIN_HP_FLAT ? P_HP_FLAT : P_HP], &v[lp], lp);
+    if (near) { /* (the last draw) */
+      glBindTexture(GL_TEXTURE_2D, s_near);
+      v[0].tex_v = 1.0f / TERRAIN_NEAR_H;
+    }
+    use(&s_prog[lp ? P_LP : !near && k >= TERRAIN_HP_FLAT ? P_HP_FLAT : P_HP], &v[lp], lp);
     glBindVertexArray(moved ? s_pool_vao[p->pool][lp] : s_vao[lp]);
     (two_sided ? pc_glDisable : pc_glEnable)(GL_CULL_FACE);
     p_glDrawElements(GL_TRIANGLES, (GLsizei)r.count, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)(r.first * 2));

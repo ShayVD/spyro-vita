@@ -221,6 +221,7 @@ static void terrain(void) {
   memcpy(&lv.sectors, &g_Environment.m_SectorPointer, 4);
   lv.count = (uint32_t)g_Environment.m_SectorCount;
   lv.tiles = (uint32_t)g_Environment.m_TextureCount;
+  memcpy(&lv.hq, &g_Environment.m_HQTexturePointer, 4);
   {
     uint32_t textures;
     memcpy(&textures, &g_Environment.m_LQTexturePointer, 4);
