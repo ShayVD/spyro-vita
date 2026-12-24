@@ -556,7 +556,7 @@ static void fog_scan(void) {
 static u32 s_fill; /* this draw's marks, 0 none */
 
 const TerrainFill *port_terrain_fill(void) {
-  if (g_lod_k <= LOD_ONE || !s_fill)
+  if ((MUTANT(12) ? s_mk : g_lod_k) <= LOD_ONE || !s_fill)
     return NULL;
   return (const TerrainFill *)(g_psx_arena_base + (uintptr_t)((intptr_t)(s32)(s_fill << 4) >> 4 << 6));
 }
@@ -681,7 +681,7 @@ void port_lod_draw_begin(int shown) {
   s_fill = 0;
 #ifndef RENDER_PRES
   if (!level_loading() && (!s_fog || g_lod.fog_rule_off))
-    fill_build(s_k > LOD_ONE || (s_tk > LOD_ONE && !MUTANT(12))); /* the fill rule (#354) */
+    fill_build(s_k > LOD_ONE || (s_tk > LOD_ONE && !MUTANT(13))); /* the fill rule (#354) */
 #endif
   g_lod_k = s_k;
   s_tnow = s_tk;

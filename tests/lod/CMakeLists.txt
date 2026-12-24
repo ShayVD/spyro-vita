@@ -109,8 +109,8 @@ set_tests_properties(lod_gpu_levels PROPERTIES SKIP_RETURN_CODE 77)
 # level, 3 the mobys grow with the GPU full, 4 the terrain comes back with the
 # mobys, not after them, 5 never for the budget, 6 nor for the vertices, 7 nor
 # at once for a full buffer, 8 by halves, 9 the budget never under 48 KB,
-# 10 no distance of its own, 11 at once to 2x where logic is at 30 Hz, 12 no
-# fill rule for it
+# 10 no distance of its own, 11 at once to 2x where logic is at 30 Hz, 12 the
+# fill rule at the mobys' distance, 13 its marks a few sectors a draw
 foreach(m 1 2 3 4 5 6 7 8 9 10 11)
   add_test(NAME lod_gpu_limits_mutant${m} COMMAND test_lod_gpu limits -m ${m})
 endforeach()
@@ -125,13 +125,14 @@ spyro_mutant_test(lod_gpu_limits_mutant8 "FAIL: steps: down.*limits: [0-9]+ chec
 spyro_mutant_test(lod_gpu_limits_mutant9 "FAIL: late: x.*limits: [0-9]+ checks, [1-9]")
 spyro_mutant_test(lod_gpu_limits_mutant10 "FAIL: own: the terrain stops.*limits: [0-9]+ checks, [1-9]")
 spyro_mutant_test(lod_gpu_limits_mutant11 "FAIL: pause: .*limits: [0-9]+ checks, [1-9]")
-foreach(m 1 2 12)
+foreach(m 1 2 12 13)
   add_test(NAME lod_gpu_levels_mutant${m} COMMAND test_lod_gpu levels "${FILL_WAD}" -m ${m})
   set_tests_properties(lod_gpu_levels_mutant${m} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 spyro_mutant_test(lod_gpu_levels_mutant1 "FAIL: level [0-9]+: stopped: .*levels: [0-9]+ checks, [1-9]")
 spyro_mutant_test(lod_gpu_levels_mutant2 "FAIL: level [0-9]+: a fog level.*levels: [0-9]+ checks, [1-9]")
 spyro_mutant_test(lod_gpu_levels_mutant12 "FAIL: level [0-9]+: all back: .*levels: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_levels_mutant13 "FAIL: level [0-9]+: fill: no marks.*levels: [0-9]+ checks, [1-9]")
 if(NOT TARGET spyro OR NOT EXISTS "${CMAKE_SOURCE_DIR}/disc/files/manifest.json")
   return()
 endif()

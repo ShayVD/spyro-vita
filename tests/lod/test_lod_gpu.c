@@ -26,6 +26,7 @@
 #include "psx_arena.h"
 #include "psx_mem.h"
 #include "psx_terrain.h"
+#include "terrain_fill.h"
 #include "tick60.h"
 #include "../terrain/wad.h"
 
@@ -37,6 +38,7 @@ extern int g_pres_lod_k;
 void pres_lod_state_set(const unsigned char *p);
 #undef port_lod_terrain_begin
 void pres_lod_terrain_begin(int gpu);
+const TerrainFill *pres_terrain_fill(void);
 
 extern char g_Camera[], g_Environment[], D_8006FCF4[];
 extern int g_terrain_gpu, g_native_draw, g_fast_render, g_LevelId, g_LoadStage, g_Gamestate, g_DemoMode;
@@ -360,7 +362,11 @@ int test_terrain_claim(TerrainPacket *p, const TerrainLevel *lv, uint32_t at, ui
   return s_gpu == 1 ? TERRAIN_CLAIMED : TERRAIN_CPU;
 }
 void test_terrain_sector_moved(uint32_t s, uint32_t anims) { (void)s, (void)anims; }
-uint32_t test_terrain_frame_end(TerrainPacket *p) { return p->verts = 1000; }
+static const TerrainFill *s_filled; /* the marks the packet got (#354) */
+uint32_t test_terrain_frame_end(TerrainPacket *p) {
+  s_filled = p->fill;
+  return p->verts = 1000;
+}
 
 /* A drawn face: its primitive without the link, and its slot */
 typedef struct {
@@ -439,6 +445,8 @@ static void level(FILE *f, int li, int cameras) {
   TerrainCounts n;
   uint8_t *data;
   u32 *table, i;
+  static unsigned char state[LOD_STATE_MAX];
+  const TerrainFill *marks;
   unsigned semi = 0;
   int c, a;
   if (!wad_level(f, li, &l) || l.size > AT_PRIMS - AT_LEVEL) {
@@ -485,7 +493,14 @@ static void level(FILE *f, int li, int cameras) {
   port_lod_draw_begin(1);
   port_lod_terrain_begin(1);
   a = g_lod_k > LOD_ONE;
+  marks = port_terrain_fill();
+  assert(port_lod_state_size() <= sizeof state);
+  port_lod_state_get(state);
   port_lod_terrain_end(0, 0);
+  CHECK(!!marks == a, "level %d: fill: %s marks in the terrain's first draw past 1x", id, marks ? "" : "no");
+  CHECK(!a || !port_terrain_fill(), "level %d: fill: marks for the mobys' 1x", id);
+  pres_lod_state_set(state); /* the presenter's frame, handed the state in the middle of a draw */
+  CHECK(pres_terrain_fill() == marks, "level %d: fill: other marks in the presenter's frame", id);
   if (id == 40 || id == 42 || id == 54)
     CHECK(!a, "level %d: a fog level past 1x", id);
   for (c = 0; a && c < cameras; c++) {
@@ -531,6 +546,7 @@ static void level(FILE *f, int li, int cameras) {
     semi_only(&s_a);
     lod_test_set(LOD_ONE, 4 * LOD_ONE);
     world(&s_b, 1, MOBYS);
+    CHECK(s_filled == marks, "level %d: fill: the packet has no marks", id);
     CHECK(same(&s_a, &s_b), "level %d: water: %d faces, 4x has %d", id, s_b.n, s_a.n);
     semi += (unsigned)s_b.n;
     s_draws += 6;
