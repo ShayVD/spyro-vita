@@ -1053,3 +1053,4 @@ continue.
 - 2026-12-24T14:10+0100 #376's table and plan in (at most 3,509 vertices and 50 mobys a list; shadows, glows, terrain find a moby's point by accident as far as read); approved with four points: the shadows on H, the cost of the no-area pins, memory, mixed lists.
 - 2026-12-24T15:02+0100 #375: main added 5b584443 (no room in a pool past its limit); its gate is queued for Docker again. #376: code in, mode 2 runs on S, H and the demo with nothing lost; shadows go to their own places; open pixels inside mobys fewer than before; Spyro's drops get the same pin rule.
 - 2026-12-24T15:09+0100 #375 merged (D339, gate PASS 15:09). Running: #376.
+- 2026-12-24T16:11+0100 #376: main read its pin code (ok) and its logs: Vita3K 9 of 9 routes the same with 0, same answers 8 of 8 at 1x and 2x, sweep with 0 passed, sweep with 2 running. Asked which mode bends a wall at S vb 14146 (keep/env-14146.png). brief-329.md is ready for step 4 (#329 with #348).
