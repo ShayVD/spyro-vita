@@ -148,6 +148,7 @@ static unsigned s_ref_recs, s_rec_mark;
 /* tests/lod/test_lod_gpu.c: one deliberate error at a time */
 #ifdef LOD_TEST
 int g_lod_mutant;
+void lod_test_set(int k, int tk);
 #define MUTANT(n) (g_lod_mutant == (n))
 #else
 #define MUTANT(n) 0
@@ -156,9 +157,8 @@ int g_lod_mutant;
 /* The GPU's terrain (terrain_gpu=1, #360, docs/terrain-gpu.md 5f) writes no
  * primitives, so the bytes that hold the mobys back say nothing about it: in
  * a draw whose terrain the GPU has, all of that terrain takes a scale of its
- * own, s_tk, never under the mobys' s_k (limit_terrain). s_tnow is this
- * draw's; s_mk keeps the mobys' while EnvDraw reads the terrain's from
- * g_lod_k. */
+ * own, s_tk (limit_terrain). s_tnow is this draw's; s_mk keeps the mobys'
+ * while EnvDraw reads the terrain's from g_lod_k. */
 enum { ENV_NONE, ENV_CPU, ENV_GPU };
 static int s_tk = LOD_ONE, s_thold, s_tnow = LOD_ONE, s_mk = LOD_ONE;
 static int s_env, s_last_gpu; /* who had this draw's terrain (ENV_*); the GPU had the last one's */
@@ -380,13 +380,17 @@ void port_lod_env_lists(u32 t7) {
     s_st.near_max = n;
 }
 
+#ifdef LOD_TEST
+void lod_test_set(int k, int tk) { s_k = k, s_tk = tk, s_hold = s_thold = 0; }
+#endif
+
 /* ---- around the terrain (env_hand.c EnvDraw, #360) ---- */
 
 void port_lod_terrain_begin(int gpu) {
   s_mk = g_lod_k;
   if (gpu || s_env == ENV_NONE)
     s_env = gpu ? ENV_GPU : ENV_CPU;
-  if ((gpu || MUTANT(1)) && s_tnow > g_lod_k)
+  if ((gpu && !MUTANT(10)) || MUTANT(1))
     g_lod_k = s_tnow;
 }
 
@@ -654,8 +658,8 @@ void port_lod_draw_begin(int shown) {
   }
   if (s_k > scale_top() || s_k < LOD_ONE)
     s_k = s_k < LOD_ONE ? LOD_ONE : scale_top();
-  if (s_tk > scale_top())
-    s_tk = scale_top();
+  if (s_tk > (MUTANT(11) ? scale_top() : g_lod.scale)) /* (to scale_top step by step: limit_terrain) */
+    s_tk = MUTANT(11) ? scale_top() : g_lod.scale;
 #ifndef RENDER_PRES
   /* The demo rule (D224, #236): an attract demo at 16:9 draws its
    * presenter frames at 1x. There the game's own draws are the hidden 4:3
@@ -677,7 +681,7 @@ void port_lod_draw_begin(int shown) {
   s_fill = 0;
 #ifndef RENDER_PRES
   if (!level_loading() && (!s_fog || g_lod.fog_rule_off))
-    fill_build(s_k > LOD_ONE || s_tk > LOD_ONE); /* the fill rule (#354) */
+    fill_build(s_k > LOD_ONE || (s_tk > LOD_ONE && !MUTANT(12))); /* the fill rule (#354) */
 #endif
   g_lod_k = s_k;
   s_tnow = s_tk;
@@ -805,14 +809,15 @@ static void limit(int used, int cap, int work, int budget, int near, int k, unsi
  * are still visited, claimed and compared on the game thread). What holds it:
  *  - the budget, which stands for the game thread's time, and the buffer. The
  *    mobys give way first: only in a draw over either that didn't bring them
- *    nearer (they are at 1x, or let through as no dearer than that) does the
- *    terrain come back. While they are past 1x it may grow in any draw within
+ *    nearer (they are at 1x, or dd_free let them through as no dearer than
+ *    that) does the terrain come back, under the mobys' distance if need be. While they are past 1x it may grow in any draw within
  *    the budget, after that only in one under 7/8 of it;
  *  - the GPU: over g_lod.gpu_verts vertices the mobys come back with it, and
  *    near them nothing grows (gpu_full);
  *  - the near list, which the GPU's sectors pass through as well: limit()'s
  *    own rule.
- * It comes back 1/16 a draw, not by halves, so the land doesn't jump. What
+ * It comes back 1/16 a draw, not by halves, so the land doesn't jump; so too
+ * to scale_top, when 30 Hz logic starts in the same level (a dialogue). What
  * the CPU still draws of it (semi-transparent faces, a sector the packet had
  * no room for) is at the same scale, or water and glass would end before the
  * land around them; if that alone fills the buffer the terrain is at 1x at
@@ -822,6 +827,7 @@ static void limit_terrain(int used, int cap, int work, int budget, int near, int
   const int over = ((budget > 0 && work > budget) || used > cap / 10 * 8) && (s_k >= was || MUTANT(4)) && !MUTANT(5);
   const int least = s_k > LOD_ONE ? budget : budget - budget / 8;
   const int room = (budget <= 0 || work <= least) && (!s_tbytes || used < cap / 100 * 65) && !gpu_full();
+  const int top_over = s_tk > scale_top();
   const int verts_over = s_env == ENV_GPU && s_tverts > g_lod.gpu_verts && !MUTANT(6);
   if (s_env == ENV_NONE)
     return; /* no world in this draw (the pause screen) */
@@ -835,7 +841,7 @@ static void limit_terrain(int used, int cap, int work, int budget, int near, int
     s_tk = LOD_ONE;
     s_thold = 60;
     s_st.gpu_cuts++;
-  } else if (over || verts_over) {
+  } else if (over || verts_over || top_over) {
     s_tk = MUTANT(8) ? LOD_ONE + (s_tk - LOD_ONE) / 2 : s_tk - LOD_ONE / 16;
     s_thold = 30;
     s_st.gpu_cuts++;
@@ -851,14 +857,16 @@ static void limit_terrain(int used, int cap, int work, int budget, int near, int
   } else if (room && s_tk < scale_top() && (s_tk < LOD_TWO || near < NEAR_GROW)) {
     s_tk += LOD_ONE / 32;
   }
-  if (s_tk < s_k || !g_lod.gpu_own)
-    s_tk = s_k;
+  if (s_tk < LOD_ONE)
+    s_tk = LOD_ONE;
+  if (!g_lod.gpu_own)
+    s_tk = s_k; /* tied to the mobys' */
 }
 
 /* With stats and the option off, only measured. */
 void port_lod_draw_end(int shown) {
   int used, cap, k = g_lod_k, on = g_lod.scale > LOD_ONE;
-  const int gpu = s_env == ENV_GPU, tk = gpu && s_tnow > k ? s_tnow : k;
+  const int gpu = s_env == ENV_GPU, tk = gpu ? s_tnow : k;
   g_lod_pass = 0;
   g_lod_k = LOD_ONE;
   g_lod_stats = 0;
