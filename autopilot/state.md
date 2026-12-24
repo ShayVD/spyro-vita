@@ -11,26 +11,22 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 329,
+      "issue": 347,
       "attempt": 1,
-      "agent": "a9643e13134992812",
-      "branch": "fix/329-wobble-fix-spyroshadow-and-dragonring",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-329",
+      "agent": "a99a1ac71c7f7b445",
+      "branch": "fix/347-wobble-fix-name-the-portal-sky-s-points",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-347",
       "files": [
-        "src/game/shadows_hand.c",
-        "src/game/particles_hand.c",
-        "src/game/pete_render_hand.c",
-        "src/platform/common/psx_vcache.h",
+        "src/game/moby_hand.c",
+        "src/game/sky_clip_hand.c",
         "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
         "src/platform/vita/main.c",
         "src/platform/linux32/main.c",
         "src/platform/pc/gpu_gl.c",
-        "tests/vcache/",
-        "docs/translation-log.md",
-        "docs/moby-gpu.md"
+        "tests/vcache/"
       ],
-      "started_at": "2026-12-24T18:01:32+0100",
-      "reported": true
+      "started_at": "2026-12-24T20:43+0100"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1058,3 +1054,4 @@ continue.
 - 2026-12-24T19:00+0100 #329: main read its code up to 5e52aa96 (ok). Same answers 8 of 8 in modes 0 (1x, 2x), 1 and 2; affine moby shadow corners on S 24 before, 0 with 3; limiter and traces the same on the tour. Vita3K regression and pictures running; its Linux job waits behind a kh1 job.
 - 2026-12-24T20:01+0100 #329: 9 Vita3K routes the same with 0, traces and saves the same in every mode, the sweep with 0 passed, with 3 running; main viewed its crops (glow whole again, shadows right, PortalFace unchanged). Filed #380 (lit mobys), to be worked with #347 as handover=4; brief-347.md is ready.
 - 2026-12-24T20:13+0100 #329: report in (reports/329-1.md), logs, tests and pictures checked by main; its gate runs since 20:12 (reports/gate-329.log), first behind a kh1 job in the Docker queue. On PASS: tmp/d-329.md (decision), tl-329.md (translation log), doc-329.py, st-329.py are ready (DNNN = the claimed number); close #329 and #348; then step 5 (#347 with #380, brief-347.md).
+- 2026-12-24T20:43+0100 #329 merged (D341, gate PASS 20:42); #348 closed with it. Its A/B (0, 2, 3) replaces #376's in the hardware queue. Running: step 5, #347 (portal sky) with #380 (lit mobys), handover=4. Main answers its question whether the portal sky is worth building. Then #378 with #379.
