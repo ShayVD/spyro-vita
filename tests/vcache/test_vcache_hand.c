@@ -272,6 +272,36 @@ int main(void) {
     walk(&o, 3, a);
     CHECK((a[0].ref & VREF_PERSP) && fabs(a[2].x - (OFX + 150 * 341 / 1100.0)) < 0.01, "not found in the table without room");
   }
+  { /* a triangle the cull dropped with no area: its two corners on one pixel go
+     * there, unless it would face away, or a corner's pixel isn't its own */
+    static const VCacheVert v[3] = {{-0.4f, 0.3f, 900}, {0.45f, -0.2f, 950}, {0.1f, 0.2f, 1000}};
+    const uint32_t p = 100 | 50u << 16, q = 90 | 20u << 16; /* a and b, c */
+    uint32_t first;
+    for (k = 0; k < 4; k++) {
+      VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 3, 0, 16, &first);
+      const int shut = k == 0;
+      if (!s) {
+        CHECK(0, "no set for the dropped triangle");
+        break;
+      }
+      memcpy(&s->v[first], v, sizeof v);
+      if (k == 2)
+        s->v[first + 1].w = -950; /* clamped */
+      if (k == 1)
+        psx_vc_hand_drop(s, first, first + 1, first + 2, p, p, q); /* faces away */
+      else if (k == 3)
+        psx_vc_hand_drop(s, first + 1, first, first + 2, p, p + 1, q); /* three pixels: a line */
+      else
+        psx_vc_hand_drop(s, first + 1, first, first + 2, p, p, q);
+      for (i = 0; i < 3; i++) {
+        const VCacheVert *const o = &s->v[first + i];
+        const int there = shut && i < 2;
+        CHECK(o->dx == (there ? 0 : v[i].dx) && o->dy == (there ? 0 : v[i].dy) && fabsf(o->w) == v[i].w,
+              "dropped triangle %d: corner %d at %g %g", k, i, o->dx, o->dy);
+      }
+      psx_vc_hand_end(s, s_pool[0] + 40, 0);
+    }
+  }
   { /* the presenter's polygons read its own set, the game's the game's */
     const Rec o = emit(&t[0], 0, s_pool[0]);
     const uint32_t mine = g_vc_hand_stats[1].walked;

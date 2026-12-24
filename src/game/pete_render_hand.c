@@ -611,6 +611,12 @@ static inline void HandNames(const Faces *f, u32 a, u32 b, u32 c, u32 d) {
   g_nd.wp += VC_HAND_NAMES;
 }
 
+/* #375: a triangle dropped with no area (n, its NCLIP): its corners by index */
+static inline void HandDrop(const Faces *f, s32 n, u32 a, u32 b, u32 c, u32 xa, u32 xb, u32 xc) {
+  if (n == 0 && __builtin_expect(f->hand != NULL, 0))
+    psx_vc_hand_drop(f->hand->set, f->hand->first + a, f->hand->first + b, f->hand->first + c, xa, xb, xc);
+}
+
 /* A face's depth bucket from its summed SZ (with the face's bias, its
  * colour word's top 4 bits), or 0 if it's behind. */
 static inline u32 Bucket(const Faces *f, u32 sum, u32 w1) {
@@ -752,8 +758,10 @@ static void DrawFaces(Faces *f, u32 face, u32 end) {
       AT32(prim + 0x14) = xy1;
       AT32(prim + 0x20) = xy2;
       face += 0x14;
-      if (!(w0 & 1) && n <= 0)
+      if (!(w0 & 1) && n <= 0) {
+        HandDrop(f, n, i0 >> 2, i1 >> 2, i2 >> 2, xy0, xy1, xy2);
         continue;
+      }
       EmitGT3(f, face, w1, i0, i1, i2, c0, c1, 0);
     } else {
       /* asm 80024C9C: a quad, drawn whole or as the half facing the camera */
@@ -773,6 +781,8 @@ static void DrawFaces(Faces *f, u32 face, u32 end) {
         s32 n012 = m012, n312;
         ngte_sxy0(&sync, xy3);
         n312 = ngte_nclip_s(&sync);
+        HandDrop(f, n012, i1 >> 2, i0 >> 2, i2 >> 2, xy1, xy0, xy2); /* (the first half faces the other way) */
+        HandDrop(f, n312, i3 >> 2, i1 >> 2, i2 >> 2, xy3, xy1, xy2);
         if (n012 >= 0) {
           if (n312 <= 0)
             continue;
@@ -946,8 +956,13 @@ static void ClipTriangle(Faces *f, u32 flags, u32 w1, u32 v0, u32 v1, u32 v2, u3
     u32 n = (u32)ngte_nclip(xy0, xy1, xy2);
     if ((s32)flags < 0)
       n = 0u - n;
-    if ((s32)n <= 0)
+    if ((s32)n <= 0) {
+      if ((s32)flags < 0)
+        HandDrop(f, (s32)n, v1 >> 4, v0 >> 4, v2 >> 4, xy1, xy0, xy2);
+      else
+        HandDrop(f, (s32)n, v0 >> 4, v1 >> 4, v2 >> 4, xy0, xy1, xy2);
       return;
+    }
   }
   col0 = WORD_AT(f->colours, c0);
   col1 = WORD_AT(f->colours, c1);

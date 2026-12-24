@@ -504,6 +504,35 @@ static inline uint32_t psx_vc_hand_cut(VcHand *s, const float *a, const float *b
   return at;
 }
 
+/* A triangle the renderer dropped because the PS1's cull found no area in it
+ * (entries a, b, c under pixels xa, xb, xc; it would face the camera in this
+ * order). With two of its corners on one pixel its neighbours meet there on
+ * the PS1; at their exact places, up to a pixel apart, they would leave a
+ * crack as wide where the triangle is missing. So where the exact triangle
+ * faces the camera, those two corners are drawn at their pixel, as the vertex
+ * cache draws different points of one pixel. */
+static inline void psx_vc_hand_drop(VcHand *s, uint32_t a, uint32_t b, uint32_t c, uint32_t xa, uint32_t xb,
+                                    uint32_t xc) {
+  const uint32_t id[3] = {a, b, c}, xy[3] = {xa, xb, xc};
+  float x[3], y[3];
+  int i;
+  if (VC_HAND_MUTANT(12) || (xa != xb && xb != xc && xc != xa))
+    return;
+  for (i = 0; i < 3; i++) {
+    const VCacheVert *const v = &s->v[id[i]];
+    if (!(v->w > 0))
+      return; /* no projection, or its pixel isn't its own */
+    x[i] = (float)(int16_t)xy[i] + v->dx, y[i] = (float)(int16_t)(xy[i] >> 16) + v->dy;
+  }
+  if (!((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]) > 0))
+    return;
+  for (i = 0; i < 3; i++) {
+    const int j = i == 2 ? 0 : i + 1;
+    if (xy[i] == xy[j])
+      s->v[id[i]].dx = s->v[id[i]].dy = s->v[id[j]].dx = s->v[id[j]].dy = 0;
+  }
+}
+
 /* The names of a record's corners, in the primitive's order (d: 0 for a
  * triangle), into the two words in front of it: 14 bits each, and the low
  * bits of its draw's VC_HAND_AT. */
