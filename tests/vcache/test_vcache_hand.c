@@ -3,7 +3,9 @@
  * as pete_render_hand.c lays them, driven through gte_native.h's RTPS and
  * psx_vcache_poly on one thread.
  *
- * VC_HAND_MUTANT=7..11 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * #376's draws of many models too, as moby_hand.c lays them.
+ *
+ * VC_HAND_MUTANT=7..19 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -56,6 +58,27 @@ static NgteProj proj(void) { /* the vertex is the view-space point (z less 1) */
 static NgteRtp rtp(const NgteProj *p, const int v[3], int record) {
   const unsigned xy = (unsigned)(v[0] & 0xFFFF) | (unsigned)v[1] << 16, z = (unsigned)((v[2] - 1) & 0xFFFF);
   return record ? ngte_rtps_w(p, xy, z) : ngte_rtps(p, ngte_vx(xy), ngte_vy(xy), ngte_vz(z));
+}
+
+/* psx_vc_hand_pin for two corners or more on a pixel, written out: the area of
+ * the three exact places */
+static void pin_plain(VcHand *s, uint32_t a, uint32_t b, uint32_t c, uint32_t xa, uint32_t xb, uint32_t xc) {
+  const uint32_t id[3] = {a, b, c}, xy[3] = {xa, xb, xc};
+  double x[3], y[3];
+  int i;
+  for (i = 0; i < 3; i++) {
+    const VCacheVert *const v = &s->v[id[i]];
+    if (!(v->w > 0))
+      return;
+    x[i] = (int16_t)xy[i] + (double)v->dx, y[i] = (int16_t)(xy[i] >> 16) + (double)v->dy;
+  }
+  if (!((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]) > 0))
+    return;
+  for (i = 0; i < 3; i++) {
+    const int j = i == 2 ? 0 : i + 1;
+    if (xy[i] == xy[j])
+      s->v[id[i]].dx = s->v[id[i]].dy = s->v[id[j]].dx = s->v[id[j]].dy = 0;
+  }
 }
 
 static uint32_t s_pool[3][WORDS]; /* the game's two, the presenter's */
@@ -282,7 +305,7 @@ int main(void) {
     static const VCacheVert v[3] = {{-0.4f, 0.3f, 900}, {0.45f, -0.2f, 950}, {0.1f, 0.2f, 1000}};
     const uint32_t p = 100 | 50u << 16, q = 90 | 20u << 16; /* a and b, c */
     uint32_t first;
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < 3; k++) {
       VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 3, 0, 16, &first);
       const int shut = k == 0;
       if (!s) {
@@ -293,11 +316,9 @@ int main(void) {
       if (k == 2)
         s->v[first + 1].w = -950; /* clamped */
       if (k == 1)
-        psx_vc_hand_drop(s, first, first + 1, first + 2, p, p, q); /* faces away */
-      else if (k == 3)
-        psx_vc_hand_drop(s, first + 1, first, first + 2, p, p + 1, q); /* three pixels: a line */
+        psx_vc_hand_pin(s, first, first + 1, first + 2, p, p, q, 0); /* faces away */
       else
-        psx_vc_hand_drop(s, first + 1, first, first + 2, p, p, q);
+        psx_vc_hand_pin(s, first + 1, first, first + 2, p, p, q, 0);
       for (i = 0; i < 3; i++) {
         const VCacheVert *const o = &s->v[first + i];
         const int there = shut && i < 2;
@@ -306,6 +327,159 @@ int main(void) {
       }
       psx_vc_hand_end(s, s_pool[0] + 40, 0);
     }
+  }
+  for (k = 1; k < 3; k++) { /* a face drawn from both sides: pinned whichever way it turns */
+    static const VCacheVert v[3] = {{-0.4f, 0.3f, 900}, {0.45f, -0.2f, 950}, {0.1f, 0.2f, 1000}};
+    const uint32_t p = 100 | 50u << 16, q = 90 | 20u << 16;
+    uint32_t first;
+    VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 3, 0, 16, &first);
+    if (!s) {
+      CHECK(0, "no set for the two-sided triangle");
+      break;
+    }
+    memcpy(&s->v[first], v, sizeof v);
+    psx_vc_hand_pin(s, first + (k == 1), first + (k != 1), first + 2, p, p, q, 1);
+    CHECK(s->v[first].dx == 0 && s->v[first + 1].dy == 0 && s->v[first + 2].dx == v[2].dx,
+          "a two-sided triangle dropped, order %d: its corners stay apart", k);
+    psx_vc_hand_end(s, s_pool[0] + 40, 0);
+  }
+  for (k = 0; k < 3; k++) { /* three corners in a line: pinned if the triangle faces the camera, left if not */
+    static const uint32_t xy[3] = {100 | 50u << 16, 104 | 52u << 16, 108 | 54u << 16};
+    uint32_t first;
+    VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 3, 0, 16, &first);
+    if (!s) {
+      CHECK(0, "no set for the triangle in a line");
+      break;
+    }
+    for (i = 0; i < 3; i++)
+      s->v[first + (uint32_t)i] = (VCacheVert){0.1f, i == 1 ? (k == 1 ? 0.4f : -0.4f) : 0.1f, 900};
+    psx_vc_hand_pin(s, first, first + 1, first + 2, xy[0], xy[1], xy[2], k == 2);
+    for (i = 0; i < 3; i++)
+      CHECK((s->v[first + (uint32_t)i].dy == 0) == (k != 1), "a triangle in a line, case %d: corner %d at %.1f", k, i,
+            s->v[first + (uint32_t)i].dy);
+    psx_vc_hand_end(s, s_pool[0] + 40, 0);
+  }
+  { /* psx_vc_hand_pin leaves what the plain test does (corners in any order, one, two or three on the pixel) */
+    static const uint32_t px[4][3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}};
+    uint32_t seed = 1, first, pins = 0;
+    VcHand *const s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 6, 0, 16, &first);
+    for (k = 0; s && k < 4000; k++) {
+      const uint32_t p0 = 100 | 50u << 16, p1 = (uint32_t)(94 + k % 13) | (uint32_t)(47 + k % 7) << 16;
+      uint32_t xy[3];
+      int j;
+      for (j = 0; j < 3; j++) {
+        VCacheVert *const o = &s->v[first + (uint32_t)j];
+        xy[j] = px[k & 3][j] ? p1 : p0;
+        o->dx = (float)(int)((seed = seed * 1103515245u + 12345u) >> 16 & 1023) * (1.0f / 1024) - 0.5f;
+        o->dy = (float)(int)((seed = seed * 1103515245u + 12345u) >> 16 & 1023) * (1.0f / 1024) - 0.5f;
+        o->w = k % 50 == 7 && j == k % 3 ? (k & 64 ? 0 : -900.0f) : 900;
+        s->v[first + 3 + (uint32_t)j] = *o;
+      }
+      psx_vc_hand_pin(s, first, first + 1, first + 2, xy[0], xy[1], xy[2], 0);
+      pin_plain(s, first + 3, first + 4, first + 5, xy[0], xy[1], xy[2]);
+      CHECK(!memcmp(&s->v[first], &s->v[first + 3], 3 * sizeof s->v[0]), "dropped triangle %d: the two tests differ", k);
+      pins += s->v[first].dx == 0 && s->v[first].dy == 0;
+    }
+    CHECK(!s || (s->pins > 1000 && s->tests == 4000 && pins > 500), "%u tests", s ? s->tests : 0);
+    if (s)
+      psx_vc_hand_end(s, s_pool[0] + 40, 0);
+  }
+  { /* #376: a draw of many models: one, one off the screen whole, one with no room (in the table), a square that
+     * faces the screen nearer than H / 2 */
+    const NgteProj pr = proj();
+    const uint32_t mo = st->models, full = st->full, lost = st->lost, walked = st->walked;
+    uint32_t *wp = s_pool[0], first = 0, n0, at;
+    VcHand *s;
+    float cam[8][3];
+    Rec r[3];
+    psx_vcache_ot_done(); /* the table without the cases' before */
+    psx_vcache_set_handover(2);
+    s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &first);
+    CHECK(s != NULL, "no set for a draw of many");
+    if (s) {
+      wp += VC_HAND_HEAD;
+      psx_vc_hand_proj(s, pr.ofx, pr.ofy, pr.h);
+      memset(r, 0, sizeof r);
+      for (k = 0; k < 3; k++) {
+        const int corner[4] = {k == 2 ? 4 : 0, 2, 3, 0}; /* the square's centre: 4, near */
+        int own;
+        if (k == 1) { /* off the screen: its entries are the next one's */
+          n0 = s->n;
+          CHECK(psx_vc_hand_model(s, wp, 8, 0, 16, &first), "no room for the second model");
+          psx_vc_hand_unmodel(s, first);
+          CHECK(s->n == n0, "a model dropped whole keeps its entries");
+        }
+        own = psx_vc_hand_model(s, wp, k == 1 ? VC_HAND_VERTS : 8, 1, 16, &first);
+        CHECK(own == (k != 1), "model %d: room %d", k, own);
+        if (!own)
+          psx_vc_hand_full(s);
+        for (i = 0; i < 8; i++) {
+          /* the model without room is twice as far, on the same pixels */
+          const int far_[3] = {v[i][0] * 2, v[i][1] * 2, v[i][2] * 2};
+          const NgteRtp t = rtp(&pr, own ? v[i] : far_, !own);
+          int near_ = 0;
+          if (own)
+            near_ = psx_vc_hand_vert(s, first + (uint32_t)i, t.m1, t.m2, t.m3, t.sz3, t.flag, t.sxy, cam[i]);
+          CHECK(!own || near_ == (i == 4 || i == 5), "vertex %d: near %d", i, near_);
+          for (at = 0; at < 3; at++)
+            if (corner[at] == i)
+              wp[VC_HAND_NAMES + 3 + 3 * at] = t.sxy;
+        }
+        r[k].rec = wp + VC_HAND_NAMES;
+        r[k].rec[0] = 0xFFFFFFFFu, r[k].rec[1] = k == 2 ? 5 : 6;
+        if (k == 2) { /* four corners, 3 and 5 pixels from the centre */
+          const uint32_t c = r[k].rec[3];
+          for (i = 0; i < 4; i++) {
+            r[k].rec[3 + 3 * i] = ((c + (i & 1 ? 3u : -3u)) & 0xFFFF) | ((c >> 16) + (i & 2 ? 5u : -5u)) << 16;
+            r[k].xy[i == 2 ? 3 : i == 3 ? 2 : i] = (short *)&r[k].rec[3 + 3 * i];
+          }
+          at = psx_vc_hand_centre(s, cam[4], c);
+          psx_vc_hand_name(s, wp, at, at, at, at);
+          r[k].end = r[k].rec + 14;
+        } else {
+          for (i = 0; i < 3; i++)
+            r[k].xy[i] = (short *)&r[k].rec[3 + 3 * i];
+          if (own)
+            psx_vc_hand_name(s, wp, first, first + 2, first + 3, first);
+          else
+            psx_vc_hand_unnamed(s, wp);
+          r[k].end = r[k].rec + 11;
+        }
+        wp = r[k].end;
+      }
+      psx_vc_hand_end(s, wp, 24);
+      CHECK(st->models == mo + 3 && st->full == full + 1, "%u models, %u without room", st->models - mo,
+            st->full - full);
+      psx_vc_ctx("MobyDraw", 0, 0, (uintptr_t)s_pool[0], (uintptr_t)wp, 0);
+      walk(&r[0], 3, a);
+      want("a model of many", &t[0], a);
+      walk(&r[1], 3, a);
+      CHECK(st->lost == lost + 1 && st->walked == walked + 1, "the model without room: %u looked up, %u answered",
+            st->lost - lost, st->walked - walked);
+      CHECK((a[0].ref & VREF_PERSP) && fabs(a[2].x - (OFX + 150 * 341 / 1100.0)) < 0.01,
+            "the model without room isn't in the table");
+      CHECK(r[0].rec[9] == r[1].rec[9] && fabs(a[2].w - 2200) < 1, "the model without room: depth %.1f on a pixel of the first's",
+            a[2].w);
+      walk(&r[0], 3, a);
+      want("a model on the pixels of one without room", &t[0], a);
+      walk(&r[2], 4, a);
+      for (i = 0; i < 4; i++)
+        CHECK(fabs(a[i].x - (OFX + 30 * 341 / 90.0 + (i & 1 ? 3 : -3))) < 0.003 &&
+                  fabs(a[i].y - (OFY - 20 * 341 / 90.0 + (i & 2 ? 5 : -5))) < 0.003 && fabs(a[i].w - 90) < 0.01,
+              "the square's corner %d at %.3f %.3f depth %.2f", i, a[i].x, a[i].y, a[i].w);
+      { /* a moby's record whose set a later list wrote over is counted */
+        const uint32_t stale = st->stale;
+        s_pool[0][1] ^= 1;
+        walk(&r[0], 3, a);
+        CHECK(st->stale == stale + 1, "a moby's record without its set: %u counted", st->stale - stale);
+      }
+    }
+    psx_vcache_set_handover(1);
+  }
+  { /* a pool written past its last record's start has no room */
+    const size_t bytes = 1024 * 4;
+    uint32_t first;
+    CHECK(!psx_vc_hand_begin(s_pool[1], bytes, s_pool[1] + 1026, 0, 0, 0, &first), "a draw begun past a full pool");
   }
   { /* the presenter's polygons read its own set, the game's the game's */
     const Rec o = emit(&t[0], 0, s_pool[0]);

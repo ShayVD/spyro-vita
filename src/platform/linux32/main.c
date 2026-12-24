@@ -951,8 +951,8 @@ int main(int argc, char **argv) {
     return walk_check_synth((unsigned)s_walk_synth, 1) ? 1 : 0;
   if (g_vc_handover && (g_nd_check || g_nd_pcheck || s_walk_check)) {
     /* #375: these hold the records' picture against one whose corners the
-     * vertex cache looks up, and Spyro's aren't there with his own handed over */
-    host_log("handover=1: off for the native draw and walk checks");
+     * vertex cache looks up, and those handed over aren't there */
+    host_log("handover=%d: off for the native draw and walk checks", g_vc_handover);
     psx_vcache_set_handover(0);
   }
   nd_init(host_log);

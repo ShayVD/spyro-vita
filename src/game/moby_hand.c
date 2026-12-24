@@ -32,6 +32,13 @@
 #include "region.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#243: the sprites; #310: saturated vertices) */
 
+/* #376: the draws' corners handed to the walk (psx_vcache.h) */
+#if RENDER_PRES
+#define psx_vc_hand_begin pres_vc_hand_begin
+#define psx_vc_hand_end pres_vc_hand_end
+#define g_vc_handover g_pres_vc_handover
+#endif
+
 extern char D_8006FCF4[];       /* the moby renderers' tables (TBL_*) */
 extern char D_800757B0[];       /* the primitive buffer's next free byte */
 extern char g_SkipLowPolyWorld[];
@@ -201,6 +208,73 @@ static void SatNameRest(const SatState *ss, const u32 *xy, u32 n, int clip) {
     }
 }
 
+/* #376: with handover=2 a draw's corners go to the walk with their records:
+ * each vertex's exact place is kept as its entry and nothing is recorded in
+ * the vertex cache's table. The draw (MobyDraw, SpecDraw) is one range of the
+ * set; each moby asks for its own room (named), and without it is recorded as
+ * with handover=0. On the draw's stack: no state outlives the call. */
+typedef struct {
+  VcHand *set;
+  u32 first, n; /* the moby's entries: its vertices' */
+  int named;    /* ... it has them */
+  u32 made;     /* the draw's projections */
+  u32 near_[0x100 / 32]; /* its vertices nearer than H / 2, drawn at the GTE's cap ... */
+  float cam[0x100][3];   /* ... and their camera-space points (a sprite's centre, D327) */
+} MobyHand;
+
+/* The draw begins, if its corners are handed over (else NULL) */
+static inline MobyHand *HandBegin(MobyHand *h) {
+  u32 first;
+  if (__builtin_expect(g_vc_handover < 2, 1) || !g_nd.on || !g_nd.base || !g_psyxRtpDeriveHook)
+    return NULL;
+  h->set = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp, 0, 0, 0, &first);
+  if (!h->set)
+    return NULL;
+  g_nd.wp += VC_HAND_HEAD;
+  h->made = 0;
+  return h;
+}
+
+/* A moby of n vertices, its faces the face words' bytes: its entries, a
+ * sprite's own, and the most its records can take (an untextured triangle's
+ * two words come to a G3's record with its names). Without room h->named is
+ * 0, and it is counted. */
+static inline void HandMoby(MobyHand *h, u32 n, u32 bytes) {
+  const u32 words = bytes / 4;
+  h->n = n;
+  h->named = n <= 0x100 && psx_vc_hand_model(h->set, g_nd.wp, n, words / 5, words / 2 * (2 + 6 + VC_HAND_NAMES),
+                                             &h->first);
+  if (!h->named)
+    psx_vc_hand_full(h->set);
+  memset(h->near_, 0, sizeof h->near_);
+}
+
+static inline void HandVertex(MobyHand *h, const NgteRtp *t, u32 i) {
+  float cam[3];
+  if (__builtin_expect(psx_vc_hand_vert(h->set, h->first + i, t->m1, t->m2, t->m3, t->sz3, t->flag, t->sxy, cam), 0)) {
+    memcpy(h->cam[i], cam, sizeof cam);
+    h->near_[i / 32] |= 1u << (i % 32);
+  }
+}
+
+/* the RTPS of vertex i: its entry (hand), or recorded in the vertex cache */
+static inline NgteRtp Project(const NgteProj *P, u32 vxy, u32 vz, MobyHand *hand, u32 i) {
+  if (hand) {
+    const NgteRtp t = ngte_rtps(P, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz));
+    HandVertex(hand, &t, i);
+    return t;
+  }
+  return ngte_rtps_w(P, vxy, vz);
+}
+
+/* before a moby's projections: the projection they are made with */
+static inline void HandProj(MobyHand *hand, const NgteProj *P, u32 n) {
+  if (hand) {
+    psx_vc_hand_proj(hand->set, P->ofx, P->ofy, P->h);
+    hand->made += n;
+  }
+}
+
 /* Clip flags below a screen x/y word shifted left 5: above, below, left of
  * and right of the screen. */
 static inline u32 ClipFlags(u32 sxy) {
@@ -232,14 +306,15 @@ static inline void SetFarColour(u32 c) {
 /* Transform, native: the projection read after the record's set-up; the
  * last four RTPS and the vertex left in V0 go to the sync. */
 static inline int TransformN(const NgteProj *P, NgteSync *sync, VtxStream cur, u32 n, u32 shift,
-                             u32 *xy, u32 *depth, int clip, SatState *sat) {
+                             u32 *xy, u32 *depth, int clip, SatState *sat, MobyHand *hand) {
   u32 all_out = ~0u, raw = *cur.word++, delta = raw & 1, i = 0;
   Vtx v;
   VtxLoad(&v, raw);
+  HandProj(hand, P, n); /* #376 */
   ngte_rtps_run(sync, n);
   do {
     const u32 vxy = v.x + (v.y << 16), vz = v.z;
-    const NgteRtp t = ngte_rtps_w(P, vxy, vz);
+    const NgteRtp t = Project(P, vxy, vz, hand, i);
     SatName(sat, &t, i); /* #310 */
     if (i + 4 >= n)
       ngte_rtps_rec(sync, vxy, vz, NGTE_RD_SZ3);
@@ -264,7 +339,8 @@ static inline int TransformN(const NgteProj *P, NgteSync *sync, VtxStream cur, u
  * after the last; V0's vertex (the blend after the last) goes to SYNC for a
  * sprite's projection. */
 static inline int TransformBlendN(NgteSync *sync, VtxStream cur, VtxStream next, u32 n, u32 progress,
-                                  u32 shift, u32 *xy, u32 *depth, int clip, SatState *sat) {
+                                  u32 shift, u32 *xy, u32 *depth, int clip, SatState *sat,
+                                  MobyHand *hand) {
   const NgteProj P = ngte_proj_get();
   const int ir0 = (s16)progress;
   u32 all_out = ~0u, i = 0;
@@ -273,6 +349,7 @@ static inline int TransformBlendN(NgteSync *sync, VtxStream cur, VtxStream next,
   u32 vz, vxy;
   Vtx v, nv;
   NgteCol b;
+  HandProj(hand, &P, n); /* #376 */
   VtxLoad(&v, raw);
   VtxLoad(&nv, nraw);
   b = ngte_intpl((s16)v.z, (s16)v.x, (s16)v.y, ir0, (s32)nv.z, (s32)nv.x, (s32)nv.y, 0);
@@ -280,7 +357,7 @@ static inline int TransformBlendN(NgteSync *sync, VtxStream cur, VtxStream next,
   vxy = (u32)b.mac2 + ((u32)b.mac3 << 16);
   raw = StreamNext(&cur, delta);
   do {
-    const NgteRtp t = ngte_rtps_w(&P, vxy, vz);
+    const NgteRtp t = Project(&P, vxy, vz, hand, i);
     SatName(sat, &t, i); /* #310 */
     nraw = StreamNext(&next, ndelta);
     VtxNext(&v, raw, delta, shift);
@@ -328,7 +405,38 @@ typedef struct {
    * names' seq */
   int sat;
   u32 seq;
+  MobyHand *hand; /* #376: the draw's corners are handed to the walk (else NULL) */
 } FaceCtx;
+
+/* #376: the names of the next record's corners (their vertices' byte offsets,
+ * in the primitive's order), in the pool in front of it. at: the entry that
+ * names them all instead (a sprite's centre), or HAND_EACH */
+#define HAND_EACH 0xFFFFFFFFu
+static inline void HandNames(const FaceCtx *c, u32 i0, u32 i1, u32 i2, u32 i3, u32 at) {
+  const MobyHand *const h = c->hand;
+  if (__builtin_expect(h == NULL, 1) || g_nd.wp >= g_nd.lim)
+    return;
+  if (!h->named || i0 >> 2 >= h->n || i1 >> 2 >= h->n || i2 >> 2 >= h->n || i3 >> 2 >= h->n)
+    psx_vc_hand_unnamed(h->set, g_nd.wp);
+  else if (at != HAND_EACH)
+    psx_vc_hand_name(h->set, g_nd.wp, at, at, at, at);
+  else
+    psx_vc_hand_name(h->set, g_nd.wp, h->first + (i0 >> 2), h->first + (i1 >> 2), h->first + (i2 >> 2),
+                     h->first + (i3 >> 2));
+  g_nd.wp += VC_HAND_NAMES;
+}
+
+/* #376: a triangle dropped with no area (m, its NCLIP), its corners in the
+ * order in which it would face the camera; a two-sided one does in both */
+static inline void HandDrop(const FaceCtx *c, u32 m, u32 two, u32 i0, u32 i1, u32 i2, u32 xy0, u32 xy1, u32 xy2) {
+  const MobyHand *const h = c->hand;
+  if (m != 0 || __builtin_expect(h == NULL, 1))
+    return;
+  if (!h->named || i0 >> 2 >= h->n || i1 >> 2 >= h->n || i2 >> 2 >= h->n)
+    return;
+  i0 = h->first + (i0 >> 2), i1 = h->first + (i1 >> 2), i2 = h->first + (i2 >> 2);
+  psx_vc_hand_pin(h->set, i0, i1, i2, xy0, xy1, xy2, two != 0);
+}
 
 /* #310: a face drawn (n vertices at byte offsets iv, index * 4, and screen
  * words xy, in the primitive's order) of a record that named its vertices:
@@ -434,6 +542,7 @@ HAND_INLINE void EmitTriangle(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2
       return;
     SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x10), AT32(p + 0x18), col1 & 0xFFFFu,
              col2 & 0xFFFFu, 0); /* #310, #325 */
+    HandNames(c, i0, i1, i2, i0, HAND_EACH); /* #376 */
     if ((r = nd_open(3)) != NULL) {
       nd_mk_g3(r, col0 + 0x30000000u, AT32(p + 0x8), col1, AT32(p + 0x10), col2, AT32(p + 0x18));
       LinkRec(c, (key << 3) + c->buckets, 0x1C, r);
@@ -452,6 +561,7 @@ HAND_INLINE void EmitTriangle(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2
     SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20),
              (uv3 ? tex2 >> 16 : tex[-3] + c->tex_bias) & 0xFFFFu, tex[-2] & 0xFFFFu,
              tex2 & 0xFFFFu); /* #310, #325 */
+    HandNames(c, i0, i1, i2, i0, HAND_EACH); /* #376 */
     if ((r = nd_open(3)) != NULL) {
       /* the record from the values (D86); the xy the face loop stored */
       u32 uv0 = tex[-3] + c->tex_bias;
@@ -500,6 +610,7 @@ HAND_INLINE void EmitQuad(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2, u3
       return;
     SAT_KEEP(c, 4, i0, i1, i2, i3, AT32(p + 0x8), AT32(p + 0x10), AT32(p + 0x18),
              AT32(p + 0x20), col1 & 0xFFFFu, col2 & 0xFFFFu, col3 & 0xFFFFu, 0); /* #310, #325 */
+    HandNames(c, i0, i1, i2, i3, HAND_EACH); /* #376 */
     if ((r = nd_open(4)) != NULL) {
       nd_mk_g4(r, col0 + 0x38000000u, AT32(p + 0x8), col1, AT32(p + 0x10), col2, AT32(p + 0x18),
                col3, AT32(p + 0x20));
@@ -518,6 +629,7 @@ HAND_INLINE void EmitQuad(FaceCtx *c, const u32 *tex, u32 i0, u32 i1, u32 i2, u3
     SAT_KEEP(c, 4, i0, i1, i2, i3, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20),
              AT32(p + 0x2C), (tex[-3] + c->tex_bias) & 0xFFFFu, tex[-2] & 0xFFFFu,
              tex2 & 0xFFFFu, tex2 >> 16); /* #310, #325 */
+    HandNames(c, i0, i1, i2, i3, HAND_EACH); /* #376 */
     if ((r = nd_open(4)) != NULL) {
       nd_mk_gt4(r, col0 + 0x3C000000u + ((cw & 1) << 25), AT32(p + 0x8), tex[-3] + c->tex_bias, col1,
                 AT32(p + 0x14), tex[-2], col2, AT32(p + 0x20), tex2, col3, AT32(p + 0x2C),
@@ -569,6 +681,7 @@ HAND_INLINE const u32 *DrawTriangle(FaceCtx *c, const u32 *f) {
   }
   if (fw & FACE_HIDDEN)
     return next;
+  HandDrop(c, m, fw & FACE_TWO_SIDED, i0, i1, i2, xy0, xy1, xy2); /* #376 */
   if (fw & FACE_TWO_SIDED ? m == 0 : (s32)m <= 0)
     return next; /* edge-on, or facing away */
   EmitTriangle(c, next, i0, i1, i2, (COLOUR(c, (cw >> 17) & 0x7FC) << 8) >> 8,
@@ -615,6 +728,8 @@ HAND_INLINE const u32 *DrawQuad(FaceCtx *c, const u32 *f) {
   m2 = (u32)ngte_nclip_s(c->sync);
   if ((fw & FACE_TWO_SIDED) && (s32)m2 < 0)
     m2 = 0u - m2;
+  HandDrop(c, m, fw & FACE_TWO_SIDED, i1, i0, i2, xy1, xy0, xy2); /* #376 (the first half faces the other way) */
+  HandDrop(c, m2, fw & FACE_TWO_SIDED, i3, i1, i2, xy3, xy1, xy2);
   c0 = (cw >> 17) & 0x7FC;
   c1 = (cw >> 8) & 0x7FC;
   c3 = (w2 >> 9) & 0x7FC;
@@ -660,8 +775,12 @@ HAND_INLINE const u32 *DrawSprite(FaceCtx *c, const u32 *f, int wide) {
      * reach it, but it is the vertex the asm left there (the vertex cache
      * sees it); GPF scales the size by it (IR3 the RTPS's, unread) */
     const NgteProj P = ngte_proj_get();
-    const NgteRtp o = ngte_rtps_w(&P, c->sync->v0xy, c->sync->v0z);
+    const int named = c->hand && c->hand->named; /* #376: its projection isn't recorded either */
+    const NgteRtp o = named ? ngte_rtps(&P, ngte_vx(c->sync->v0xy), ngte_vy(c->sync->v0xy), ngte_vz(c->sync->v0z))
+                            : ngte_rtps_w(&P, c->sync->v0xy, c->sync->v0z);
     NgteCol g;
+    if (named)
+      c->hand->made++;
     c->nspr++; /* (#243: a projection the vertex cache counts) */
     col = COLOUR(c, (cw >> 17) & 0x7FC);
     d = (z << 2) + (fw & FACE_HIDDEN) - c->bias;
@@ -698,7 +817,16 @@ HAND_INLINE const u32 *DrawSprite(FaceCtx *c, const u32 *f, int wide) {
    * projection that made it (VCD_SELF: the record's projection of its first
    * vertex, nvert - 1 - i0 / 4 vertices and nspr sprites back) and its
    * corners as its own (VCD_OWN), under all four corners' keys mixed. */
-  if (__builtin_expect(g_psyxRtpDeriveHook != 0, 0)) {
+  if (c->hand && c->hand->named) {
+    /* #376: the corners are named by the centre's entry; one of its own where
+     * the vertex's is the capped place of a near model's corner */
+    const MobyHand *const m = c->hand;
+    const u32 j = i0 >> 2;
+    u32 at = m->first + j;
+    if (j < m->n && (m->near_[j / 32] >> (j % 32) & 1))
+      at = psx_vc_hand_centre(m->set, m->cam[j], xy);
+    HandNames(c, i0, i0, i0, i0, at);
+  } else if (__builtin_expect(g_psyxRtpDeriveHook != 0, 0)) {
     const u32 k0 = (u16)(xr - w) | (u32)(u16)(yb - h) << 16, k1 = (u16)xr | (u32)(u16)(yb - h) << 16;
     const u32 k2 = (u16)(xr - w) | (u32)(u16)yb << 16, k3 = (u16)xr | (u32)(u16)yb << 16;
     const u32 an = VCD_QUAD_ANCHOR(k0, k1, k2, k3);
@@ -713,6 +841,7 @@ HAND_INLINE const u32 *DrawSprite(FaceCtx *c, const u32 *f, int wide) {
     SPRITE_HO(k2);
     SPRITE_HO(k3);
 #undef SPRITE_HO
+    HandNames(c, i0, i0, i0, i0, HAND_EACH); /* #376: (a moby without room) */
   }
   AT32(p) = 0x09000000u;
   Link(c, bucket, 0x28, ND_K_FT4);
@@ -1043,6 +1172,7 @@ static inline void FaceCtxBegin(FaceCtx *c, const RecState *s, u32 prim) {
   c->nspr = 0;
   c->sat = 0; /* #310 (SatFaces) */
   c->seq = 0;
+  c->hand = NULL; /* #376 (the draw's) */
 }
 
 /* #310: a record's names begin: ss for the transform while the vertex cache
@@ -1066,13 +1196,23 @@ static inline void SatFaces(FaceCtx *c, const SatState *ss, u32 n, int clip) {
   }
 }
 
+/* #376: a moby's entries in a draw handed over: hand, or NULL (none, or no
+ * room for this one). Its faces' list as PickFaces picks it. */
+static inline MobyHand *HandRecord(MobyHand *hand, const RecState *s, u32 n) {
+  if (__builtin_expect(hand == NULL, 1))
+    return NULL;
+  HandMoby(hand, n, *HPTR(const u32, s->detail > 0 ? s->anim->m_Faces : s->anim->m_LpFaces));
+  return hand->named ? hand : NULL;
+}
+
 /* Draw one moby; returns the primitive pointer after it. */
-static u32 MobyDrawRecord(const MobyRecord *rec, u32 prim) {
+static u32 MobyDrawRecord(const MobyRecord *rec, u32 prim, MobyHand *hand) {
   RecState s;
   FaceCtx c;
   const u32 *faces, *end;
   u32 n, *depth;
   SatState ss, *sat; /* #310 */
+  MobyHand *own; /* #376 */
   NgteSync sync;
   NgteProj P;
 
@@ -1089,20 +1229,22 @@ static u32 MobyDrawRecord(const MobyRecord *rec, u32 prim) {
   if (!n)
     goto restore;
   depth = n <= 0x80 ? (u32 *)P32_DEC((P32_ENC(SCRATCH_BASE) + SCRATCH_DEPTHS)) : (u32 *)(D_8006FCF4 + TBL_BIG_DEPTHS);
-  sat = SatBegin(&ss, rec, 0); /* #310 */
+  own = HandRecord(hand, &s, n); /* #376 */
+  sat = own ? NULL : SatBegin(&ss, rec, 0); /* #310 */
   if (s.progress) {
     if (!TransformBlendN(&sync, FrameStreams(s.frame), FrameStreams(HPTR(const MobyFrame, rec->m_NextFrame)),
-                         n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip, sat))
-      goto restore;
+                         n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip, sat, own))
+      goto dropped;
   } else if (
-      !TransformN(&P, &sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip, sat)
+      !TransformN(&P, &sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), depth, s.clip, sat, own)
   ) {
-    goto restore;
+    goto dropped;
   }
 
   faces = PickFaces(&s, &c);
   FaceCtxBegin(&c, &s, prim);
   SatFaces(&c, sat, n, s.clip); /* #310 */
+  c.hand = hand; /* #376 */
   c.nvert = n;
   c.depth = (const u8 *)depth;
   c.xy = (const u8 *)P32_DEC((uintptr_t)P32_ENC(SCRATCH_BASE));
@@ -1120,7 +1262,11 @@ static u32 MobyDrawRecord(const MobyRecord *rec, u32 prim) {
     LinkBuckets(&c, s.zone, s.rbk);
     prim = c.prim;
   }
+  goto restore;
 
+dropped: /* off the screen whole */
+  if (own)
+    psx_vc_hand_unmodel(own->set, own->first);
 restore:
   ngte_flush(&sync);
   RestoreFaces();
@@ -1130,11 +1276,13 @@ restore:
 static u32 MobyDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   u32 prim = *(u32 *)D_800757B0;
   u32 rec = PSX_ADDR(D_8006FCF4 + TBL_RECORDS);
+  MobyHand handed, *hand;
   (void)a0;
   (void)a1;
   (void)a2;
   (void)a3;
   nd_begin();
+  hand = ((const MobyRecord *)P32_DEC((uintptr_t)rec))->m_Flags ? HandBegin(&handed) : NULL; /* #376 */
   CTC2(*(u32 *)g_SkipLowPolyWorld, 29); /* ZSF3 */
   for (;; rec += sizeof(MobyRecord)) {
     const MobyRecord *r = (const MobyRecord *)P32_DEC((uintptr_t)rec);
@@ -1142,9 +1290,11 @@ static u32 MobyDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
       break;
     if (!r->m_Flags)
       break;
-    prim = MobyDrawRecord(r, prim);
+    prim = MobyDrawRecord(r, prim, hand);
   }
   *(u32 *)D_800757B0 = prim;
+  if (hand) /* #376 */
+    psx_vc_hand_end(hand->set, g_nd.wp, hand->made);
   nd_end();
   return prim; /* v0 and v1 are dead at every caller (tools/oracle/ignore_ranges.txt) */
 }
@@ -1942,13 +2092,14 @@ static inline void SpecEntry(u16 *ent, const NgteRtp *t) {
 }
 
 static inline int SpecTransform(NgteSync *sync, VtxStream cur, u32 n, u32 shift, u32 *xy, u16 *ent,
-                                int clip, SatState *sat) {
+                                int clip, SatState *sat, MobyHand *hand) {
   const NgteProj P = ngte_proj_get();
   u32 all_out = ~0u, raw = *cur.word++, delta = raw & 1, i = 0;
   Vtx v;
+  HandProj(hand, &P, n); /* #376 */
   VtxLoad(&v, raw);
   do {
-    const NgteRtp t = ngte_rtps_w(&P, v.x + (v.y << 16), v.z);
+    const NgteRtp t = Project(&P, v.x + (v.y << 16), v.z, hand, i);
     SatName(sat, &t, i); /* #310 */
     raw = StreamNext(&cur, delta);
     VtxNext(&v, raw, delta, shift);
@@ -1968,7 +2119,8 @@ static inline int SpecTransform(NgteSync *sync, VtxStream cur, u32 n, u32 shift,
 }
 
 static inline int SpecTransformBlend(NgteSync *sync, VtxStream cur, VtxStream next, u32 n, u32 progress,
-                                     u32 shift, u32 *xy, u16 *ent, int clip, SatState *sat) {
+                                     u32 shift, u32 *xy, u16 *ent, int clip, SatState *sat,
+                                     MobyHand *hand) {
   const NgteProj P = ngte_proj_get();
   const int ir0 = (s16)progress;
   u32 all_out = ~0u, i = 0;
@@ -1977,6 +2129,7 @@ static inline int SpecTransformBlend(NgteSync *sync, VtxStream cur, VtxStream ne
   u32 vz, vxy;
   Vtx v, nv;
   NgteCol b;
+  HandProj(hand, &P, n); /* #376 */
   VtxLoad(&v, raw);
   VtxLoad(&nv, nraw);
   b = ngte_intpl((s16)v.z, (s16)v.x, (s16)v.y, ir0, (s32)nv.z, (s32)nv.x, (s32)nv.y, 0);
@@ -1984,7 +2137,7 @@ static inline int SpecTransformBlend(NgteSync *sync, VtxStream cur, VtxStream ne
   vxy = (u32)b.mac2 + ((u32)b.mac3 << 16);
   raw = StreamNext(&cur, delta);
   do {
-    const NgteRtp t = ngte_rtps_w(&P, vxy, vz);
+    const NgteRtp t = Project(&P, vxy, vz, hand, i);
     SatName(sat, &t, i); /* #310 */
     nraw = StreamNext(&next, ndelta);
     VtxNext(&v, raw, delta, shift);
@@ -2254,6 +2407,7 @@ static void MetalTriangle(FaceCtx *c, u32 i0, u32 i1, u32 i2, u32 col0, u32 col1
   /* #310, #325: kept with the u/v the primitive gets below */
   SAT_KEEP(c, 3, i0, i1, i2, AT32(p + 0x8), AT32(p + 0x14), AT32(p + 0x20), u0 & 0xFFFFu,
            u1 & 0xFFFFu, u2 & 0xFFFFu);
+  HandNames(c, i0, i1, i2, i0, HAND_EACH); /* #376 */
   AT32(p) = 0x09000000u;
   AT32(p + 0xC) = tex[0] + c->tex_bias;
   AT32(p + 0x18) = tex[1];
@@ -2289,6 +2443,7 @@ HAND_INLINE const u32 *SpecTriangle(FaceCtx *c, const u32 *f, u32 spec) {
   if (fw & FACE_HIDDEN)
     return next;
   m = (u32)ngte_nclip(xy0, xy1, xy2);
+  HandDrop(c, m, fw & FACE_TWO_SIDED, i0, i1, i2, xy0, xy1, xy2); /* #376 */
   if (fw & FACE_TWO_SIDED ? m == 0 : (s32)m <= 0)
     return next;
   col0 = (COLOUR(c, (cw >> 17) & 0x7FC) << 8) >> 8;
@@ -2342,6 +2497,8 @@ HAND_INLINE const u32 *SpecQuad(FaceCtx *c, const u32 *f) {
   }
   m = (u32)ngte_nclip(xy0, xy1, xy2);
   m2 = (u32)ngte_nclip(xy3, xy1, xy2);
+  HandDrop(c, m, 0, i1, i0, i2, xy1, xy0, xy2); /* #376 (the first half faces the other way) */
+  HandDrop(c, m2, 0, i3, i1, i2, xy3, xy1, xy2);
   if ((s32)m < 0) {
     if ((s32)m2 > 0)
       EmitQuad(c, next, i0, i1, i2, i3, c0, c1, c3, cw, textured, 1);
@@ -2380,13 +2537,14 @@ static u32 MetalBegin(u32 spec) {
 }
 
 /* Draw one specular moby; returns the primitive pointer after it. */
-static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
+static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim, MobyHand *hand) {
   u16 *const ent = (u16 *)(D_8006FCF4 + TBL_BIG_DEPTHS);
   RecState s;
   FaceCtx c;
   const u32 *faces, *end;
   u32 n, spec;
   SatState ss, *sat; /* #310 */
+  MobyHand *own; /* #376 */
   NgteSync sync; /* the vertex left in V0, for a sprite */
   ngte_sync_init(&sync);
   c.sync = &sync;
@@ -2397,13 +2555,14 @@ static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
   n = s.anim->m_VertCount[s.detail < 0];
   if (!n)
     goto restore;
-  sat = SatBegin(&ss, rec, 1); /* #310 */
+  own = HandRecord(hand, &s, n); /* #376 */
+  sat = own ? NULL : SatBegin(&ss, rec, 1); /* #310 */
   if (s.progress) {
     if (!SpecTransformBlend(&sync, FrameStreams(s.frame), FrameStreams(HPTR(const MobyFrame, rec->m_NextFrame)),
-                            n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip, sat))
-      goto restore;
-  } else if (!SpecTransform(&sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip, sat)) {
-    goto restore;
+                            n, s.progress, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip, sat, own))
+      goto dropped;
+  } else if (!SpecTransform(&sync, FrameStreams(s.frame), n, s.shift, (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), ent, s.clip, sat, own)) {
+    goto dropped;
   }
 
   faces = PickFaces(&s, &c);
@@ -2412,6 +2571,7 @@ static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
     spec = MetalBegin(spec);
   FaceCtxBegin(&c, &s, prim);
   SatFaces(&c, sat, n, s.clip); /* #310 */
+  c.hand = hand; /* #376 */
   c.nvert = n;
   c.depth = (const u8 *)ent;
   c.xy = (const u8 *)P32_DEC((uintptr_t)P32_ENC(SCRATCH_BASE));
@@ -2428,7 +2588,11 @@ static u32 SpecDrawRecord(const MobyRecord *rec, u32 prim) {
   if ((s32)(c.highest - c.lowest) >= 0)
     LinkBuckets(&c, s.zone, s.rbk);
   prim = c.prim;
+  goto restore;
 
+dropped: /* off the screen whole */
+  if (own)
+    psx_vc_hand_unmodel(own->set, own->first);
 restore:
   RestoreFaces();
   return prim;
@@ -2437,11 +2601,13 @@ restore:
 static u32 SpecDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   u32 prim = *(u32 *)D_800757B0;
   u32 rec = PSX_ADDR(D_8006FCF4 + TBL_RECORDS);
+  MobyHand handed, *hand;
   (void)a0;
   (void)a1;
   (void)a2;
   (void)a3;
   nd_begin();
+  hand = ((const MobyRecord *)P32_DEC((uintptr_t)rec))->m_Flags ? HandBegin(&handed) : NULL; /* #376 */
   CTC2(*(u32 *)g_SkipLowPolyWorld, 29); /* ZSF3 */
   for (;; rec += sizeof(MobyRecord)) {
     const MobyRecord *r = (const MobyRecord *)P32_DEC((uintptr_t)rec);
@@ -2449,9 +2615,11 @@ static u32 SpecDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
       break;
     if (!r->m_Flags)
       break;
-    prim = SpecDrawRecord(r, prim);
+    prim = SpecDrawRecord(r, prim, hand);
   }
   *(u32 *)D_800757B0 = prim;
+  if (hand) /* #376 */
+    psx_vc_hand_end(hand->set, g_nd.wp, hand->made);
   nd_end();
   return prim; /* v0 and v1 are dead at every caller (tools/oracle/ignore_ranges.txt) */
 }

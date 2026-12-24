@@ -7226,8 +7226,8 @@ static __attribute__((noinline)) void poly_noted(int pres, GrVertex *vertex, sho
 /* ---- a renderer's own corners (#375, psx_vcache.h) ---- */
 static VcHand s_hands[VC_HAND_SETS], s_pres_hand;
 VcHandStats g_vc_hand_stats[2];
-int g_vc_handover, g_pres_vc_handover;
-void psx_vcache_set_handover(int on) { g_vc_handover = g_pres_vc_handover = on != 0; }
+int g_vc_handover, g_pres_vc_handover, g_vc_hand_pins = 1;
+void psx_vcache_set_handover(int mode) { g_vc_handover = g_pres_vc_handover = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 _Static_assert(VC_HAND_VERTS <= 1 << 14, "a name is 14 bits");
 #ifdef VH_TEST
 static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in only) */
@@ -7249,7 +7249,7 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
   if (!s->nr)
     s->n = 0;
   if (s->nr == VC_HAND_RANGES || nverts + more > VC_HAND_VERTS - s->n ||
-      at + (words + VC_HAND_HEAD) * 4 > bytes) { /* (at is past bytes in a full pool) */
+      (VH_MUTANT(15) ? (words + VC_HAND_HEAD) * 4 > bytes - at : at + (words + VC_HAND_HEAD) * 4 > bytes)) { /* (at past bytes: a full pool) */
     st->full++;
     return NULL;
   }
@@ -7261,7 +7261,8 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
   *first = s->n;
   s->n += nverts;
   s->nverts = nverts;
-  s->faces = 0;
+  s->faces = s->models = s->full = s->tests = s->pins = 0;
+  s->pin = g_vc_hand_pins;
 #ifdef VH_TEST
   s_hand_gen = s_rec[VC_LOGIC].gen;
 #endif
@@ -7273,6 +7274,10 @@ static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
   st->draws++;
   st->verts += s->nverts;
   st->faces += s->faces;
+  st->models += s->models;
+  st->full += s->full;
+  st->tests += s->tests;
+  st->pins += s->pins;
 }
 
 VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
@@ -7332,9 +7337,12 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
       break;
   if (i == (int)s->nr)
     return 0; /* another renderer's */
-  if (!hand_good(s, i)) { /* a later list's words are there: another renderer's record, or his without its set */
+  if (VH_MUTANT(18) && s->full)
+    return 0;
+  if (!hand_good(s, i)) { /* a later list's words are there: another renderer's record, or theirs without its set */
     const int cur = pres || !s_rtab;
-    if (cx_find(cur ? s_rec[pres].tab : s_rtab, cur ? s_rec[pres].gen : s_rgen, xy[0]) == VCX_SPYRO)
+    const int cx = cx_find(cur ? s_rec[pres].tab : s_rtab, cur ? s_rec[pres].gen : s_rgen, xy[0]);
+    if (cx == VCX_SPYRO || (g_vc_handover >= 2 && (cx == VCX_MOBY || cx == VCX_SPEC) && !VH_MUTANT(17)))
       st->stale++;
     return 0;
   }
@@ -7393,9 +7401,9 @@ static void hand_lines(int window) {
     }
     if (s.draws | s.full | s.walked | s.lost | s.stale)
       PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
-               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375)",
+               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376)",
                k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
-               s.lost, s.stale);
+               s.lost, s.stale, s.models, s.tests, s.pins);
   }
 }
 
@@ -7902,10 +7910,12 @@ void psx_vcache_enable(int mode) {
     if (f && f[0] >= '0' && f[0] <= '7')
       psx_vcache_set_fast_record(f[0] - '0');
   }
-  { /* #375: VC_HANDOVER=0/1, handover= (host builds) */
+  { /* #375, #376: VC_HANDOVER=0/1/2, handover= (host builds) */
     const char *const o = getenv("VC_HANDOVER");
     if (o && *o)
-      psx_vcache_set_handover(o[0] != '0');
+      psx_vcache_set_handover(atoi(o));
+    if (getenv("VC_HANDOVER_PINS"))
+      g_vc_hand_pins = atoi(getenv("VC_HANDOVER_PINS")) != 0;
   }
   { /* #272: VC_HELPER=0/1/2 (psx_vcache_set_helper), 1 with its thread here */
     const char *const h = getenv("VC_HELPER");
