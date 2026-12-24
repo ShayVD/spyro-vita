@@ -40,6 +40,14 @@
 #include "render_hand.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
 
+/* #375: the draw's corners handed to the walk (psx_vcache.h) */
+#if RENDER_PRES
+#define psx_vc_hand_begin pres_vc_hand_begin
+#define psx_vc_hand_end pres_vc_hand_end
+#define g_vc_handover g_pres_vc_handover
+#endif
+#define HAND_VERTS 0x100u /* a part record's end is 10 bits of byte offset */
+
 extern char g_Spyro[];
 extern char g_Models[];     /* the model table's address */
 extern char g_Camera[];
@@ -359,7 +367,31 @@ static void SatKeep(const SatState *ss, u32 n, const u32 *j, const u32 *xy, cons
 /* PartVertices, native: the same steps and stores; V0 is a pair of locals,
  * starting from what the GTE held, and each part's last RTPS and INTPL go
  * back to the register file before the next part's matrix does. */
-static void PartVertices(u32 floor, SatState *sat) {
+/* #375: with the draw handed over (hand), a slot's last projection is kept as
+ * its vertex's entry and nothing is recorded; cam (NULL: not clipped) keeps
+ * the camera-space points the clip points are cut from. */
+typedef struct {
+  VcHand *set;
+  u32 first; /* its vertices' first entry */
+  float (*cam)[3];
+  u32 made; /* its projections */
+} Handed;
+
+static inline void HandVertex(Handed *hand, const NgteRtp *t, u32 fp) {
+  const u32 j = (fp - 4 - P32_ENC(SCRATCH_BASE)) >> 2;
+  psx_vc_hand_vert(hand->set, hand->first + j, t->m1, t->m2, t->m3, t->sz3, t->flag, t->sxy,
+                   hand->cam ? hand->cam[j] : NULL);
+}
+
+/* the RTPS, recorded in the vertex cache unless the draw is handed over */
+static inline NgteRtp Project(const NgteProj *P, u32 vxy, u32 vz, Handed *hand) {
+  if (!hand)
+    return ngte_rtps_w(P, vxy, vz);
+  hand->made++;
+  return ngte_rtps(P, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz));
+}
+
+static void PartVertices(u32 floor, SatState *sat, Handed *hand) {
   u32 *rec = (u32 *)P32_DEC((P32_ENC(WORK) + W_PARTS));
   u32 info = rec[PR_INFO];
   u32 fp = P32_ENC(SCRATCH_BASE), sp = P32_ENC(WORK) + W_VERTS;
@@ -368,7 +400,7 @@ static void PartVertices(u32 floor, SatState *sat) {
    * which Spyro's models don't have); here it is skipped (dead) */
   u32 cxy = 0, cz = 0, dead = 1;
   /* #242: name the projections (Spyro clipped, the cache recording) */
-  const int name = floor && __builtin_expect(g_psyxRtpDeriveHook != 0, 0);
+  const int name = !hand && floor && __builtin_expect(g_psyxRtpDeriveHook != 0, 0);
   /* #310: the saturated ones named into sat (NULL: the cache isn't recording) */
   NgteSync sync;
   ngte_sync_init(&sync);
@@ -385,6 +417,8 @@ static void PartVertices(u32 floor, SatState *sat) {
     if ((s32)info < 0)
       SetMatrix(rec + PR_MATRIX);
     P = ngte_proj_get();
+    if (hand)
+      psx_vc_hand_proj(hand->set, P.ofx, P.ofy, P.h);
     last = P32_ENC(SCRATCH_BASE) + ((info >> 14) & 0x3FF) - 4;
     stop = fp + 4;
     StreamInit(&a, rec, PR_A, info & 0x1000);
@@ -396,7 +430,7 @@ static void PartVertices(u32 floor, SatState *sat) {
           if (!made)
             t.sxy = t.sz3 = 0;
           else
-          t = ngte_rtps_w(&P, cxy, cz);
+          t = Project(&P, cxy, cz, hand);
           dead = 0;
           ngte_rtps_rec(&sync, cxy, cz, NGTE_RD_SZ3);
           DecodeA(&a);
@@ -410,6 +444,8 @@ static void PartVertices(u32 floor, SatState *sat) {
           cxy = (a.y << 16) + a.x;
           cz = a.z;
           AT32(fp - 4) = t.sxy;
+          if (hand && made && (again || last == stop))
+            HandVertex(hand, &t, fp);
           if (name && made && (again || last == stop))
             NameVertex(t.sxy, fp);
           if (sat && made && (again || last == stop) && (t.flag & NGTE_SAT))
@@ -433,7 +469,7 @@ static void PartVertices(u32 floor, SatState *sat) {
           if (!made)
             t.sxy = t.sz3 = 0;
           else
-          t = ngte_rtps_w(&P, cxy, cz);
+          t = Project(&P, cxy, cz, hand);
           dead = 0;
           ngte_rtps_rec(&sync, cxy, cz, NGTE_RD_SZ3);
           DecodeA(&a);
@@ -450,6 +486,8 @@ static void PartVertices(u32 floor, SatState *sat) {
           }
           cz = (u32)o.mac1;
           cxy = (u32)o.mac2 + ((u32)o.mac3 << 16);
+          if (hand && made && (again || last == stop))
+            HandVertex(hand, &t, fp);
           if (name && made && (again || last == stop))
             NameVertex(t.sxy, fp);
           if (sat && made && (again || last == stop) && (t.flag & NGTE_SAT))
@@ -464,7 +502,7 @@ static void PartVertices(u32 floor, SatState *sat) {
       }
     }
     /* asm 80024A14: the part's last vertex */
-    t = ngte_rtps_w(&P, cxy, cz);
+    t = Project(&P, cxy, cz, hand);
     ngte_rtps_rec(&sync, cxy, cz, NGTE_RD_SZ3);
     sp += 0x10;
     fp += 4;
@@ -476,6 +514,8 @@ static void PartVertices(u32 floor, SatState *sat) {
       AT32(sp - 0xC) = cxy;
       AT32(sp - 0x8) = (u32)(s32)(s16)cz;
     }
+    if (hand)
+      HandVertex(hand, &t, fp);
     if (name)
       NameVertex(t.sxy, fp);
     if (sat && (t.flag & NGTE_SAT))
@@ -560,7 +600,22 @@ typedef struct {
   u32 lo, hi;
   u32 bias, shift;
   const SatState *sat; /* #310: this draw's names, if it named a vertex (else NULL) */
+  const Handed *hand;  /* #375: the draw's corners are handed to the walk (else NULL) */
 } Faces;
+
+/* #375: the names of the next record's corners (vertices by index), in the
+ * pool in front of it. The draw's room was made sure of at its begin. */
+static inline void HandNames(const Faces *f, u32 a, u32 b, u32 c, u32 d) {
+  const u32 n = f->hand->first;
+  psx_vc_hand_name(f->hand->set, g_nd.wp, n + a, n + b, n + c, n + d);
+  g_nd.wp += VC_HAND_NAMES;
+}
+
+/* #375: a triangle dropped with no area (n, its NCLIP): its corners by index */
+static inline void HandDrop(const Faces *f, s32 n, u32 a, u32 b, u32 c, u32 xa, u32 xb, u32 xc) {
+  if (n == 0 && __builtin_expect(f->hand != NULL, 0))
+    psx_vc_hand_drop(f->hand->set, f->hand->first + a, f->hand->first + b, f->hand->first + c, xa, xb, xc);
+}
 
 /* A face's depth bucket from its summed SZ (with the face's bias, its
  * colour word's top 4 bits), or 0 if it's behind. */
@@ -650,6 +705,8 @@ static void EmitGT3(Faces *f, u32 face, u32 w1, u32 i0, u32 i1, u32 i2, u32 c0, 
     const u32 uv[3] = {from_quad ? uv2 >> 16 : AT32(face - 0xC), AT32(face - 0x8), uv2};
     SatKeep(f->sat, 3, j, xy, uv);
   }
+  if (f->hand)
+    HandNames(f, i0 >> 2, i1 >> 2, i2 >> 2, 0);
   {
     u32 *r = nd_open(3);
     if (r) { /* D86: the record from the values; the xy the face loop stored */
@@ -701,8 +758,10 @@ static void DrawFaces(Faces *f, u32 face, u32 end) {
       AT32(prim + 0x14) = xy1;
       AT32(prim + 0x20) = xy2;
       face += 0x14;
-      if (!(w0 & 1) && n <= 0)
+      if (!(w0 & 1) && n <= 0) {
+        HandDrop(f, n, i0 >> 2, i1 >> 2, i2 >> 2, xy0, xy1, xy2);
         continue;
+      }
       EmitGT3(f, face, w1, i0, i1, i2, c0, c1, 0);
     } else {
       /* asm 80024C9C: a quad, drawn whole or as the half facing the camera */
@@ -722,6 +781,8 @@ static void DrawFaces(Faces *f, u32 face, u32 end) {
         s32 n012 = m012, n312;
         ngte_sxy0(&sync, xy3);
         n312 = ngte_nclip_s(&sync);
+        HandDrop(f, n012, i1 >> 2, i0 >> 2, i2 >> 2, xy1, xy0, xy2); /* (the first half faces the other way) */
+        HandDrop(f, n312, i3 >> 2, i1 >> 2, i2 >> 2, xy3, xy1, xy2);
         if (n012 >= 0) {
           if (n312 <= 0)
             continue;
@@ -748,6 +809,8 @@ static void DrawFaces(Faces *f, u32 face, u32 end) {
         const u32 uv[4] = {AT32(face - 0xC), AT32(face - 0x8), uv2, uv2 >> 16};
         SatKeep(f->sat, 4, j, xy, uv);
       }
+      if (f->hand)
+        HandNames(f, i0 >> 2, i1 >> 2, i2 >> 2, i3 >> 2);
       {
         u32 *r = nd_open(4);
         if (r) {
@@ -832,7 +895,17 @@ static u32 ClipEdge(u32 out, u32 hp, u32 hq, u32 cp, u32 cq, u32 xyp, u32 xyq, u
  * last two points are swapped into strip order), since two clip points of
  * different edges often fall on one pixel. Handed over in the order
  * ClipEdge made them, with nothing projected or handed over between. */
-static void ClipHand(u32 prim, u32 n, const ClipPt *pt) {
+static void ClipHand(const Faces *f, u32 prim, u32 n, const ClipPt *pt) {
+  if (f->hand) { /* #375: the clip points' entries cut here, in 3D, and all of them named */
+    const Handed *const h = f->hand;
+    u32 at[4] = {0, 0, 0, 0}, i;
+    for (i = 0; i < n; i++)
+      at[n == 4 && i >= 2 ? i ^ 1u : i] =
+          pt[i].clip ? psx_vc_hand_cut(h->set, h->cam[pt[i].ja], h->cam[pt[i].jb], pt[i].t, pt[i].xy) - h->first
+                     : pt[i].ja;
+    HandNames(f, at[0], at[1], at[2], at[3]);
+    return;
+  }
   if (__builtin_expect(g_psyxRtpDeriveHook != 0, 0)) {
     u32 an = 0, i;
     for (i = 0; i < n; i++)
@@ -883,8 +956,13 @@ static void ClipTriangle(Faces *f, u32 flags, u32 w1, u32 v0, u32 v1, u32 v2, u3
     u32 n = (u32)ngte_nclip(xy0, xy1, xy2);
     if ((s32)flags < 0)
       n = 0u - n;
-    if ((s32)n <= 0)
+    if ((s32)n <= 0) {
+      if ((s32)flags < 0)
+        HandDrop(f, (s32)n, v1 >> 4, v0 >> 4, v2 >> 4, xy1, xy0, xy2);
+      else
+        HandDrop(f, (s32)n, v0 >> 4, v1 >> 4, v2 >> 4, xy0, xy1, xy2);
       return;
+    }
   }
   col0 = WORD_AT(f->colours, c0);
   col1 = WORD_AT(f->colours, c1);
@@ -901,6 +979,8 @@ static void ClipTriangle(Faces *f, u32 flags, u32 w1, u32 v0, u32 v1, u32 v2, u3
       const u32 uv[3] = {uv0, uv1, uv2};
       SatKeep(f->sat, 3, j, xy, uv);
     }
+    if (f->hand)
+      HandNames(f, v0 >> 4, v1 >> 4, v2 >> 4, 0);
     AT32(prim + 0x4) = ((col0 << 8) >> 8) + 0x34000000u;
     AT32(prim + 0x10) = col1;
     AT32(prim + 0x1C) = col2;
@@ -969,7 +1049,7 @@ static void ClipTriangle(Faces *f, u32 flags, u32 w1, u32 v0, u32 v1, u32 v2, u3
     /* three points: POLY_GT3 */
     AT8(prim + 7) = 0x34;
     AT32(prim) = TAG_GT3;
-    ClipHand(prim, 3, pt);
+    ClipHand(f, prim, 3, pt);
     LinkPrim(f, bucket, tail, 0x28, ND_K_GT3);
   } else {
     /* four: POLY_GT4, the last two points swapped into strip order */
@@ -983,7 +1063,7 @@ static void ClipTriangle(Faces *f, u32 flags, u32 w1, u32 v0, u32 v1, u32 v2, u3
     AT32(prim + 0x30) = c;
     AT8(prim + 7) = 0x3C;
     AT32(prim) = TAG_GT4;
-    ClipHand(prim, 4, pt);
+    ClipHand(f, prim, 4, pt);
     LinkPrim(f, bucket, tail, 0x34, ND_K_GT4);
   }
 }
@@ -1091,6 +1171,8 @@ static u32 SpyroDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   const u8 *hdr;
   Faces f;
   SatState ss, *sat = NULL; /* #310 */
+  Handed handed, *hand = NULL; /* #375 */
+  float cam3[HAND_VERTS][3];
   int part;
   (void)a0_;
   (void)a1_;
@@ -1263,14 +1345,33 @@ static u32 SpyroDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
 
   /* asm 80024404: the vertices */
   floor = AT32(spyro + SP_FLOOR_DIST);
-  if (__builtin_expect(g_psyxRtpDeriveHook != 0, 0)) { /* #310: name the saturated ones */
+  hdr = HPTR(const u8, body_hdr);
+  if (g_vc_handover && g_nd.on && g_nd.base && g_psyxRtpDeriveHook) { /* #375 */
+    /* the most the draw can need: a record per face, or, clipped, two (a
+     * quad's halves) of a GT4 each, with two clip points each */
+    const u32 faces = *HPTR(const u32, AT32(hdr + AN_FACES)) / 0x14;
+    const u32 recs = floor ? 2 * faces : faces;
+    u32 nverts = 0;
+    for (part = 0; part < 3; part++) {
+      const u32 end = (rec0[part * PR_WORDS + PR_INFO] >> 16) & 0xFF;
+      nverts = end > nverts ? end : nverts;
+    }
+    handed.set = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp, nverts,
+                                   floor ? 2 * recs : 0, recs * (ND_MAXW + VC_HAND_NAMES), &handed.first);
+    if (handed.set) {
+      handed.cam = floor ? cam3 : NULL;
+      handed.made = 0;
+      hand = &handed;
+      g_nd.wp += VC_HAND_HEAD;
+    }
+  }
+  if (!hand && __builtin_expect(g_psyxRtpDeriveHook != 0, 0)) { /* #310: name the saturated ones */
     const u32 p0 = *(u32 *)D_800757B0;
     memset(&ss, 0, sizeof ss);
     ss.seq = (p0 >> 3) ^ (p0 >> 10) ^ (p0 >> 17);
     sat = &ss;
   }
-  PartVertices(floor, sat);
-  hdr = HPTR(const u8, body_hdr);
+  PartVertices(floor, sat, hand);
   if (floor)
     FloorHeights(hdr, floor);
 
@@ -1288,6 +1389,7 @@ static u32 SpyroDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   f.prim = *(u32 *)D_800757B0;
   f.colours = HPTR(const u8, colours);
   f.sat = sat && sat->any ? sat : NULL; /* #310 */
+  f.hand = hand;
   {
     u32 faces = AT32(hdr + AN_FACES);
     const u8 *list = HPTR(const u8, faces);
@@ -1299,6 +1401,8 @@ static u32 SpyroDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       DrawFacesClipped(&f, start, end);
   }
   LinkBuckets(&f);
+  if (hand)
+    psx_vc_hand_end(hand->set, g_nd.wp, hand->made);
   nd_end();
   return 0; /* v0 is dead at every caller (tools/oracle/ignore_ranges.txt) */
 }

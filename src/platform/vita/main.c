@@ -317,6 +317,12 @@
  *                       read up front, 1 the short path alone, 0 the full
  *                       body for every polygon (as before #233; D226; the
  *                       same pictures; #274)
+ *       handover=1      with persp or subpixel and native_draw=1, Spyro's
+ *                       vertices given to the walk at their exact places
+ *                       with his records, not recorded in the vertex cache
+ *                       and looked up by their pixels (#375,
+ *                       docs/moby-gpu.md; a trial, default 0, not in the
+ *                       options menu). A vcache handover line with 1
  *       vc_helper=N     with persp or subpixel, the logic draw's kept
  *                       projections: 1 worked out by a helper on core 2
  *                       while the game thread records (#272, D270), 2
@@ -493,6 +499,7 @@ static int s_vc_repeat = 2;     /* vc_repeat= (#228, #259): psx_vcache_set_repea
 static int s_vc_fast_rec = 7;   /* vc_fast_rec= (#259, D281): psx_vcache_set_fast_record */
 static int s_found_fast = 2;    /* found_fast= (#274): psx_vcache_set_found_fast (D226) */
 static int s_vc_helper = 0;     /* vc_helper= (#272, D270): psx_vcache_set_helper */
+static int s_handover = 0;      /* handover= (#375): psx_vcache_set_handover */
 int vita_vchelp_init(void);     /* pres_thread.c (#272) */
 void nd_init(void (*log)(const char *fmt, ...));
 
@@ -787,6 +794,8 @@ static void read_config(void) {
       const int m = atoi(v);
       s_found_fast = m < 0 ? 0 : m > 2 ? 2 : m;
     }
+    else if (!strcmp(line, "handover")) /* #375 */
+      s_handover = atoi(v) != 0;
     else if (!strcmp(line, "vc_helper")) { /* #272: 0 to 2 */
       const int m = atoi(v);
       s_vc_helper = m < 0 ? 0 : m > 2 ? 2 : m;
@@ -1272,6 +1281,9 @@ int main(int argc, char **argv) {
   psx_vcache_set_fast_record(s_vc_fast_rec); /* #259 */
   psx_vcache_set_found_fast(s_found_fast);   /* #233 (D226), #274 */
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
+  psx_vcache_set_handover(s_handover);        /* #375 */
+  if (s_handover)
+    vita_log("handover=1: Spyro's corners go to the walk with his records (#375)");
   if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
     s_vc_helper = 0;
     psx_vcache_set_helper(0);

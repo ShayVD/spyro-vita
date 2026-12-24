@@ -1719,8 +1719,14 @@ int pc_gpu_init(void) {
   s_res = g_pc_opts.res;
   if (depth_init() != 0 || build_programs() != 0)
     return -1;
-  if (s_vc)
+  if (s_vc) {
     psx_vcache_enable(2); /* the GTE's exact projections recorded (D39) */
+    if (getenv("VC_HANDOVER")) { /* #375, a trial: 0 or 1, both with the renderers' records it needs (before nd_init) */
+      if (!g_native_draw)
+        g_native_draw = 1;
+      host_log("gpu: handover=%d (#375)", g_vc_handover);
+    }
+  }
   glGenVertexArrays(1, &s_vao_prim);
   glGenVertexArrays(1, &s_vao_quad);
   glGenBuffers(1, &s_vbo);
@@ -1763,6 +1769,9 @@ int pc_gpu_init(void) {
 
 void pc_gpu_report(int vblank) {
   unsigned n = s_st.pictures ? s_st.pictures : 1;
+  if (g_vc_handover)
+    host_log("gpu %d: handover: %u and %u (in-between) of Spyro's polygons answered from his own corners (#375)", vblank,
+             g_vc_hand_stats[0].walked, g_vc_hand_stats[1].walked);
   host_log("gpu %d: %u draws, %u triangles, %u pictures (%u of the display; %llu us each on the "
            "game thread), %u VRAM uploads (%llu us), %u copies into targets (%u moves), %u "
            "readbacks (%u replayed; %llu us), %d targets at %dx%d",

@@ -110,3 +110,25 @@ add_test(NAME vcache_seam COMMAND test_vcache_seam)
 add_test(NAME vcache_seam_mutant6 COMMAND test_vcache_seam)
 set_tests_properties(vcache_seam_mutant6 PROPERTIES ENVIRONMENT VC_SEAM_MUTANT=6)
 spyro_mutant_test(vcache_seam_mutant6 "test_vcache_seam: FAILED")
+
+# #375: a renderer's own corners handed to the walk (psx_vcache.h VcHand): each
+# drawn at its exact place, a list walked twice the same both times, a later
+# list's records and names that don't fit looked up in the table. The mutants:
+# 7 a range good for ever; 8 no near rule; 9 a corner behind the eye taken as a
+# place; 10 good in its own frame only; 11 the names' mark not compared;
+# 12 a dropped triangle's corners left apart (a crack where it is missing).
+add_executable(test_vcache_hand test_vcache_hand.c
+  "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
+  "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
+target_link_libraries(test_vcache_hand PRIVATE spyro_platform_common m pthread)
+target_include_directories(test_vcache_hand PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_vcache_hand PRIVATE VH_TEST=1)
+target_compile_options(test_vcache_hand PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_vcache_hand PRIVATE -m32 -no-pie)
+add_test(NAME vcache_hand COMMAND test_vcache_hand)
+foreach(m 7 8 9 10 11 12)
+  add_test(NAME vcache_hand_mutant${m} COMMAND test_vcache_hand)
+  set_tests_properties(vcache_hand_mutant${m} PROPERTIES ENVIRONMENT VC_HAND_MUTANT=${m})
+  spyro_mutant_test(vcache_hand_mutant${m} "test_vcache_hand: FAILED")
+endforeach()
