@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** steps 1 to 4 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d). With `terrain_gpu=1` the GPU draws the far and middle opaque terrain from buffers, moving terrain and the in-between frame included. Its cost on the Vita isn't measured, so the switch stays 0 by default.
+**Status:** steps 1 to 5 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included. Its cost on the Vita isn't measured, so the switch stays 0 by default.
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -595,6 +595,8 @@ Each needs the owner's yes. The step's report leaves the script, the VPK and its
 | **Step 3** (the main one) | `terrain_gpu` 0 and 1, same routes, distance 1× and maximum | The same, plus game thread, terrain, walk and `expand` ms; free video memory | Is it faster, and by how much? |
 | **Step 4** | 0 and 1 in Metalhead, Tree Tops, Artisans and Toasty; Artisans also at 30 Hz logic with every in-between frame | The same, plus the presenter's thread | Does moving terrain stay whole on the SGX (the pools' fence), and what does the presenter's core gain? |
 | **Step 5** | 0 and 1, routes with walls at the camera | The same; captures of clipped faces | Does the SGX clip as Vita3K does? |
+
+Step 5's run replaces those of steps 3 and 4: it compares 0 and 1 with all of them in, on Metalhead, Artisans and Toasty (D335).
 
 Step 1's run is worth queuing first: if the depth test is dear on the SGX, steps 3 to 6 change. Steps 2 and 3 can go on meanwhile, at the risk of that rework.
 

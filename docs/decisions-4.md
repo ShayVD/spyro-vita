@@ -645,3 +645,21 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **The draw-distance limiter** counts records, so it can hold a slightly different distance: 3 of 356 software-renderer shots differ with it on.
 - **Not chosen:** still caching the undrawn vertices (0 changed answers, but no vertex work saved; `same-answers.patch` in the run folder); per-sector vertex lists made in `fill_build` (stale if a level changes its faces, 4 KB).
 - **Checked:** gate PASS; 1x 0 changed on 8 routes; `tests/lod` with 6 new mutants; the sweep 5 of 5. Not run on a Vita: the A/B is `runs/vita/issue-368-1/hw-session-368-1.sh`.
+
+### D335. Near faces and walls on the GPU (`terrain_gpu=1`, #359 with #370, after D333)
+
+- **Chosen:** the GPU draws all opaque terrain of a level, in the game's frame and the in-between frame. A face under zsum 0x2000 is cut into the game's own 2x2 or 4x4 pieces, each with its own slot and its part of the finer texture, and the hardware clips them. Whoever draws the frame picks the faces with its own camera; the renderer makes the pieces once per pool filling, with their textures in one 512x512 atlas under the 3-swap rule.
+- **Why pieces, not whole faces:** one slot for a whole face puts it on the wrong side of Spyro in 812 of 2,786 lists on the Stone Hill route.
+- **Without room:** no free texture place shows the 32x32 texture in the right order; no room for the pieces gives the sector to the CPU. Neither happened in any run; tests force both.
+- **Still the CPU's:** semi-transparent faces (6 levels), a sector whose faces changed, loads, the title, cutscenes, the credits, `subpixel=0`.
+- **#370:** a low-poly face goes by its farthest corner, as in `DrawLowSectors`. The strip beside Metalhead's towers is gone.
+- **Also fixes a fault of D333:** with every sector drawn and the last one moved, `terrain_gpu=1` could refuse the index list and draw no terrain (08bcb5b0). A refused list now counts as `lost`, and the CPU draws the next pictures.
+- **Counts, not times:** in Vita3K the CPU's opaque terrain is down to 3 or 4 records a vblank on four routes. Over 35 levels at 4x, net of uploads, 97% of the bytes and records are gone (step 4: 66% of the bytes); the lowest is Tree Tops, 50%. That table is from before 4a4369e6.
+- **Checked:** gate PASS; mode 0 the same answers on 8 of 8 routes at 1x and 2x, and pixel-identical on 9 Vita3K routes (796 shots, 66 window grabs); game state the same in modes 0 and 1 in all 35 levels; the sweep in both modes; 18,413 near faces against the game's own pieces, 0 missed.
+- **Pictures, mode 1 against 0:** near textures straight where mode 0 bends them; no stray wedges with the camera inside a tree or wall, and no torn floor in Twilight Harbor. No hole or crack found that mode 0 doesn't have.
+- **Accepted misses:**
+  - Six levels pass 12,000 vertices (at most 17,107, Ice Cavern at 4x; all under 20,000). Added draws are at their limit, 6 of 6.
+  - 272 of 30,929 pieces are one slot off, about as many as whole faces (0.7 to 0.9%).
+  - `GridCorrect`'s shift of inner points isn't copied, so some texels sit a pixel or two off.
+- **Open, only hardware can settle:** whether the SGX clips faces through the camera as Vita3K does. The W clamp stays on, gxm's default; Vita3K ignores it. A second VPK has it off.
+- **Default stays 0** until the hardware A/B (`runs/vita/issue-359-1/hw-session-359-1.sh`). It compares modes 0 and 1 with all of steps 3 to 5 in, so it answers #357's go or no-go question for the code as it is now.

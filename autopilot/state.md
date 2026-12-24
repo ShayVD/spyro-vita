@@ -9,40 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 359,
-      "attempt": 1,
-      "agent": "a4e986547ebe2fc0b",
-      "branch": "feat/359-gpu-terrain-step-5-near-faces-on-the-gpu",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-359",
-      "files": [
-        "src/game/env_hand.c",
-        "src/platform/common/terrain_mesh.c",
-        "src/platform/vita/terrain_gl.c",
-        "src/platform/pc/terrain_gl.c",
-        "tests/terrain/",
-        "src/platform/common/psx_terrain.h",
-        "src/platform/common/psx_vcache.h",
-        "src/platform/common/vcache.c",
-        "src/platform/common/gpu_walk.c",
-        "src/platform/pc/gpu_gl.c",
-        "src/platform/vita/gpu_gl.c",
-        "src/game/render_ctx.c",
-        "src/game/pres/pres_draw.c",
-        "src/platform/common/psx_gpu.h",
-        "src/platform/linux32/gpu_soft.c",
-        "tests/pres/",
-        "tests/walk/",
-        "tests/vcache/",
-        "THIRD_PARTY_NOTICES.md",
-        "docs/terrain-gpu.md",
-        "docs/translation-log.md"
-      ],
-      "started_at": "2026-12-23T22:24:00+0100",
-      "reported": true
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -438,18 +405,20 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "expected": "game thread plus walk at least 2.0 ms a vblank less, GPU worst window at most 11 ms, no more late vblanks (drop under 1.0 ms or GPU over 13 ms)",
       "issue": 357,
       "needs": "hardware",
-      "status": "queued",
+      "status": "dropped",
       "target": "vita",
-      "ab": "runs/vita/issue-357-1/hw-session-357-1.sh (SHA-1 624b8a1f), VPK spyro-vita-357-1.vpk (9241a511), 19 runs, ~80 min; read run c1 (terrain_check=1) first, then read-357-1.py"
+      "ab": "runs/vita/issue-357-1/hw-session-357-1.sh (SHA-1 624b8a1f), VPK spyro-vita-357-1.vpk (9241a511), 19 runs, ~80 min; read run c1 (terrain_check=1) first, then read-357-1.py",
+      "result": "not run: replaced by #359's A/B, which has its code in (D335)"
     },
     {
       "title": "Hardware A/B of #358 (D333: terrain_gpu=1 with moving terrain and in-between frames)",
       "expected": "moving terrain whole on the SGX (the 3-swap rule); presenter core time down; no more late vblanks. After the A/B of #357",
       "issue": 358,
       "needs": "hardware",
-      "status": "queued",
+      "status": "dropped",
       "target": "vita",
-      "ab": "runs/vita/issue-358-1/hw-session-358-1.sh (SHA-1 764019ce), VPK spyro-vita-358-1.vpk (6d8ccea5), 21 runs, ~80 min; read-358-1.py"
+      "ab": "runs/vita/issue-358-1/hw-session-358-1.sh (SHA-1 764019ce), VPK spyro-vita-358-1.vpk (6d8ccea5), 21 runs, ~80 min; read-358-1.py",
+      "result": "not run: replaced by #359's A/B, which has its code in (D335)"
     },
     {
       "title": "Hardware A/B of #368 (D334: the fill rule transforms only its marked faces)",
@@ -459,6 +428,15 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "status": "queued",
       "target": "vita",
       "ab": "runs/vita/issue-368-1/hw-session-368-1.sh (SHA-1 a1901e22), three VPKs, 18 runs, ~60 min; read-368.py"
+    },
+    {
+      "title": "Hardware A/B of #359 (D335: terrain_gpu=1 with steps 3 to 5, all opaque terrain on the GPU)",
+      "expected": "game thread plus walk at least 2.0 ms a vblank less, GPU worst window at most 11 ms, no more late vblanks (drop under 1.0 ms or GPU over 13 ms); faces through the camera drawn right on the SGX",
+      "issue": 359,
+      "needs": "hardware",
+      "status": "queued",
+      "target": "vita",
+      "ab": "runs/vita/issue-359-1/hw-session-359-1.sh (SHA-1 7f8fb150), VPKs spyro-vita-359-1.vpk (215897f5) and -wclamp-off (5e035a5a), 19 runs, ~75 min; pictures first, then read-359-1.py. Replaces the A/Bs of #357 and #358"
     }
   ],
   "owner_decisions": [
