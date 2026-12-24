@@ -833,3 +833,11 @@ No function translated and nothing taken from OpenPete.
 | Function | Method | Verified by | Known differences |
 |---|---|---|---|
 | `SpyroShadow`, `MobyShadows` (`src/game/shadows_hand.c`), `GlowsAndSparkles`, `DragonRing` (`src/game/particles_hand.c`), `psx_vc_hand_point`, `psx_vc_hand_unmodel` (`psx_vcache.h`, `vcache.c`) | The port's own. With `handover=3` their projections go to a `VcHand` set instead of the vertex table; `MobyShadows`' RTPT becomes three RTPS | `test_vcache_hand` with mutants 7 to 23; the same answers with 0, 1 and 2 on 8 routes; every corner on S and H within 0.0005 px of its double-precision place; 9 Vita3K routes identical with 0; traces, saves and limiter values the same; ctest and the sweep with 0 and 3 | With 3, corners that had taken another object's point move to their own. With 0 to 2 nothing changes |
+
+## Lit mobys' corners handed to the walk (2026-12-24, issue #380)
+
+No function translated and nothing taken from OpenPete.
+
+| Function | Method | Verified by | Known differences |
+|---|---|---|---|
+| `LitDraw`, `LitMoby` (`src/game/moby_hand.c`), `psx_vc_hand_proj`, `psx_vc_hand_drop` (`psx_vcache.h`), `vcache.c` | The port's own. With `handover=4` their projections go to a `VcHand` set instead of the vertex table | `test_vcache_hand` with mutants 7 to 26; the same answers with 0 to 3 on 8 routes; every HUD vertex within 0.0001 px of its double-precision place; 9 Vita3K routes identical with 0; traces, saves and limiter values the same; ctest, and the sweep with 0 and 4 | With 4, corners that had taken another object's point move to their own. With 0 to 3 nothing changes |

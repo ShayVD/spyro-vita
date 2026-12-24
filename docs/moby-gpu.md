@@ -206,6 +206,7 @@ A GPU path must leave every line here as it is. All of it is **read** in code.
   - They were the main users of the mobys' points. Most shadow corners now get their own exact point, but a few triangles lose perspective because their centre has no usable projection of its own.
   - No-area triangles need the pin rule, in-line ones too. Without it mobys have more open pixels than before the hand-over.
   - A crowded table can bend a wall in modes 0 and 1 (S, vb 14146), because only the sky may read the overflow (#379).
+- **Lit mobys: built in #380 as `handover=4` (D342), off by default.** On S, H, the demo and 35 levels at 4x, all LitDraw polygons are answered from their own sets, with no table records. That takes 6 to 9% of the projections out of the table; `EnvDraw` (79 to 83%) and `SkyDraw` (15 to 20%) are nearly all that is left. At 4x the most used is 4,184 of 8,192 entries and 8 of 16 ranges (Dark Hollow). Speed on the Vita: not measured yet.
 
 ### Spyro: hand-over only
 - **Today:** 0.75 ms, always 242 records and about 160 polygons.
@@ -233,6 +234,7 @@ A GPU path must leave every line here as it is. All of it is **read** in code.
 - It is clipped on screen against the portal's outline (`sky_clip_hand.c`). On the GPU that needs a stencil pass for one short scene.
 - **OpenPete:** the sky meshes in `cyclorama.c`, the portal's plane in `portal_plane.c`, both CPU.
 - **Proposal:** name the clipped points as part of #347.
+- **Not built (#347, D342).** On S 2,245 of 198,109 polygons are affine, none more than 4 colour levels wrong. The fault that can be seen is a cut corner with another point's depth (#381).
 
 ## 7. The in-between frame
 

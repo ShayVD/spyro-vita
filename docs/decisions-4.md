@@ -745,3 +745,15 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Checked:** gate PASS; the same answers with 0 (1x and 2x), 1 and 2 on 8 of 8 routes; 9 Vita3K routes the same with 0; traces, saves and the limiter's values the same; the sweep with 0 and 3; `test_vcache_hand` with mutants 20 to 23.
 - **Off by default.** Its hardware A/B (`runs/vita/issue-329-1/hw-session-329-1.sh`, 0, 2 and 3 from one VPK, about 70 minutes) replaces #376's and needs the owner's yes. #376's extra sides (1, and 2 without pins) are only worth a run if 2 doesn't pay.
 - **Next:** lit mobys and the portal sky (#380, #347).
+
+### D342. With `handover=4` the lit mobys hand over their corners too; the portal sky stays in the table (#380 and #347, step 5 of D338)
+
+- **What they are:** `LitDraw` draws the shaded models without a texture: gems, metal pieces, and the HUD's letters, counters and icons.
+- **Chosen:** each lit moby reserves room for its worst mix of faces and hands its corners to the walk with its records, at the model's own screen offset (a HUD model has its own). D327's near cap and D340's pin rule hold as for the other mobys. Near shiny faces are drawn from both sides as one record, so they need no pin. A moby without room is looked up as before, and counted (0 on every normal run).
+- **What goes:** every table record and lookup of `LitDraw`, in both frames: 6 to 9% of the table's projections. `EnvDraw` (79 to 83%) and `SkyDraw` (15 to 20%) are nearly all that is left.
+- **Seen in pictures:** thin edges of letters, icons and gems; fewer slits inside models (open pixels at 4x on S: 22,457 with 3 only, 5,601 with 4 only). Terrain beside a gem no longer takes the gem's point (largest 38.8 px, one corner at H vb 9924).
+- **The portal sky (#347) is not built.** On S 2,245 of 198,109 polygons are affine, and none is more than 4 colour levels wrong. It would need its own native-record path. The measuring found another fault that can be seen, a cut corner with another point's depth (horizon at vb 6710): #381.
+- **Checked:** gate PASS; the same answers with 0 (1x and 2x), 1, 2 and 3 on 8 of 8 routes; 9 Vita3K routes the same with 0; traces, saves and the limiter's values the same; the sweep with 0 and 4; `test_vcache_hand` with mutants 24 to 26.
+- **Sizes stay:** at 4x at most 4,184 of 8,192 entries and 8 of 16 ranges (Dark Hollow), so `VC_HAND_RANGES` can't be halved safely.
+- **Off by default.** Its hardware A/B (`runs/vita/issue-347-1/hw-session-347-1.sh`, 0, 3 and 4 from one VPK, about 70 minutes) replaces #329's and needs the owner's yes. The hand-over is now complete: all five renderer groups of D338 are in.
+- **Next:** #378 and #379 (the table and its log running out of room, with today's defaults), then #381.
