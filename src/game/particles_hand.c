@@ -35,6 +35,14 @@
 #include "render_hand.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
 
+/* #329, #348: with handover=3 the glows' and the ring's corners go to the
+ * walk with their records (psx_vcache.h) */
+#if RENDER_PRES
+#define psx_vc_hand_begin pres_vc_hand_begin
+#define psx_vc_hand_end pres_vc_hand_end
+#define g_vc_handover g_pres_vc_handover
+#endif
+
 extern char g_Camera[];
 extern char g_Particles[];     /* the particle list's pointer */
 extern char g_Glows[];         /* 16 glows of 0x24 bytes */
@@ -104,9 +112,9 @@ static inline void psync_init(PSync *s) {
 
 #define PSYNC_LO(w, v) (((w) & 0xFFFF0000u) | ((u32)(v) & 0xFFFFu))
 
-/* RTPS on V0 as moved (VXY0, VZ0) */
-static inline NgteRtp psync_rtps(PSync *s, u32 vxy, u32 vz) {
-  const NgteRtp o = ngte_rtps_w(&s->P, vxy, vz);
+/* RTPS on V0 as moved (VXY0, VZ0); record: in the vertex cache */
+static inline NgteRtp psync_rtps(PSync *s, u32 vxy, u32 vz, int record) {
+  const NgteRtp o = record ? ngte_rtps_w(&s->P, vxy, vz) : ngte_rtps(&s->P, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz));
   const u32 k = s->nr++ & 3;
   s->vxy[k] = vxy;
   s->vz[k] = vz;
@@ -302,7 +310,7 @@ static u32 ParticlesDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       a0 = AT32(p + 0x8);
       v0 = (cy - (at >> 16)) + ((cz - (a0 & 0xFFFFu)) << 16);
       {
-        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx);
+        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx, 1);
         sz = o.sz3;
         sxy = o.sxy;
         ps.rd19 = 1;
@@ -332,7 +340,7 @@ static u32 ParticlesDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       a0 = AT32(p + 0x8);
       v0 = (cy - (at >> 16)) + ((cz - (a0 & 0xFFFFu)) << 16);
       {
-        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx);
+        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx, 1);
         sz = o.sz3;
         sxy = o.sxy;
         ps.rd19 = 1;
@@ -343,7 +351,7 @@ static u32 ParticlesDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       p += 0x20;
       v0 = (cy - (w & 0xFFFFu)) + ((cz - (w >> 16)) << 16);
       AT8(p - 0x1D) = 0;
-      sxy2 = psync_rtps(&ps, v0, at).sxy;
+      sxy2 = psync_rtps(&ps, v0, at, 1).sxy;
       a0 = AT32(p - 0x10);
       if (sz == 0 || !PointOnScreen(sz, sxy, 0, 0x2000u))
         continue;
@@ -370,7 +378,7 @@ static u32 ParticlesDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       v0 = (cy - (at >> 16)) + ((cz - (a0 & 0xFFFFu)) << 16);
       AT8(p + 0x3) = 0;
       {
-        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx);
+        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx, 1);
         sz = o.sz3;
         sxy = o.sxy;
         ps.rd19 = 1;
@@ -413,7 +421,7 @@ static u32 ParticlesDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       v0 = (cy - (at >> 16)) + ((cz - (a0 & 0xFFFFu)) << 16);
       AT8(p + 0x3) = 0;
       {
-        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx);
+        const NgteRtp o = psync_rtps(&ps, v0, (at & 0xFFFFu) - cx, 1);
         sz = o.sz3;
         sxy = o.sxy;
         mac0 = (u32)o.mac0;
@@ -636,12 +644,29 @@ static u32 ParticlesDraw(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
 /* (func_800584C4)                                                        */
 /* ===================================================================== */
 
+/* #329, #348: a draw handed over: its set (NULL: recorded in the table) and
+ * the projections that aren't recorded */
+typedef struct {
+  VcHand *set;
+  u32 made;
+} Hand;
+
+static inline void HandBegin(Hand *h, u32 nverts, size_t words, u32 *first) {
+  h->set = NULL;
+  h->made = 0;
+  if (__builtin_expect(g_vc_handover < 3, 1) || !g_nd.on || !g_nd.base || !g_psyxRtpDeriveHook)
+    return;
+  h->set = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp, nverts, 0, words, first);
+  if (h->set)
+    g_nd.wp += VC_HAND_HEAD;
+}
+
 /* The glows: for each of 16 with a vertex count, its centre projected
  * (scaled down by a power of two far away), a draw mode packet (additive,
  * tpage 0x220), then a fan of Gouraud triangles (G3: the glow's colour at
  * the centre, black at the rim) round it, each kept unless all three
  * corners are off one side of the screen, into the bucket of its depth. */
-static void Glows(void) {
+static void Glows(Hand *hand) {
   const u32 cam = ADDR_ND(g_Camera), ot = MIPS_KUSEG(AT32(ADDR_ND(g_WorldOT)));
   u32 cx, cy, cz, g, n, prim = AT32(ADDR_ND(D_800757B0)), hi = 0, lo = 0;
   PSync ps;
@@ -657,10 +682,14 @@ static void Glows(void) {
   cy = AT32(cam + 0x2C);
   cz = AT32(cam + 0x30);
   psync_init(&ps);
+  if (hand->set)
+    psx_vc_hand_proj(hand->set, ps.P.ofx, ps.P.ofy, ps.P.h);
   g = ADDR_ND(g_Glows);
   for (n = 16; (s32)n > 0; n--, g += 0x24) {
     u32 verts = AT32(g + 0x0), pos, dx, dy, dz, sum, shift = 0, centre, sz, slot, f0, vl, colour;
     u32 mx, my; /* MAC1, MAC2 of the rim's first GPF */
+    u32 own = 0;
+    int named = 0; /* it has its entry (else, handed over, it is recorded in the table) */
     s32 sx, sy;
     if (verts == 0)
       continue;
@@ -678,14 +707,25 @@ static void Glows(void) {
       dy = SRA(dy, shift & 31);
       dz = SRA(dz, shift & 31);
     }
+    if (hand->set) { /* a draw mode, and a G3 for each rim point but the first */
+      named = psx_vc_hand_model(hand->set, g_nd.wp, 1, 0,
+                                2 + ND_BODY(ND_K_E1) + (size_t)(verts & 0xFFFFu) * (VC_HAND_NAMES + 2 + ND_BODY(ND_K_G3)), &own);
+      if (!named)
+        psx_vc_hand_full(hand->set);
+    }
     {
-      const NgteRtp o = psync_rtps(&ps, (dy & 0xFFFFu) | (dz << 16), dx);
+      const NgteRtp o = psync_rtps(&ps, (dy & 0xFFFFu) | (dz << 16), dx, !named);
       centre = o.sxy;
       sz = (u32)o.mac3;
+      if (named) { /* one entry for all its corners: each is as far from its own pixel as the centre is from its */
+        psx_vc_hand_point(hand->set, own, o.m1, o.m2, o.m3, o.sz3, o.flag, centre, 1);
+        hand->made++;
+      }
     }
     /* #216: the centre is this projection, whatever else shares its pixel:
      * the fan's own point, under the centre (its triangles' first vertex) */
-    PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_GLOWS) | VCD_SELF, centre, centre, centre, 0, 0);
+    if (!named)
+      PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_GLOWS) | VCD_SELF, centre, centre, centre, 0, 0);
     AT32(prim + 0x0) = 0x2000000u;
     AT32(prim + 0x4) = 0xE1000220u; /* draw mode: additive, tpage 0x220 */
     AT32(prim + 0x8) = 0u;
@@ -694,8 +734,11 @@ static void Glows(void) {
     sz <<= shift & 31;
     MIPS_DIV(AT32(g + 0x10) << 12, sz); /* the glow's size at that depth */
     sz = (sz >> 7) + AT32(g + 0x20);
-    if ((s32)sz <= 0)
+    if ((s32)sz <= 0) {
+      if (named)
+        psx_vc_hand_unmodel(hand->set, own);
       continue;
+    }
     if ((s32)(sz - 0xFFu) > 0)
       sz += 0x40u;
     if ((s32)(sz - 0x7FFu) > 0)
@@ -739,7 +782,8 @@ static void Glows(void) {
       /* #189: each rim is its centre's exact place plus this offset, at
        * the centre's depth, for the vertex cache; #216: and the centre's
        * own projection's place plus it, under the centre */
-      PSX_VC_DERIVE(VCD(VCD_OFFSET, VCD_GLOWS) | VCD_OWN, rim, centre, centre, (s32)mx, (s32)my);
+      if (!named)
+        PSX_VC_DERIVE(VCD(VCD_OFFSET, VCD_GLOWS) | VCD_OWN, rim, centre, centre, (s32)mx, (s32)my);
       do {
         u32 nx, ny, f2, rim2;
         ps.irw[1] = AT32(vl + 0x0);
@@ -765,10 +809,18 @@ static void Glows(void) {
         if ((s32)nx <= 0)
           f2 |= 8;
         rim2 = (nx & 0xFFFFu) | (ny << 16);
-        PSX_VC_DERIVE(VCD(VCD_OFFSET, VCD_GLOWS) | VCD_OWN, rim2, centre, centre,
-                      (s32)(nx - (u32)sx), (s32)(ny - (u32)sy));
+        if (!named)
+          PSX_VC_DERIVE(VCD(VCD_OFFSET, VCD_GLOWS) | VCD_OWN, rim2, centre, centre,
+                        (s32)(nx - (u32)sx), (s32)(ny - (u32)sy));
         AT32(prim + 0x18) = rim2;
         if (!((s32)(f0 & f1 & f2) > 0)) {
+          if (hand->set && g_nd.wp < g_nd.lim) {
+            if (named)
+              psx_vc_hand_name(hand->set, g_nd.wp, own, own, own, own);
+            else
+              psx_vc_hand_unnamed(hand->set, g_nd.wp);
+            g_nd.wp += VC_HAND_NAMES;
+          }
           Link(slot, prim, ND_K_G3);
           prim += 0x1C;
         }
@@ -789,12 +841,15 @@ static void Glows(void) {
  * by its spin and sized by its age, into the bucket of its depth. The
  * camera's rotation is kept in the light matrix while the cross's own
  * rotation is in use. */
-static void Sparkles(u32 dt) {
+static void Sparkles(u32 dt, Hand *hand) {
   const u32 cam = ADDR_ND(g_Camera), sin_tab = ADDR_ND(D_8006CBF8);
   const u32 ot = MIPS_KUSEG(AT32(ADDR_ND(g_WorldOT)));
   u32 prim = AT32(ADDR_ND(D_800757B0)), cx, cy, cz, s, end, hi = 0, lo = 0;
   PSync ps;
   int rf = 0; /* as ParticlesDraw's */
+  /* they are lines, which the walk never looks up: with the draw handed over
+   * nothing of theirs is recorded either (#329) */
+  const int record = hand->set == NULL;
   {
     const u32 r0 = AT32(cam + 0x0), r1 = AT32(cam + 0x4), r2 = AT32(cam + 0x8);
     const u32 r3 = AT32(cam + 0xC), r4 = AT32(cam + 0x10);
@@ -850,7 +905,8 @@ static void Sparkles(u32 dt) {
       if (rf)
         psync_init(&ps), rf = 0;
       {
-        const NgteRtp o = psync_rtps(&ps, (dy & 0xFFFFu) | (dz << 16), dx);
+        const NgteRtp o = psync_rtps(&ps, (dy & 0xFFFFu) | (dz << 16), dx, record);
+        hand->made += !record;
         sz = o.sz3;
         sxy = o.sxy;
         ps.rd19 = 1;
@@ -899,12 +955,21 @@ static void Sparkles(u32 dt) {
       CTC2(r, 2);
       CTC2(r, 4);
       Q = ngte_proj_get();
-      t = ngte_rtpt_w(&Q, ((0u - ax) & 0xFFFFu) + ((0u - ay) << 16), 0u, (ay & 0xFFFFu) + ((0u - ax) << 16), 0u,
-                      ((0u - ay) & 0xFFFFu) + (ax << 16), 0u);
-      x0 = t.sxy[0];
-      x1 = t.sxy[1];
-      x2 = t.sxy[2];
-      AT32(prim + 0xC) = ngte_rtps_w(&Q, (ay << 16) + (ax & 0xFFFFu), 0u).sxy;
+      if (record) {
+        t = ngte_rtpt_w(&Q, ((0u - ax) & 0xFFFFu) + ((0u - ay) << 16), 0u, (ay & 0xFFFFu) + ((0u - ax) << 16), 0u,
+                        ((0u - ay) & 0xFFFFu) + (ax << 16), 0u);
+        x0 = t.sxy[0];
+        x1 = t.sxy[1];
+        x2 = t.sxy[2];
+        AT32(prim + 0xC) = ngte_rtps_w(&Q, (ay << 16) + (ax & 0xFFFFu), 0u).sxy;
+      } else {
+        const int cx_ = (s16)ax, cy_ = (s16)ay, nx_ = (s16)(0u - ax), ny_ = (s16)(0u - ay);
+        x0 = ngte_rtps(&Q, nx_, ny_, 0).sxy;
+        x1 = ngte_rtps(&Q, cy_, nx_, 0).sxy;
+        x2 = ngte_rtps(&Q, ny_, cx_, 0).sxy;
+        AT32(prim + 0xC) = ngte_rtps(&Q, cx_, cy_, 0).sxy;
+        hand->made += 4;
+      }
     }
     AT32(prim + 0x8) = x0;
     AT32(prim + 0x18) = x1;
@@ -949,10 +1014,15 @@ static void Sparkles(u32 dt) {
 }
 
 static u32 GlowsAndSparkles(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
+  Hand hand; /* each glow's entry: its centre */
+  u32 none;
   (void)a0_, (void)a1_, (void)a2_, (void)a3_;
   nd_begin();
-  Glows();
-  Sparkles(AT32(ADDR_ND(g_DeltaTime)));
+  HandBegin(&hand, 0, 0, &none);
+  Glows(&hand);
+  Sparkles(AT32(ADDR_ND(g_DeltaTime)), &hand);
+  if (hand.set)
+    psx_vc_hand_end(hand.set, g_nd.wp, hand.made);
   nd_end();
   return 0;
 }
@@ -966,6 +1036,17 @@ static u32 GlowsAndSparkles(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
  * radius / 1024, half a step turned; between them, and from the inner one
  * to the centre, flat semi-transparent triangles (F3, additive), into the
  * HUD OT behind a draw mode packet. */
+/* The ring's projection of the point it leaves at scratch word i, its entry
+ * too when the draw is handed over */
+static inline u32 RingPoint(const Hand *hand, u32 first, const NgteProj *P, u32 vxy, u32 vz, u32 i) {
+  NgteRtp t;
+  if (!hand->set)
+    return ngte_rtps_w(P, vxy, vz).sxy;
+  t = ngte_rtps(P, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz));
+  psx_vc_hand_point(hand->set, first + i, t.m1, t.m2, t.m3, t.sz3, t.flag, t.sxy, 0);
+  return t.sxy;
+}
+
 static u32 DragonRing(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   const u32 cam = ADDR_ND(g_Camera), d = ADDR_ND(D_80076248), scr = P32_ENC(SCRATCH_BASE);
   const u32 cos_tab = ADDR_ND(D_8006CC78), sin_tab = ADDR_ND(D_8006CBF8);
@@ -973,8 +1054,11 @@ static u32 DragonRing(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   /* native but for the last four points (render_hand.h's NgteSync) */
   NgteSync sync;
   NgteProj P;
+  Hand hand; /* its entries: the centre, the inner ring's 8 (scratch words 1 to 8), the outer's (9 to 16) */
+  u32 first = 0;
   (void)a0_, (void)a1_, (void)a2_, (void)a3_;
   nd_begin();
+  HandBegin(&hand, 17, 2 + ND_BODY(ND_K_E1) + 16 * (VC_HAND_NAMES + 2 + ND_BODY(ND_K_F3)), &first);
   CTC2(AT32(cam + 0x0), 0);
   CTC2(AT32(cam + 0x4), 1);
   CTC2(AT32(cam + 0x8), 2);
@@ -998,7 +1082,9 @@ static u32 DragonRing(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   P = ngte_proj_get();
   ngte_sync_init(&sync);
   ngte_rtps_rec(&sync, 0u, 0u, 0);
-  centre = ngte_rtps_w(&P, 0u, 0u).sxy;
+  if (hand.set)
+    psx_vc_hand_proj(hand.set, P.ofx, P.ofy, P.h);
+  centre = RingPoint(&hand, first, &P, 0u, 0u, 0);
   radius = AT32(d + 0x24);
   /* the inner ring: scratch +0x04..+0x20, the last again at +0x00 */
   o = scr;
@@ -1008,7 +1094,7 @@ static u32 DragonRing(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
     ngte_rtps_rec(&sync, vxy, vz, 0);
     ang -= 0x40u;
     o += 4;
-    AT32(o) = ngte_rtps_w(&P, vxy, vz).sxy;
+    AT32(o) = RingPoint(&hand, first, &P, vxy, vz, (o - scr) / 4);
     if ((s32)ang < 0)
       break;
   }
@@ -1021,7 +1107,7 @@ static u32 DragonRing(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
     ngte_rtps_rec(&sync, vxy, vz, 0);
     ang -= 0x40u;
     o += 4;
-    AT32(o - 4) = ngte_rtps_w(&P, vxy, vz).sxy;
+    AT32(o - 4) = RingPoint(&hand, first, &P, vxy, vz, (o - 4 - scr) / 4);
     if ((s32)ang < 0)
       break;
   }
@@ -1052,12 +1138,23 @@ static u32 DragonRing(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
     AT8(prim + 0x1B) = 0x22u;
     AT32(prim + 0x0) = 0x4000000u;
     AT32(prim + 0x14) = 0x4000000u;
-    Link(hud, prim, ND_K_F3);
-    prim += 0x14;
-    Link(hud, prim, ND_K_F3);
-    prim += 0x14;
+    if (hand.set) { /* (word 0 is word 8's point again) */
+      const u32 i = (in - scr) / 4, ia = first + (i ? i : 8), ib = first + i + 1;
+      psx_vc_hand_name(hand.set, g_nd.wp, ia, ib, first + 9 + i, first);
+      g_nd.wp += VC_HAND_NAMES;
+      Link(hud, prim, ND_K_F3);
+      psx_vc_hand_name(hand.set, g_nd.wp, ia, ib, first, first);
+      g_nd.wp += VC_HAND_NAMES;
+      Link(hud, prim + 0x14, ND_K_F3);
+    } else {
+      Link(hud, prim, ND_K_F3);
+      Link(hud, prim + 0x14, ND_K_F3);
+    }
+    prim += 0x28;
   }
   AT32(ADDR_ND(D_800757B0)) = prim;
+  if (hand.set)
+    psx_vc_hand_end(hand.set, g_nd.wp, 17);
   nd_end();
   return 0;
 }

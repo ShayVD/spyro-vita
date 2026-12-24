@@ -323,8 +323,10 @@
  *                       and looked up by their pixels (#375,
  *                       docs/moby-gpu.md; a trial, default 0, not in the
  *                       options menu); 2 the regular and specular mobys' too
- *                       (#376). A vcache handover line with 1 and 2
- *       handover_pins=0 with handover=1 or 2, the triangles dropped without
+ *                       (#376); 3 the shadows', the glows' and the dragon
+ *                       ring's too (#329, #348). A vcache handover line with
+ *                       1 to 3
+ *       handover_pins=0 with handover=1 to 3, the triangles dropped without
  *                       area pin no corner and aren't looked at (cracks;
  *                       it measures what that costs, #376); default 1
  *       vc_helper=N     with persp or subpixel, the logic draw's kept
@@ -798,9 +800,9 @@ static void read_config(void) {
       const int m = atoi(v);
       s_found_fast = m < 0 ? 0 : m > 2 ? 2 : m;
     }
-    else if (!strcmp(line, "handover")) { /* #375, #376: 0 to 2 */
+    else if (!strcmp(line, "handover")) { /* #375, #376, #329: 0 to 3 */
       const int m = atoi(v);
-      s_handover = m < 0 ? 0 : m > 2 ? 2 : m;
+      s_handover = m < 0 ? 0 : m > 3 ? 3 : m;
     }
     else if (!strcmp(line, "handover_pins")) /* #376: 0 only measures the pins' cost */
       g_vc_hand_pins = atoi(v) != 0;
@@ -1291,8 +1293,10 @@ int main(int argc, char **argv) {
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
   psx_vcache_set_handover(s_handover);        /* #375 */
   if (s_handover)
-    vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376)%s", s_handover,
-             s_handover > 1 ? " and the regular and specular mobys'" : "", g_vc_hand_pins ? "" : "; handover_pins=0: with cracks");
+    vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376, #329)%s", s_handover,
+             s_handover > 2   ? ", the regular and specular mobys', the shadows', the glows' and the dragon ring's"
+             : s_handover > 1 ? " and the regular and specular mobys'"
+                              : "", g_vc_hand_pins ? "" : "; handover_pins=0: with cracks");
   if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
     s_vc_helper = 0;
     psx_vcache_set_helper(0);

@@ -406,7 +406,9 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
  * range, so the walk's search stays as short as the list's draws are few. It
  * begins with no entries, and makes the choice for each model as it comes
  * (psx_vc_hand_model). One without room is recorded in the table, its records
- * with names that never fit (psx_vc_hand_unnamed), and counted. */
+ * with names that never fit (psx_vc_hand_unnamed), and counted. The moby
+ * shadows and the glows (handover=3) are such draws, a shadow or a glow a
+ * model; Spyro's shadow and the dragon ring are whole ones. */
 enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2 };
 #define VC_HAND_MAGIC 0x37505950u
 #define VC_HAND_AT(lo) ((lo) / 4 ^ 0x5AA5A5u) /* the second word, for a draw at byte lo */
@@ -437,7 +439,8 @@ typedef struct {
   uint32_t tests, pins; /* triangles dropped with no area, those pinned */
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
-extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too) */
+extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too, 3 the
+                                  shadows', the glows' and the dragon ring's too) */
 extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int mode); /* before the cache records */
 extern int g_vc_hand_pins; /* 1; 0 only to measure what the pins cost: none looked at (cracks) */
@@ -508,6 +511,34 @@ static inline int psx_vc_hand_vert(VcHand *s, uint32_t at, long long mx, long lo
     xyz[0] = x, xyz[1] = y, xyz[2] = z;
   return psx_vc_hand_place(s, &s->v[at], x, y, sz3 && !(flag & VC_HAND_LOST) ? z : 0, sxy,
                            (flag & VC_HAND_SAT) != 0);
+}
+
+/* #329, #348: a corner of a shadow, a glow or the dragon ring, as its RTPS left
+ * it, drawn under pixel key: its exact place however near (D327's cap is the
+ * models'). moved: the renderer put the key off the projection's own pixel (a
+ * shadow's corner moved a line: its place, counted from the key, takes the
+ * line back), or the entry names corners off it too (a glow's, each as far from
+ * its own pixel as the centre is from its), so its own place is always drawn
+ * (as a derived vertex's, #189). */
+static inline void psx_vc_hand_point(VcHand *s, uint32_t at, long long mx, long long my, long long mz, unsigned sz3,
+                                     unsigned flag, uint32_t key, int moved) {
+  const float x = (float)(int32_t)(mx >> 12) + (float)(int32_t)(mx & 0xFFF) * (1.0f / 4096);
+  const float y = (float)(int32_t)(my >> 12) + (float)(int32_t)(my & 0xFFF) * (1.0f / 4096);
+  const float z = (float)(int32_t)(mz >> 12) + (float)(int32_t)(mz & 0xFFF) * (1.0f / 4096);
+  VCacheVert *const o = &s->v[at];
+  if (VC_HAND_MUTANT(20)) {
+    psx_vc_hand_place(s, o, x, y, z, key, moved || (flag & VC_HAND_SAT) != 0);
+    return;
+  }
+  if (!sz3 || (flag & VC_HAND_LOST) || !(z > 0)) { /* at or behind the eye: at its key, as the PS1 draws it */
+    o->dx = o->dy = o->w = 0;
+    return;
+  }
+  o->dx = s->ox + x * (s->h / z) - (float)(int16_t)key - 0.5f;
+  o->dy = s->oy + y * (s->h / z) - (float)(int16_t)(key >> 16) - 0.5f;
+  if (moved && VC_HAND_MUTANT(23)) /* (the tests': counted from its own pixel, not the key's) */
+    o->dx -= (float)(int)(o->dx + (o->dx < 0 ? -0.5f : 0.5f)), o->dy -= (float)(int)(o->dy + (o->dy < 0 ? -0.5f : 0.5f));
+  o->w = (moved && !VC_HAND_MUTANT(21)) || (flag & VC_HAND_SAT) ? -z : z;
 }
 
 /* The point t / 4096 of the way from a to b (their camera-space points), drawn
