@@ -11,23 +11,17 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 347,
+      "issue": 378,
       "attempt": 1,
-      "agent": "a99a1ac71c7f7b445",
-      "branch": "fix/347-wobble-fix-name-the-portal-sky-s-points",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-347",
+      "agent": "af5572653ae91f9d2",
+      "branch": "fix/378-the-wobble-fix-s-order-log-fills-up-in",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-378",
       "files": [
-        "src/game/moby_hand.c",
-        "src/game/sky_clip_hand.c",
         "src/platform/common/vcache.c",
         "src/platform/common/psx_vcache.h",
-        "src/platform/vita/main.c",
-        "src/platform/linux32/main.c",
-        "src/platform/pc/gpu_gl.c",
         "tests/vcache/"
       ],
-      "started_at": "2026-12-24T20:43+0100",
-      "reported": true
+      "started_at": "2026-12-24T23:58+0100"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1061,3 +1055,4 @@ continue.
 - 2026-12-24T22:34+0100 #380: 9 Vita3K routes the same with 0, same answers 8 of 8 in modes 0 to 3, Linux checks and the sweep with 0 passed, the sweep with 4 running; main viewed keep/ (counters, pause menu, letters: edge pixels). kh1 has four jobs waiting in the Docker queue: the gate comes after them.
 - 2026-12-24T23:13+0100 #380: report in (reports/347-1.md), logs and pictures checked by main; its gate runs since 23:12 (reports/gate-347.log), behind kh1 in the Docker queue. On PASS: tmp/d-347.md, tl-347.md, doc-347.py, st-347.py are ready; close #380 (done) and #347 (won't do, counts); then #378 with #379.
 - 2026-12-24T23:26+0100 #380's gate waits for Docker, second behind kh1's issue-504 (kh1-459 runs). brief-378.md: what derive_place misses past the log, added.
+- 2026-12-24T23:58+0100 #380 merged (D342, gate PASS 23:57); #347 closed as won't do. The hand-over is complete (0 to 4). Its A/B (0, 3, 4) replaces #329's in the hardware queue. Running: #378 with #379 (a full log or table with today's defaults). Then #381.

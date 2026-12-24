@@ -55,3 +55,4 @@
 {"date": "2026-12-24", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "this step changes no VRAM or texture path`", "outcome": "irrelevant", "phase": 8, "port": "spyro", "ref": "#360"}
 {"date": "2026-12-24", "id": "ps1-wobble-fix-name-screen-points-by-projection", "note": "the hand-over is its \"name each point\" rule carried into the record, so the walk needs no lookup", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#373"}
 {"date": "2026-12-24", "id": "ps1-wobble-fix-name-screen-points-by-projection", "note": "counted misses per renderer and exempted corners behind the eye`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#329"}
+{"date": "2026-12-24", "id": "ps1-wobble-fix-name-screen-points-by-projection", "note": "named each corner by its projection and counted misses per renderer`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#380"}
