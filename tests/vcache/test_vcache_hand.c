@@ -1,0 +1,298 @@
+/* A renderer's own corners handed to the walk (#375, psx_vcache.h VcHand):
+ * vcache.c itself (VH_TEST, for its mutants), its records laid out in a pool
+ * as pete_render_hand.c lays them, driven through gte_native.h's RTPS and
+ * psx_vcache_poly on one thread.
+ *
+ * VC_HAND_MUTANT=7..11 (tests/vcache/CMakeLists.txt; the test must fail). */
+#include <math.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern int g_vh_test_mutant;
+#define VC_HAND_MUTANT(m) (g_vh_test_mutant == (m))
+#include "gte_native.h"
+#include "psx_arena.h"
+#include "psx_gpu.h"
+#include "psx_vcache.h"
+
+static GrVertex s_vb[MAX_VERTEX_BUFFER_SIZE];
+static PsxGpuWalk s_gw;
+PsxGpuWalk *psx_gpu_game_walk(void) {
+  s_gw.vb = s_vb;
+  return &s_gw;
+}
+void PsyX_Log(const char *fmt, ...) { (void)fmt; }
+int g_vh_test_mutant;
+void vh_test_delay(void) {}
+void vh_test_pause(int where) { (void)where; }
+
+static int s_fail;
+#define CHECK(c, ...)                                                                              \
+  do {                                                                                             \
+    if (!(c) && s_fail++ < 20) {                                                                   \
+      printf("FAIL ");                                                                             \
+      printf(__VA_ARGS__);                                                                         \
+      putchar('\n');                                                                               \
+    }                                                                                              \
+  } while (0)
+
+enum { H = 341, OFX = 256, OFY = 120, WORDS = 16384 };
+static const double QD = 0x1FFFF / 65536.0;
+
+static NgteProj proj(void) { /* the vertex is the view-space point (z less 1) */
+  NgteProj p;
+  memset(&p, 0, sizeof p);
+  p.r11 = p.r22 = p.r33 = 4096;
+  p.trz = 1;
+  p.ofx = OFX << 16, p.ofy = OFY << 16;
+  p.h = H;
+  p.dqa = -100, p.dqb = 0x1400000;
+  ngte_proj_regen(&p);
+  return p;
+}
+static NgteRtp rtp(const NgteProj *p, const int v[3], int record) {
+  const unsigned xy = (unsigned)(v[0] & 0xFFFF) | (unsigned)v[1] << 16, z = (unsigned)((v[2] - 1) & 0xFFFF);
+  return record ? ngte_rtps_w(p, xy, z) : ngte_rtps(p, ngte_vx(xy), ngte_vy(xy), ngte_vz(z));
+}
+
+static uint32_t s_pool[3][WORDS]; /* the game's two, the presenter's */
+
+/* A draw: vertices v (nv), one record of n corners c (an index, or -1: the
+ * point t / 4096 of the way from v[ea] to v[eb]). */
+typedef struct {
+  int nv, n, c[4], ea, eb, t;
+  const int (*v)[3];
+} Draw;
+typedef struct {
+  short *xy[4]; /* as the walk gives them (a quad's 0, 1, 3, 2) */
+  uint32_t *rec, *end;
+  int handed;
+} Rec;
+
+static Rec emit(const Draw *d, int pool, uint32_t *wp) {
+  static const int k_order[4] = {0, 1, 3, 2};
+  const NgteProj p = proj();
+  uint32_t key[8], id[4] = {0, 0, 0, 0}, first = 0;
+  float cam[8][3];
+  Rec o;
+  int i;
+  VcHand *(*const begin)(const void *, size_t, uint32_t *, uint32_t, uint32_t, size_t, uint32_t *) =
+      pool == 2 ? pres_vc_hand_begin : psx_vc_hand_begin;
+  VcHand *const s = begin(s_pool[pool], sizeof s_pool[pool], wp, (uint32_t)d->nv, 4, 64, &first);
+  o.handed = s != NULL;
+  if (s) {
+    wp += VC_HAND_HEAD;
+    psx_vc_hand_proj(s, p.ofx, p.ofy, p.h);
+  }
+  for (i = 0; i < d->nv; i++) {
+    const NgteRtp r = rtp(&p, d->v[i], !s);
+    key[i] = r.sxy;
+    if (s)
+      psx_vc_hand_vert(s, first + (uint32_t)i, r.m1, r.m2, r.m3, r.sz3, r.flag, r.sxy, cam[i]);
+  }
+  o.rec = wp + (s ? VC_HAND_NAMES : 0);
+  for (i = 0; i < d->n; i++) {
+    uint32_t k;
+    if (d->c[i] >= 0) {
+      k = key[d->c[i]];
+      id[i] = first + (uint32_t)d->c[i];
+    } else {
+      const int ax = (short)key[d->ea], ay = (short)(key[d->ea] >> 16);
+      const int bx = (short)key[d->eb], by = (short)(key[d->eb] >> 16);
+      k = (uint32_t)(ax + ((bx - ax) * d->t >> 12)) & 0xFFFF;
+      k |= (uint32_t)(ay + ((by - ay) * d->t >> 12)) << 16;
+      if (s)
+        id[i] = psx_vc_hand_cut(s, cam[d->ea], cam[d->eb], d->t, k);
+    }
+    o.rec[2 + 3 * i] = 0x808080;
+    o.rec[3 + 3 * i] = k;
+    o.rec[4 + 3 * i] = 0x1234;
+  }
+  o.rec[0] = 0xFFFFFFFFu;
+  o.rec[1] = 7;
+  if (s)
+    psx_vc_hand_name(s, wp, id[0], id[1], id[2], id[3]);
+  o.end = o.rec + 2 + 3 * d->n;
+  if (s)
+    (pool == 2 ? pres_vc_hand_end : psx_vc_hand_end)(s, o.end, (unsigned)d->nv);
+  for (i = 0; i < d->n; i++)
+    o.xy[i] = (short *)&o.rec[3 + 3 * (d->n == 4 ? k_order[i] : i)];
+  return o;
+}
+
+typedef struct {
+  double x, y, w;
+  uint32_t ref;
+} Ans;
+/* the record's answers by its corners, as the walk leaves them */
+static void walk(const Rec *o, int n, Ans *a) {
+  static const int o4[4] = {0, 1, 2, 5}, v4[4] = {0, 1, 3, 2}; /* the primitive's corners in side and in the vertices */
+  int i;
+  memset(s_vb, 0, sizeof s_vb[0] * 6);
+  memset(g_vcache_side, 0, sizeof g_vcache_side[0] * 6);
+  psx_vcache_poly(s_vb, o->xy, n, g_vcache_side);
+  for (i = 0; i < n; i++) {
+    const VCacheVert *const q = &g_vcache_side[n == 4 ? o4[i] : i];
+    const short *const k = (const short *)&o->rec[3 + 3 * i];
+    a[i].x = k[0] + 0.5 + (double)q->dx, a[i].y = k[1] + 0.5 + (double)q->dy, a[i].w = q->w;
+    memcpy(&a[i].ref, &s_vb[n == 4 ? v4[i] : i].tcx, 4);
+  }
+}
+
+/* corner i against the exact place (or the capped one, D327) */
+static void want(const char *what, const Draw *d, const Ans *a) {
+  int i, none = 0;
+  double p[4][3];
+  for (i = 0; i < d->n; i++) {
+    int j;
+    for (j = 0; j < 3; j++)
+      p[i][j] = d->c[i] >= 0 ? d->v[d->c[i]][j]
+                             : d->v[d->ea][j] + (d->v[d->eb][j] - d->v[d->ea][j]) * (d->t / 4096.0);
+    none |= p[i][2] <= 0;
+  }
+  for (i = 0; i < d->n; i++) {
+    const double z = p[i][2], q = H / z > QD ? QD : H / z;
+    CHECK(!(a[i].ref & VREF_PERSP) == !!none && (a[i].ref & VREF_POLY), "%s: corner %d ref %08x", what, i, a[i].ref);
+    if (z <= 0) {
+      CHECK(!(a[i].ref & VREF_CLAMP) && a[i].x == floor(a[i].x) + 0.5, "%s: corner %d behind the eye off its key", what, i);
+      continue;
+    }
+    CHECK(fabs(a[i].x - (OFX + p[i][0] * q)) < 0.003 && fabs(a[i].y - (OFY + p[i][1] * q)) < 0.003,
+          "%s: corner %d at %.4f %.4f, want %.4f %.4f", what, i, a[i].x, a[i].y, OFX + p[i][0] * q, OFY + p[i][1] * q);
+    CHECK(fabs(a[i].w - (none ? 1 : H / q)) < 0.01, "%s: corner %d depth %.3f, want %.3f", what, i, a[i].w,
+          none ? 1 : H / q);
+  }
+}
+
+static int same(const Ans *a, const Ans *b, int n) {
+  int i;
+  for (i = 0; i < n; i++)
+    if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].w != b[i].w || a[i].ref != b[i].ref)
+      return 0;
+  return 1;
+}
+
+int main(void) {
+  /* 0 and 1 share a pixel; 4 and 5 nearer than H / 2; 6 behind the eye; 7 past IR1 on the screen's edge */
+  static const int v[8][3] = {{100, 50, 1000}, {101, 51, 1008}, {300, 40, 900}, {150, 400, 1100},
+                              {30, -20, 90},   {-60, 40, 120},  {40, 30, -200}, {4000, 100, 300}};
+  static const Draw t[] = {
+      {8, 3, {0, 2, 3, 0}, 0, 0, 0, v},     {8, 4, {1, 2, 3, 0}, 0, 0, 0, v},  {8, 3, {4, 5, 2, 0}, 0, 0, 0, v},
+      {8, 4, {4, 5, 3, 2}, 0, 0, 0, v},     {8, 3, {6, 2, 3, 0}, 0, 0, 0, v},  {8, 4, {3, 2, 6, 0}, 0, 0, 0, v},
+      {8, 3, {7, 2, 3, 0}, 0, 0, 0, v},     {8, 3, {0, -1, 3, 0}, 0, 2, 1400, v},
+      {8, 4, {0, 2, -1, 3}, 4, 3, 300, v},  {8, 3, {0, -1, 3, 0}, 6, 3, 3000, v},
+  };
+  const char *const mu = getenv("VC_HAND_MUTANT");
+  const VcHandStats *const st = &g_vc_hand_stats[0];
+  Ans a[4], b[4];
+  unsigned r0[4], r1[4];
+  int i, k;
+  g_vh_test_mutant = mu ? atoi(mu) : 0;
+  unsetenv("VC_HELPER");
+  psx_vcache_enable(2);
+  psx_vcache_set_handover(1);
+  psx_vcache_ot_done();
+  CHECK((rtp(&(NgteProj){0}, v[0], 0), rtp((NgteProj[]){proj()}, v[0], 0).sxy) ==
+            rtp((NgteProj[]){proj()}, v[1], 0).sxy, "the first two points don't share a pixel");
+  psx_vcache_ot_done();
+
+  /* each place, walked in its own frame, after it, and again */
+  for (i = 0; i < (int)(sizeof t / sizeof t[0]); i++) {
+    char what[40];
+    Rec o;
+    snprintf(what, sizeof what, "case %d", i);
+    psx_vcache_game_recs(r0);
+    o = emit(&t[i], i & 1, s_pool[i & 1]);
+    psx_vcache_game_recs(r1);
+    CHECK(o.handed && r1[1] == r0[1] && r1[2] == r0[2], "%s: recorded in the table", what);
+    CHECK(r1[0] == r0[0] + 8, "%s: %u projections counted for 8", what, r1[0] - r0[0]);
+    walk(&o, t[i].n, a);
+    want(what, &t[i], a);
+    for (k = 0; k < 3; k++) { /* the list walked again, frames later */
+      psx_vcache_ot_done();
+      walk(&o, t[i].n, b);
+      CHECK(same(a, b, t[i].n), "%s: walk %d of the same list differs", what, k + 2);
+    }
+  }
+  CHECK(st->lost == 0 && st->full == 0, "%u lost, %u full", st->lost, st->full);
+
+  { /* two draws in a list, another renderer's record between and after them */
+    const Rec o = emit(&t[0], 0, s_pool[0]);
+    Rec x, p;
+    uint32_t walked;
+    memcpy(o.end, o.rec, 11 * 4);
+    p = emit(&t[3], 0, o.end + 11);
+    walk(&o, 3, a);
+    want("the first of two", &t[0], a);
+    walk(&p, 4, a);
+    want("the second of two", &t[3], a);
+    x = o;
+    for (i = 0; i < 3; i++)
+      x.xy[i] = (short *)&o.end[3 + 3 * i];
+    walked = st->walked;
+    walk(&x, 3, a);
+    CHECK(st->walked == walked, "a record between the draws answered as handed over");
+  }
+  { /* the pool written again by a list without the draw: records where its were */
+    const Rec o = emit(&t[1], 1, s_pool[1]);
+    const uint32_t walked = st->walked;
+    uint32_t keep[40];
+    memcpy(keep, s_pool[1], sizeof keep);
+    for (i = 0; i < 64; i++)
+      s_pool[1][i] = i == 1 ? 0 : keep[i % 40]; /* the same words but the head's */
+    psx_vcache_ot_done();
+    walk(&o, 4, a);
+    CHECK(st->walked == walked, "a later list's record drawn from the old array");
+    CHECK(!(a[0].ref & VREF_PERSP), "a later list's record found in an empty table");
+  }
+  { /* names that don't fit: another draw's number, an entry past the last */
+    Rec o = emit(&t[0], 0, s_pool[0]);
+    const uint32_t walked = st->walked, lost = st->lost;
+    o.rec[-1] += 1u << 24;
+    walk(&o, 3, a);
+    o.rec[-1] -= 1u << 24;
+    o.rec[-2] |= 0x3FFF;
+    walk(&o, 3, a);
+    CHECK(st->walked == walked && st->lost == lost + 2, "names that don't fit: %u answered, %u lost",
+          st->walked - walked, st->lost - lost);
+  }
+  { /* no room: the old way, whole */
+    const uint32_t full = st->full;
+    uint32_t first;
+    Rec o;
+    CHECK(!psx_vc_hand_begin(s_pool[1], sizeof s_pool[1], s_pool[1], VC_HAND_VERTS, 1, 16, &first), "too many entries");
+    CHECK(!psx_vc_hand_begin(s_pool[1], sizeof s_pool[1], s_pool[1] + WORDS - 17, 8, 0, 16, &first), "too few words");
+    CHECK(st->full == full + 2, "no room counted %u times", st->full - full);
+    o = emit(&t[0], 1, s_pool[1] + WORDS - 60);
+    CHECK(!o.handed, "handed over without room");
+    psx_vc_ctx("SpyroDraw", 0, 0, (uintptr_t)o.rec, (uintptr_t)o.end, 0);
+    walk(&o, 3, a);
+    CHECK((a[0].ref & VREF_PERSP) && fabs(a[2].x - (OFX + 150 * 341 / 1100.0)) < 0.01, "not found in the table without room");
+  }
+  { /* the presenter's polygons read its own set, the game's the game's */
+    const Rec o = emit(&t[0], 0, s_pool[0]);
+    const uint32_t mine = g_vc_hand_stats[1].walked;
+    Rec p;
+    psx_vcache_pres_begin(1);
+    p = emit(&t[3], 2, s_pool[2]);
+    walk(&p, 4, a);
+    want("the presenter's", &t[3], a);
+    walk(&o, 3, a);
+    CHECK(g_vc_hand_stats[1].walked == mine + 1, "the presenter's walk read the game's set");
+    psx_vcache_ot_done();
+    walk(&o, 3, a);
+    want("the game's after it", &t[0], a);
+  }
+  psx_vcache_set_handover(0);
+  {
+    const Rec o = emit(&t[0], 0, s_pool[0]);
+    const uint32_t walked = st->walked;
+    walk(&o, 3, a);
+    CHECK(st->walked == walked, "answered with handover=0");
+  }
+  printf("test_vcache_hand: %s (%d)\n", s_fail ? "FAILED" : "ok", s_fail);
+  return s_fail != 0;
+}

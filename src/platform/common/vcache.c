@@ -7339,7 +7339,7 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
   w = (const uint32_t *)xy[0] - 3 - VC_HAND_NAMES; /* the record's first x/y is its word 3 */
   id[0] = w[0] & 0x3FFF, id[1] = w[0] >> 14 & 0x3FFF;
   id[2] = w[0] >> 28 | (w[1] & 0x3FF) << 4, id[3] = w[1] >> 10 & 0x3FFF;
-  if (w[1] >> 24 != (s->r[i].seq & 0xFF) || id[0] >= s->n || id[1] >= s->n || id[2] >= s->n || id[3] >= s->n) {
+  if ((w[1] >> 24 != (s->r[i].seq & 0xFF) && !VH_MUTANT(11)) || id[0] >= s->n || id[1] >= s->n || id[2] >= s->n || id[3] >= s->n) {
     st->lost++;
     return 0;
   }
