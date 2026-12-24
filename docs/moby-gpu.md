@@ -71,6 +71,7 @@ The log times the walk as a whole. This splits it by each class's share of polyg
 | Walk | 6.90 / 2.05 | 5.92 / 1.76 |
 
 - A projection recorded at once cost 1.28 to 1.40 µs (`docs/vcache-core2.md`). These logs predate `vc_fast_rec=7` (D281), which took about 0.6 ms a vblank off the whole record.
+- **These runs turned off two things at once:** the exact places (`subpixel`) and the perspective-correct drawing (`persp`). The hand-over replaces the filing and the lookup, not the perspective work, so not all of this difference is there to win. No log separates the two; step 2 measures it.
 - The cost is a table keyed by screen pixel: the game thread writes each vertex into it, and the walk looks each corner up again on another core.
 
 ## 2. Counts we didn't have (measured on the host)
