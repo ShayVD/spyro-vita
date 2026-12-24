@@ -1516,21 +1516,18 @@ static inline void LitNames(const LitCtx *c, const u32 *i) {
   g_nd.wp += VC_HAND_NAMES;
 }
 
-/* #380: a face dropped as facing away; m is the first half's NCLIP. A half
- * with no area follows HandDrop's rule, its corners in the order in which it
- * would face the camera: (0 1 2), a quad's other half (1 3 2). */
+/* #380: a face dropped as facing away (psx_vc_hand_drop); m is the first
+ * half's NCLIP */
 static inline void LitDrop(const LitCtx *c, const u32 *i, const u32 *xy, u32 m) {
   const LitHand *const h = c->hand;
-  u32 a;
+  u32 id[4], k;
   if (__builtin_expect(h == NULL, 1) || !h->named)
     return;
   if (i[0] >> 2 >= h->n || i[1] >> 2 >= h->n || i[2] >> 2 >= h->n || i[3] >> 2 >= h->n)
     return;
-  a = h->first;
-  if (m == 0)
-    psx_vc_hand_pin(h->set, a + (i[0] >> 2), a + (i[1] >> 2), a + (i[2] >> 2), xy[0], xy[1], xy[2], 0);
-  if (i[2] != i[3] && ngte_nclip(xy[3], xy[1], xy[2]) == 0)
-    psx_vc_hand_pin(h->set, a + (i[1] >> 2), a + (i[3] >> 2), a + (i[2] >> 2), xy[1], xy[3], xy[2], 0);
+  for (k = 0; k < 4; k++)
+    id[k] = h->first + (i[k] >> 2);
+  psx_vc_hand_drop(h->set, id, xy, (s32)m, i[2] != i[3] ? (s32)ngte_nclip(xy[3], xy[1], xy[2]) : 1);
 }
 
 static inline __attribute__((always_inline)) void LitLinkTo(LitCtx *c, u32 bucket, u32 size) {

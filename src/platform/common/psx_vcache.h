@@ -469,7 +469,11 @@ void pres_vc_hand_end(VcHand *s, const void *to, unsigned made);
 #define VC_HAND_SAT (1u << 24 | 1u << 23 | 1u << 18 | 1u << 17 | 1u << 14 | 1u << 13)
 #define VC_HAND_LOST 0x7E000000u
 
+/* the projection of the vertices that follow: a draw's, or a model's of its
+ * own (#380: a HUD model has a screen offset of its own) */
 static inline void psx_vc_hand_proj(VcHand *s, int ofx, int ofy, int h) {
+  if (VC_HAND_MUTANT(25) && s->models > 1)
+    return;
   s->ox = (float)ofx * (1.0f / 65536), s->oy = (float)ofy * (1.0f / 65536), s->h = (float)h;
 }
 
@@ -639,6 +643,19 @@ static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c
   p->dx = p->dy = q->dx = q->dy = 0;
   if (line || last == at)
     r->dx = r->dy = 0;
+}
+
+/* #380: a quad (entries id under pixels xy, in the primitive's order) that the
+ * renderer dropped whole; m and m2: its NCLIPs (0 1 2) and (3 1 2). The first
+ * half faces the camera with m above 0, the second with m2 below 0, so a half
+ * without area is pinned in the order (0 1 2) or (1 3 2). A triangle: m2 not 0. */
+static inline void psx_vc_hand_drop(VcHand *s, const uint32_t *id, const uint32_t *xy, int m, int m2) {
+  if (m == 0)
+    psx_vc_hand_pin(s, id[0], id[1], id[2], xy[0], xy[1], xy[2], 0);
+  if (m2 == 0 && VC_HAND_MUTANT(26))
+    psx_vc_hand_pin(s, id[3], id[1], id[2], xy[3], xy[1], xy[2], 0);
+  else if (m2 == 0)
+    psx_vc_hand_pin(s, id[1], id[3], id[2], xy[1], xy[3], xy[2], 0);
 }
 
 /* The names of a record's corners, in the primitive's order (d: 0 for a
