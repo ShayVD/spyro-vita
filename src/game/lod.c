@@ -163,6 +163,7 @@ enum { ENV_NONE, ENV_CPU, ENV_GPU };
 static int s_tk = LOD_ONE, s_thold, s_tnow = LOD_ONE, s_mk = LOD_ONE;
 static int s_env, s_last_gpu; /* who had this draw's terrain (ENV_*); the GPU had the last one's */
 static unsigned s_tbytes, s_tverts;
+static int s_late; /* frames over their time in a row (lod_set_budget) */
 
 /* The most the limiter's scale may reach (#261): the player's scale where
  * a 60 Hz budget measures the draws (60 Hz logic in play and g_lod.budget
@@ -942,8 +943,14 @@ int lod_set_budget(int bytes, int used_us, int target_us) {
   const int top = draw_room(s_poly_lo);
   if (bytes > top)
     bytes = top;
-  if (bytes < (s_last_gpu && !MUTANT(9) ? LOD_BUDGET_GPU : LOD_BUDGET_60))
-    bytes = s_last_gpu && !MUTANT(9) ? LOD_BUDGET_GPU : LOD_BUDGET_60;
+  /* the least: 48 KB, or with the GPU's terrain LOD_BUDGET_GPU after
+   * LOD_LATE_FRAMES, until it has grown past 48 KB again (#360) */
+  s_late = used_us > target_us ? s_late + 1 : 0;
+  if (bytes < LOD_BUDGET_60) {
+    const int low = s_last_gpu && !MUTANT(9) &&
+                    (s_late >= LOD_LATE_FRAMES || g_lod.budget < LOD_BUDGET_60 || MUTANT(14));
+    bytes = !low ? LOD_BUDGET_60 : bytes < LOD_BUDGET_GPU ? LOD_BUDGET_GPU : bytes;
+  }
   g_lod.budget = bytes;
   if (used_us < 0)
     used_us = 0;
@@ -1063,7 +1070,7 @@ void port_lod_report(char *out, unsigned len) {
   X(s_rec2) X(s_st) X(s_logic60) X(s_near) X(s_last_bytes) X(s_last_60) X(s_bt)  \
   X(s_ref_bytes) X(s_ref_ok) X(s_ref_recs) X(s_rec_mark) X(s_fog) X(s_fog_pct)  \
   X(s_fog_sig) X(s_fill) X(s_tk) X(s_thold) X(s_tnow) X(s_mk) X(s_env) X(s_last_gpu)          \
-  X(s_tbytes) X(s_tverts)
+  X(s_tbytes) X(s_tverts) X(s_late)
 #define LOD_SIZE(v) + sizeof v
 /* D282: the presenter's copies (pres_draw.c lod_begin) hold LOD_STATE_MAX */
 static_assert(0 LOD_STATE(LOD_SIZE) <= LOD_STATE_MAX, "lod.c's state outgrew LOD_STATE_MAX (lod.h)");

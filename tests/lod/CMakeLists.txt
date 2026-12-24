@@ -110,8 +110,9 @@ set_tests_properties(lod_gpu_levels PROPERTIES SKIP_RETURN_CODE 77)
 # mobys, not after them, 5 never for the budget, 6 nor for the vertices, 7 nor
 # at once for a full buffer, 8 by halves, 9 the budget never under 48 KB,
 # 10 no distance of its own, 11 at once to 2x where logic is at 30 Hz, 12 the
-# fill rule at the mobys' distance, 13 its marks a few sectors a draw
-foreach(m 1 2 3 4 5 6 7 8 9 10 11)
+# fill rule at the mobys' distance, 13 its marks a few sectors a draw,
+# 14 a single late frame counts
+foreach(m 1 2 3 4 5 6 7 8 9 10 11 14)
   add_test(NAME lod_gpu_limits_mutant${m} COMMAND test_lod_gpu limits -m ${m})
 endforeach()
 spyro_mutant_test(lod_gpu_limits_mutant1 "FAIL: stopped: .*limits: [0-9]+ checks, [1-9]")
@@ -125,6 +126,7 @@ spyro_mutant_test(lod_gpu_limits_mutant8 "FAIL: steps: down.*limits: [0-9]+ chec
 spyro_mutant_test(lod_gpu_limits_mutant9 "FAIL: late: x.*limits: [0-9]+ checks, [1-9]")
 spyro_mutant_test(lod_gpu_limits_mutant10 "FAIL: own: the terrain stops.*limits: [0-9]+ checks, [1-9]")
 spyro_mutant_test(lod_gpu_limits_mutant11 "FAIL: pause: .*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant14 "FAIL: hitch: .*limits: [0-9]+ checks, [1-9]")
 foreach(m 1 2 12 13)
   add_test(NAME lod_gpu_levels_mutant${m} COMMAND test_lod_gpu levels "${FILL_WAD}" -m ${m})
   set_tests_properties(lod_gpu_levels_mutant${m} PROPERTIES SKIP_RETURN_CODE 77)

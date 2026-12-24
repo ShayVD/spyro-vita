@@ -62,6 +62,8 @@ typedef struct {
 #define LOD_BUDGET_GPU 0x800 /* the least it sets after a draw whose terrain the GPU
                                 had (#360): that one may write so little that 48 KB
                                 would never tell of a frame over its time */
+#define LOD_LATE_FRAMES 4 /* ... and only once this many frames in a row were over it:
+                             one hitch isn't the terrain's doing */
 
 extern LodConfig g_lod;
 

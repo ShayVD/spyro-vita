@@ -237,7 +237,23 @@ static void limits(void) {
     lod_set_budget((int)(25LL * KB * 14500 / 20000), 20000, 14500);
   }
   CHECK(s_tk == X1, "late: x%.2f with every frame 5 ms over", X(s_tk));
+  /* (on time again, the budget grows from where it is: no jump to 48 KB) */
+  CHECK(lod_set_budget(10 * KB, 10000, 14500) == 10 * KB, "late: the budget jumped");
+  /* one hitch changes nothing */
+  fresh(X4, 48, 1);
+  one(1, 25 * KB, 0, 0, 5000, 20);
+  lod_test_set(X4, X4);
+  for (i = 0; i < 60; i++) {
+    one(1, 25 * KB, 2 * KB, 0, 5000, 20);
+    CHECK(s_tk == X4 && s_k == X4, "hitch: the terrain at x%.2f, the mobys at x%.2f", X(s_tk), X(s_k));
+    if (i % 20 == 5)
+      lod_set_budget(25 * KB * 14 / 100, 100000, 14500);
+    else
+      lod_set_budget(g_lod.budget, 10000, 14500);
+  }
   one(0, 60 * KB, 0, 40 * KB, 0, 20);
+  for (i = 0; i < 9; i++)
+    lod_set_budget(1, 20000, 14500);
   CHECK(lod_set_budget(1, 20000, 14500) == LOD_BUDGET_60, "late: under 48 KB for terrain the CPU draws");
 
   /* the vertices: from 7/8 of the number on nothing grows, over it all comes
