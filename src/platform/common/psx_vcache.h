@@ -377,6 +377,140 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
   return f;
 }
 
+/* ---- a renderer's own corners, handed to the walk (#375) ----
+ *
+ * A renderer that has just projected a vertex knows its exact place, which
+ * the table then finds again by the pixel it fell on, once per polygon corner,
+ * and can't when several points share that pixel. With handover=1 it keeps
+ * the place here instead, records nothing in the table, and each of its
+ * records names its corners' entries in the VC_HAND_NAMES words in front of
+ * it (native_draw.h's records are unchanged: a record's place in its pool is
+ * free). The walk reads the entries by those names.
+ *
+ * One set for each of native_draw's record pools and one for the presenter's,
+ * found by the record's address: like the notes above, written only while its
+ * pool is written, which is never while the pool's list is walked.
+ *
+ * A draw begins with VC_HAND_HEAD words in the pool, which its range keeps
+ * too. A pool is written from its start without gaps, so a later list whose
+ * records reach the range has overwritten them, and the range then names
+ * nothing. Until then it is good, however often its list is walked.
+ *
+ * The choice is made once per draw, at its begin: with no room for all the
+ * draw could need, it records in the table as with handover=0, and is
+ * counted. So no face is left with neither. A record in a good range whose
+ * names don't fit the set is looked up in the table, and counted. */
+enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 2048, VC_HAND_RANGES = 8, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2 };
+#define VC_HAND_MAGIC 0x37505950u
+typedef struct VcHand {
+  uintptr_t base; /* the pool's first word */
+  size_t bytes;
+  uint32_t n, nr;  /* the entries; the draws */
+  uint32_t seq;    /* the draws ever begun: the last one's number */
+  uint32_t nverts, faces; /* the draw being written: its vertices, its records named */
+  float ox, oy, h; /* its projection (psx_vc_hand_proj) */
+  struct {
+    uint32_t lo, hi, seq; /* a draw's words in the pool, as byte offsets, and its number */
+  } r[VC_HAND_RANGES];
+  /* a place, as g_vcache_side's. w: 0 no projection (the eye's plane or
+   * behind it: drawn at its key), negative the GTE clamped it (the depth is
+   * -w, the reference VREF_CLAMP) */
+  VCacheVert v[VC_HAND_VERTS];
+} VcHand;
+typedef struct {
+  uint32_t draws, verts, faces, full; /* the renderer's: draws handed over, those without room */
+  uint32_t walked, corners, none, lost; /* the walk's: polygons answered, their corners, those with no
+                                           projection; polygons whose names didn't fit */
+} VcHandStats;
+extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
+extern int g_vc_handover; /* handover= (default 0) */
+void psx_vcache_set_handover(int on); /* before the cache records */
+
+/* A draw's begin, while the cache records: nverts entries (its vertices,
+ * psx_vc_hand_vert, from *first on) and up to `more` appended (its clip
+ * points), and the pool words it may need, names included. from: the pool's
+ * next free word; the draw's records start VC_HAND_HEAD words on. NULL:
+ * record in the table. */
+VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                          size_t words, uint32_t *first);
+VcHand *pres_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                           size_t words, uint32_t *first);
+/* to: the pool's next free word; made: the projections the draw made */
+void psx_vc_hand_end(VcHand *s, const void *to, unsigned made);
+void pres_vc_hand_end(VcHand *s, const void *to, unsigned made);
+
+#ifndef VC_HAND_MUTANT
+#define VC_HAND_MUTANT(m) 0 /* (tests/vcache's) */
+#endif
+/* the GTE's divide at its cap */
+#define VC_HAND_QD ((float)0x1FFFF * (1.0f / 65536))
+/* FLAG's bits: IR1, IR2, SZ3, the divide, SX or SY saturated; a sum past 44 bits */
+#define VC_HAND_SAT (1u << 24 | 1u << 23 | 1u << 18 | 1u << 17 | 1u << 14 | 1u << 13)
+#define VC_HAND_LOST 0x7E000000u
+
+static inline void psx_vc_hand_proj(VcHand *s, int ofx, int ofy, int h) {
+  s->ox = (float)ofx * (1.0f / 65536), s->oy = (float)ofy * (1.0f / 65536), s->h = (float)h;
+}
+
+/* The place of the camera-space point x, y, z drawn under pixel key: the
+ * exact projection, or, nearer than the GTE's divide can follow, the capped
+ * one at the depth where the cap starts (D327: the game chose the model's
+ * faces for that shape). clamped: the key isn't the place's own pixel. */
+static inline void psx_vc_hand_place(const VcHand *s, VCacheVert *o, float x, float y, float z, uint32_t key,
+                                     int clamped) {
+  const int sx = (int16_t)key, sy = (int16_t)(key >> 16);
+  float q, w = z;
+  if (!(z > 0)) {
+    o->dx = o->dy = o->w = 0;
+    return;
+  }
+  if (z * VC_HAND_QD < s->h && !VC_HAND_MUTANT(8)) {
+    q = VC_HAND_QD;
+    w = s->h * (1.0f / VC_HAND_QD);
+    clamped = sx <= -1024 || sx >= 1023 || sy <= -1024 || sy >= 1023;
+  } else {
+    q = s->h / z;
+  }
+  o->dx = s->ox + x * q - (float)sx - 0.5f;
+  o->dy = s->oy + y * q - (float)sy - 0.5f;
+  o->w = clamped ? -w : w;
+}
+
+/* A vertex as its RTPS left it: the sums (12 fraction bits), SZ3, FLAG and
+ * SXY. xyz: its camera-space point, for the clip points between it and
+ * another; NULL: not wanted. */
+static inline void psx_vc_hand_vert(VcHand *s, uint32_t at, long long mx, long long my, long long mz,
+                                    unsigned sz3, unsigned flag, uint32_t sxy, float *xyz) {
+  /* (as vcache.c's rtp_apply_in: the low 12 bits as an int, no 64-bit conversion) */
+  const float x = (float)(int32_t)(mx >> 12) + (float)(int32_t)(mx & 0xFFF) * (1.0f / 4096);
+  const float y = (float)(int32_t)(my >> 12) + (float)(int32_t)(my & 0xFFF) * (1.0f / 4096);
+  const float z = (float)(int32_t)(mz >> 12) + (float)(int32_t)(mz & 0xFFF) * (1.0f / 4096);
+  if (xyz)
+    xyz[0] = x, xyz[1] = y, xyz[2] = z;
+  psx_vc_hand_place(s, &s->v[at], x, y, sz3 && !(flag & VC_HAND_LOST) ? z : 0, sxy, (flag & VC_HAND_SAT) != 0);
+}
+
+/* The point t / 4096 of the way from a to b (their camera-space points), drawn
+ * under pixel key: its entry. The key is worked out along the edge on the
+ * screen, so the point's own place is always drawn (as a derived vertex's,
+ * #189). */
+static inline uint32_t psx_vc_hand_cut(VcHand *s, const float *a, const float *b, int t, uint32_t key) {
+  const float f = (float)t * (1.0f / 4096);
+  const uint32_t at = s->n++;
+  psx_vc_hand_place(s, &s->v[at], a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f,
+                    key, 1);
+  return at;
+}
+
+/* The names of a record's corners, in the primitive's order (d: 0 for a
+ * triangle), into the two words in front of it: 14 bits each, and the low
+ * bits of the draw's number. */
+static inline void psx_vc_hand_name(VcHand *s, uint32_t *w, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+  w[0] = a | b << 14 | c << 28;
+  w[1] = c >> 4 | d << 10 | s->seq << 24;
+  s->faces++;
+}
+
 extern int psx_vcache_polys;
 void psx_vcache_poly(void *vertex, short *const *xy, int n, VCacheVert *side);
 void psx_vcache_poly_ref(void *vertex, short *const *xy, int n);

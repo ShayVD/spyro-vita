@@ -1048,6 +1048,7 @@ static void op_take(int window) {
   }
 }
 
+static void hand_lines(void); /* #375 */
 static void op_line(void) {
   PsyX_Log("vcache one point: %u vertices left ambiguous on a polygon with every vertex at one "
            "screen point, no area here or on the PS1 (SpyroDraw %u, other %u); left an invalid "
@@ -1079,6 +1080,7 @@ void psx_vcache_stats_sum(VCacheStats *out) {
   sev_line(0);
   nm_line(0); /* #310 */
   op_line();  /* #318 */
+  hand_lines(); /* #375 */
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -1105,6 +1107,7 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
   sev_line(1);
   nm_line(1); /* #310 */
   op_line();  /* #318 */
+  hand_lines(); /* #375 */
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -7220,7 +7223,167 @@ static __attribute__((noinline)) void poly_noted(int pres, GrVertex *vertex, sho
   }
 }
 
+/* ---- a renderer's own corners (#375, psx_vcache.h) ---- */
+static VcHand s_hands[VC_HAND_SETS], s_pres_hand;
+VcHandStats g_vc_hand_stats[2];
+int g_vc_handover;
+void psx_vcache_set_handover(int on) { g_vc_handover = on != 0; }
+_Static_assert(VC_HAND_VERTS <= 1 << 14, "a name is 14 bits");
+#ifdef VH_TEST
+static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in only) */
+#endif
+
+/* whether range i's head is still in the pool: no later list has reached it */
+static inline int hand_good(const VcHand *s, int i) {
+  const uint32_t *const w = (const uint32_t *)(s->base + s->r[i].lo);
+  return (w[0] == VC_HAND_MAGIC && w[1] == s->r[i].seq) || VH_MUTANT(7);
+}
+
+static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t bytes, uint32_t *from,
+                          uint32_t nverts, uint32_t more, size_t words, uint32_t *first) {
+  const uint32_t at = (uint32_t)((uintptr_t)from - (uintptr_t)base);
+  s->base = (uintptr_t)base, s->bytes = bytes;
+  /* the ranges of the pool's last list go, and one written over from here (--native-draw-check) */
+  while (s->nr && (s->r[s->nr - 1].hi > at || !hand_good(s, (int)s->nr - 1)))
+    s->nr--;
+  if (!s->nr)
+    s->n = 0;
+  if (s->nr == VC_HAND_RANGES || nverts + more > VC_HAND_VERTS - s->n ||
+      (words + VC_HAND_HEAD) * 4 > bytes - at) {
+    st->full++;
+    return NULL;
+  }
+  s->seq++;
+  from[0] = VC_HAND_MAGIC;
+  from[1] = s->seq;
+  s->r[s->nr].lo = at;
+  s->r[s->nr].hi = at + VC_HAND_HEAD * 4;
+  s->r[s->nr].seq = s->seq;
+  s->nr++;
+  *first = s->n;
+  s->n += nverts;
+  s->nverts = nverts;
+  s->faces = 0;
+#ifdef VH_TEST
+  s_hand_gen = s_rec[VC_LOGIC].gen;
+#endif
+  return s;
+}
+
+static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
+  s->r[s->nr - 1].hi = (uint32_t)((uintptr_t)to - s->base);
+  st->draws++;
+  st->verts += s->nverts;
+  st->faces += s->faces;
+}
+
+VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                          size_t words, uint32_t *first) {
+  VcHand *s = &s_hands[0];
+  int i;
+  for (i = 0; i < VC_HAND_SETS && s->base && s->base != (uintptr_t)base; i++)
+    s = &s_hands[(i + 1) % VC_HAND_SETS];
+  if (i == VC_HAND_SETS)
+    return NULL; /* a third pool: native_draw has two */
+  return hand_begin(s, &g_vc_hand_stats[0], base, bytes, from, nverts, more, words, first);
+}
+
+VcHand *pres_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                           size_t words, uint32_t *first) {
+  return hand_begin(&s_pres_hand, &g_vc_hand_stats[1], base, bytes, from, nverts, more, words, first);
+}
+
+void psx_vc_hand_end(VcHand *s, const void *to, unsigned made) {
+  hand_end(s, &g_vc_hand_stats[0], to);
+  /* they still count as projections: dd_free's draw distance (lod.c
+   * records_now) goes by the frame's work, and stays as with handover=0 */
+  s_acc[0].work[VCW_PROJ] += made;
+}
+void pres_vc_hand_end(VcHand *s, const void *to, unsigned made) {
+  (void)made;
+  hand_end(s, &g_vc_hand_stats[1], to);
+}
+
+/* A polygon whose record names its corners: answered from its set, and 1.
+ * Else 0, and it is looked up. The answers are what poly_found gives a
+ * polygon found whole, or, with a corner that has no projection, what
+ * poly_full gives one with an invalid vertex: no perspective, that corner at
+ * its key. */
+static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *side) {
+  static const uint8_t k_prim[4] = {0, 1, 3, 2}, k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
+  const GrVertex *const gvb = s_pres ? NULL : psx_gpu_game_walk()->vb; /* (as poly_found's) */
+  const int async = !s_pres && !(vertex >= gvb && vertex < gvb + MAX_VERTEX_BUFFER_SIZE) && s_pres_async;
+  const int pres = s_pres || async;
+  const VcHand *s = pres ? &s_pres_hand : s_hands;
+  const VcHand *const end = s + (pres ? 1 : VC_HAND_SETS);
+  VcHandStats *const st = &g_vc_hand_stats[pres];
+  const uint32_t *w;
+  uint32_t at, id[4], persp = VREF_PERSP;
+  VCacheVert c[4];
+  int i;
+  for (; s != end; s++)
+    if (s->base && (uintptr_t)xy[0] - s->base < s->bytes)
+      break;
+  if (s == end)
+    return 0;
+  at = (uint32_t)((uintptr_t)xy[0] - s->base);
+  for (i = 0; i < (int)s->nr; i++)
+    if (at >= s->r[i].lo && at < s->r[i].hi)
+      break;
+  if (i == (int)s->nr || !hand_good(s, i))
+    return 0; /* another renderer's, or a later list's */
+#ifdef VH_TEST
+  if (VH_MUTANT(10) && s_hand_gen != s_rec[VC_LOGIC].gen)
+    return 0;
+#endif
+  w = (const uint32_t *)xy[0] - 3 - VC_HAND_NAMES; /* the record's first x/y is its word 3 */
+  id[0] = w[0] & 0x3FFF, id[1] = w[0] >> 14 & 0x3FFF;
+  id[2] = w[0] >> 28 | (w[1] & 0x3FF) << 4, id[3] = w[1] >> 10 & 0x3FFF;
+  if (w[1] >> 24 != (s->r[i].seq & 0xFF) || id[0] >= s->n || id[1] >= s->n || id[2] >= s->n || id[3] >= s->n) {
+    st->lost++;
+    return 0;
+  }
+  for (i = 0; i < n; i++) {
+    c[i] = s->v[id[n == 4 ? k_prim[i] : i]];
+    if (c[i].w == 0 && !VH_MUTANT(9)) {
+      persp = 0;
+      st->none++;
+    }
+  }
+  for (i = 0; i < n; i++) {
+    const uint32_t r = VREF_POLY | persp | (c[i].w < 0 ? VREF_CLAMP : 0);
+    memcpy(&vertex[i].tcx, &r, sizeof r);
+    c[i].w = !persp ? 1 : c[i].w < 0 ? -c[i].w : c[i].w;
+  }
+  st->walked++;
+  st->corners += (unsigned)n;
+  if (side && async)
+    side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+  if (side)
+    for (i = 0; i < (n == 4 ? 6 : 3); i++)
+      side[i] = c[n == 4 ? k_quad[i] : k_tri[i]];
+  else if (async)
+    g_vcache_stats[pres].side_lost += (unsigned)n;
+  return 1;
+}
+
+/* them, for the log, and back to 0 (nothing with handover=0) */
+static void hand_lines(void) {
+  int k;
+  for (k = 0; k < 2; k++) {
+    VcHandStats *const s = &g_vc_hand_stats[k];
+    if (s->draws | s->full | s->walked | s->lost)
+      PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
+               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit (#375)",
+               k ? " in-between" : "", s->draws, s->verts, s->faces, s->full, s->walked, s->corners, s->none,
+               s->lost);
+    memset(s, 0, sizeof *s);
+  }
+}
+
 void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+  if (__builtin_expect(g_vc_handover, 0) && g_psyxRtpHook && poly_handed((GrVertex *)vertex_, xy, n, side))
+    return;
   poly_found(vertex_, xy, n, side);
   if (__builtin_expect(s_noted != 0, 0) && side && g_psyxRtpHook) {
     GrVertex *const v = (GrVertex *)vertex_;
@@ -7720,6 +7883,11 @@ void psx_vcache_enable(int mode) {
       psx_vcache_set_repeat(r[0] - '0');
     if (f && f[0] >= '0' && f[0] <= '7')
       psx_vcache_set_fast_record(f[0] - '0');
+  }
+  { /* #375: VC_HANDOVER=0/1, handover= (host builds) */
+    const char *const o = getenv("VC_HANDOVER");
+    if (o && *o)
+      psx_vcache_set_handover(o[0] != '0');
   }
   { /* #272: VC_HELPER=0/1/2 (psx_vcache_set_helper), 1 with its thread here */
     const char *const h = getenv("VC_HELPER");
