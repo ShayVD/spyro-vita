@@ -996,3 +996,4 @@ continue.
 - 2026-12-23T18:59+0100 #358 merged (D333, gate PASS 18:58). Its hardware A/B queued after #357's. #368 started. #369 (one test script) waits for its gate. brief-359.md drafted (with #370).
 - 2026-12-23T19:59+0100 #369 merged (gate PASS; the first gate failed because main made the worktree without worktree-setup).
 - 2026-12-23T22:24+0100 #368 merged (D334, form A; its hardware A/B queued after #357's and #358's). #359 with #370 started. brief-360.md drafted. To file when its place is known: the same-answers hash should leave out the vertex cache's slot number (reports/368-1.md, New work 1).
+- 2026-12-24T04:55+0100 #359 with #370 merged (D335, gate PASS 04:51). Its hardware A/B replaces #357's and #358's. Filed #371, #372 (held, p3). #360 starts next.

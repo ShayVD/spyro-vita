@@ -49,3 +49,5 @@
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "vertex-cache runs in modes 0 and 1 on linux32 and macOS`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#358"}
 {"date": "2026-12-23", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "about the renderer's threads and VRAM, which this step doesn't change`", "outcome": "irrelevant", "phase": 8, "port": "spyro", "ref": "#358"}
 {"date": "2026-12-23", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "the software pictures were identical; only the vertex-cache comparison and window grabs showed the moved corners`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#368"}
+{"date": "2026-12-24", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "vertex-cache runs in modes 0 and 1 on linux32, and same answers with --vcache`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#359"}
+{"date": "2026-12-24", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "about the renderer's threads and VRAM, which this step doesn't change`", "outcome": "irrelevant", "phase": 8, "port": "spyro", "ref": "#359"}
