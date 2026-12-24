@@ -408,7 +408,9 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
  * (psx_vc_hand_model). One without room is recorded in the table, its records
  * with names that never fit (psx_vc_hand_unnamed), and counted. The moby
  * shadows and the glows (handover=3) are such draws, a shadow or a glow a
- * model; Spyro's shadow and the dragon ring are whole ones. */
+ * model, and the lit mobys (handover=4, #380), each with the projection of its
+ * own (a HUD model's screen offset); Spyro's shadow and the dragon ring are
+ * whole ones. */
 enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2 };
 #define VC_HAND_MAGIC 0x37505950u
 #define VC_HAND_AT(lo) ((lo) / 4 ^ 0x5AA5A5u) /* the second word, for a draw at byte lo */
@@ -440,7 +442,7 @@ typedef struct {
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
 extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too, 3 the
-                                  shadows', the glows' and the dragon ring's too) */
+                                  shadows', the glows' and the dragon ring's too, 4 the lit mobys' too) */
 extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int mode); /* before the cache records */
 extern int g_vc_hand_pins; /* 1; 0 only to measure what the pins cost: none looked at (cracks) */

@@ -1479,6 +1479,16 @@ static inline NgteVec FaceNormal(const NgteMat *rot, u32 cw) {
   return ngte_mvmva(rot, 0, 0, 0, (s32)(cw << 8) >> 24, (s32)(cw << 16) >> 24, (s32)cw >> 24);
 }
 
+/* #380: with handover=4 the lit mobys' corners go to the walk with their
+ * records, as MobyHand's do: one range of the set a draw, each moby with its
+ * own room, or recorded in the vertex cache's table and counted. */
+typedef struct {
+  VcHand *set;
+  u32 first, n; /* the moby's entries: its vertices' */
+  int named;    /* ... it has them */
+  u32 made;     /* the draw's projections that went to entries */
+} LitHand;
+
 /* What the lit face loop works with. */
 typedef struct {
   u32 prim;          /* t9 */
@@ -1489,7 +1499,39 @@ typedef struct {
   u32 spec;          /* lo: the moby's specular word */
   const u8 *colours; /* s4 */
   NgteMat rot, lc;   /* the moby's matrix and the light colour matrix */
+  const LitHand *hand; /* #380: the draw's corners are handed to the walk (else NULL) */
 } LitCtx;
+
+/* #380: the names of the next record's corners (their vertices' byte offsets,
+ * in the primitive's order), in the pool in front of it */
+static inline void LitNames(const LitCtx *c, const u32 *i) {
+  const LitHand *const h = c->hand;
+  if (__builtin_expect(h == NULL, 1) || g_nd.wp >= g_nd.lim)
+    return;
+  if (!h->named || i[0] >> 2 >= h->n || i[1] >> 2 >= h->n || i[2] >> 2 >= h->n || i[3] >> 2 >= h->n)
+    psx_vc_hand_unnamed(h->set, g_nd.wp);
+  else
+    psx_vc_hand_name(h->set, g_nd.wp, h->first + (i[0] >> 2), h->first + (i[1] >> 2), h->first + (i[2] >> 2),
+                     h->first + (i[3] >> 2));
+  g_nd.wp += VC_HAND_NAMES;
+}
+
+/* #380: a face dropped as facing away; m is the first half's NCLIP. A half
+ * with no area follows HandDrop's rule, its corners in the order in which it
+ * would face the camera: (0 1 2), a quad's other half (1 3 2). */
+static inline void LitDrop(const LitCtx *c, const u32 *i, const u32 *xy, u32 m) {
+  const LitHand *const h = c->hand;
+  u32 a;
+  if (__builtin_expect(h == NULL, 1) || !h->named)
+    return;
+  if (i[0] >> 2 >= h->n || i[1] >> 2 >= h->n || i[2] >> 2 >= h->n || i[3] >> 2 >= h->n)
+    return;
+  a = h->first;
+  if (m == 0)
+    psx_vc_hand_pin(h->set, a + (i[0] >> 2), a + (i[1] >> 2), a + (i[2] >> 2), xy[0], xy[1], xy[2], 0);
+  if (i[2] != i[3] && ngte_nclip(xy[3], xy[1], xy[2]) == 0)
+    psx_vc_hand_pin(h->set, a + (i[1] >> 2), a + (i[3] >> 2), a + (i[2] >> 2), xy[1], xy[3], xy[2], 0);
+}
 
 static inline __attribute__((always_inline)) void LitLinkTo(LitCtx *c, u32 bucket, u32 size) {
   u32 *b = (u32 *)P32_DEC((uintptr_t)bucket);
@@ -1540,8 +1582,10 @@ static inline void LitGouraud(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, Ng
   u32 col0, col1, col2, sum;
   u32 *r;
   if (i[2] == i[3]) {
-    if ((s32)MFC2_MAC0_FIRST() <= 0)
+    if ((s32)MFC2_MAC0_FIRST() <= 0) {
+      LitDrop(c, i, xy, m0);
       return;
+    }
     col0 = WORD_AT(c->colours, (cw >> 21) & 0x1FC);
     col1 = WORD_AT(c->colours, (cw >> 14) & 0x1FC);
     col2 = WORD_AT(c->colours, (cw >> 7) & 0x1FC);
@@ -1552,6 +1596,7 @@ static inline void LitGouraud(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, Ng
     AT32(p + 0x4) = col0 + 0x30000000u;
     if ((s32)sum <= 0)
       return;
+    LitNames(c, i); /* #380 */
     if ((r = nd_open(3)) != NULL) { /* D86: the record from the values */
       nd_mk_g3(r, col0 + 0x30000000u, xy[0], col1, xy[1], col2, xy[2]);
       LitLinkRec(c, LIT_BUCKET(sum) + ((cw & 3) << 3), 0x1C, r);
@@ -1564,8 +1609,10 @@ static inline void LitGouraud(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, Ng
   } else {
     u32 m = MFC2_MAC0_FIRST(), col3;
     ngte_sxy0(sync, xy[3]);
-    if ((s32)m <= 0 && ngte_nclip_s(sync) >= 0)
+    if ((s32)m <= 0 && ngte_nclip_s(sync) >= 0) {
+      LitDrop(c, i, xy, m);
       return;
+    }
     col0 = WORD_AT(c->colours, (cw >> 21) & 0x1FC) + 0x38000000u;
     col1 = WORD_AT(c->colours, (cw >> 14) & 0x1FC);
     col2 = WORD_AT(c->colours, (cw >> 7) & 0x1FC);
@@ -1577,6 +1624,7 @@ static inline void LitGouraud(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, Ng
     sum = P32_ENC(LIT_DEPTH(i[0])) + P32_ENC(LIT_DEPTH(i[1])) + P32_ENC(LIT_DEPTH(i[2])) + P32_ENC(LIT_DEPTH(i[3])) - c->zbias;
     if ((s32)sum <= 0)
       return;
+    LitNames(c, i); /* #380 */
     if ((r = nd_open(4)) != NULL) {
       nd_mk_g4(r, col0, xy[0], col1, xy[1], col2, xy[2], col3, xy[3]);
       LitLinkRec(c, LIT_BUCKET(sum) + ((cw & 3) << 3), 0x24, r);
@@ -1606,8 +1654,10 @@ static inline void LitFlat(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, u32 m
   u32 base, sum, bucket, tag, code, size;
   NgteVec n;
   NgteCol l;
-  if ((s32)m <= 0 && LitBackFacing(i, xy))
+  if ((s32)m <= 0 && LitBackFacing(i, xy)) {
+    LitDrop(c, i, xy, m);
     return;
+  }
   base = AT32(PSX_ADDR(D_8006E3D8) + type);
   AT32(p + 0x8) = xy[0];
   AT32(p + 0xC) = xy[1];
@@ -1634,6 +1684,7 @@ static inline void LitFlat(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, u32 m
   }
   AT32(p) = tag;
   AT32(p + 0x4) = Highlight(l.rgb2, base, (base << 4) & 0xFF0, &l) | code;
+  LitNames(c, i); /* #380 */
   LitLink(c, bucket, size, size == 0x14 ? ND_K_F3 : ND_K_F4);
 }
 
@@ -1657,8 +1708,10 @@ static inline void LitShiny(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, u32 
   } else {
     opaque = 0x02000000u;
     if ((s32)m <= 0) {
-      if (LitBackFacing(i, xy))
+      if (LitBackFacing(i, xy)) {
+        LitDrop(c, i, xy, m);
         return;
+      }
       m = (u32)ngte_nclip(xy[3], xy[1], xy[2]);
     }
   }
@@ -1708,6 +1761,7 @@ static inline void LitShiny(LitCtx *c, u32 cw, const u32 *i, const u32 *xy, u32 
   sum += P32_ENC(LIT_DEPTH(i[2])) + P32_ENC(LIT_DEPTH(i[3]));
   if ((s32)sum <= 0)
     return;
+  LitNames(c, i); /* #380 */
   LitLink(c, LIT_BUCKET(sum), size, size == 0x14 ? ND_K_F3 : ND_K_F4);
 }
 
@@ -1717,8 +1771,8 @@ static inline u32 Abs32(u32 v) {
 }
 
 /* Cull and draw one lit moby. 0: next moby; -1: the draw distance hook
- * ended the list. */
-static int LitMoby(u32 moby, u32 *shadow) {
+ * ended the list. hand: the draw's corners are handed over (#380), or NULL */
+static int LitMoby(u32 moby, u32 *shadow, LitHand *hand) {
   u8 *const m = HPTR(u8, moby);
   u32 *const scr = (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE));
   const u32 half = AT16(m + MOBY_RADIUS); /* radius | was drawn << 8 */
@@ -1726,6 +1780,7 @@ static int LitMoby(u32 moby, u32 *shadow) {
   u32 x, y, z, zone, angles, clip, dqa, drawn, zbias, n, i, all_out = ~0u, verts, model_addr;
   const u8 *vp;
   const u32 *f, *f_end;
+  LitHand *own = NULL; /* #380: hand, if this moby has its room */
   Mat r;
   LitCtx c;
   NgteSync sync;
@@ -1856,8 +1911,24 @@ static int LitMoby(u32 moby, u32 *shadow) {
     /* every vertex native */
     const NgteProj P = ngte_proj_get();
     u32 w = AT32(vp);
+    if (__builtin_expect(hand != NULL, 0)) { /* #380 (a HUD model has a screen offset of its own) */
+      hand->n = n;
+      hand->named = n <= 0x80 && psx_vc_hand_model(hand->set, g_nd.wp, n, 0,
+                                                   model->m_NumFaces * (VC_HAND_NAMES + 2 + ND_BODY(ND_K_G4)),
+                                                   &hand->first);
+      if (hand->named) {
+        own = hand;
+        own->made += n;
+        psx_vc_hand_proj(own->set, P.ofx, P.ofy, P.h);
+      } else {
+        psx_vc_hand_full(hand->set);
+      }
+    }
     for (; i != n; i++) {
-      const NgteRtp t = ngte_rtps_w(&P, LitVXY(w), LitVZ(w));
+      const u32 vxy = LitVXY(w), vz = LitVZ(w);
+      const NgteRtp t = own ? ngte_rtps(&P, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz)) : ngte_rtps_w(&P, vxy, vz);
+      if (own)
+        psx_vc_hand_vert(own->set, own->first + i, t.m1, t.m2, t.m3, t.sz3, t.flag, t.sxy, NULL);
       vp += 3;
       w = Load24(vp);
       if (clip) {
@@ -1871,8 +1942,11 @@ static int LitMoby(u32 moby, u32 *shadow) {
       }
     }
   }
-  if (clip && (s32)(all_out & 0xF) > 0)
-    return 0; /* every vertex off the same side */
+  if (clip && (s32)(all_out & 0xF) > 0) { /* every vertex off the same side */
+    if (own)
+      psx_vc_hand_unmodel(own->set, own->first);
+    return 0;
+  }
 
   /* The vertex colours: each normal turned by the matrix, lit (CC) from the
    * moby's base colour, never darker than it. */
@@ -1913,6 +1987,7 @@ static int LitMoby(u32 moby, u32 *shadow) {
   c.highest = PSX_ADDR(D_8006FCF4 + TBL_BUCKETS);
   c.zbias = zbias;
   c.flags = clip;
+  c.hand = hand; /* #380 */
   ngte_sync_init(&sync);
   c.rot = MatNgte(&r);
   c.lc = ngte_lcm_get();
@@ -2019,7 +2094,8 @@ static u32 LitDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   const u32 *cam = (const u32 *)g_Camera;
   const u32 *light = (const u32 *)D_800770C8;
   u32 list = PSX_ADDR(D_8006FCF4 + TBL_LIT);
-  u32 shadow = ((u32 *)g_MobyShadows)[2];
+  u32 shadow = ((u32 *)g_MobyShadows)[2], first;
+  LitHand handed, *hand = NULL; /* #380 */
   (void)a0;
   (void)a1;
   (void)a2;
@@ -2039,10 +2115,18 @@ static u32 LitDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   CTC2((light[0] << 16) + light[2], 17);
   CTC2((light[2] << 16) + light[1], 18);
   CTC2(light[2], 20);
+  if (__builtin_expect(g_vc_handover >= 4, 0) && g_nd.on && g_nd.base && g_psyxRtpDeriveHook && AT32(list)) {
+    handed.set = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp, 0, 0, 0, &first);
+    if (handed.set) {
+      g_nd.wp += VC_HAND_HEAD;
+      handed.made = 0;
+      hand = &handed;
+    }
+  }
   for (;;) {
     const u32 moby = AT32(list);
     list += 4;
-    if (moby && LitMoby(moby, &shadow) == 0)
+    if (moby && LitMoby(moby, &shadow, hand) == 0)
       continue;
     if (PORT_LOD_MOBY_PASS2(1, 0)) {
       list = PSX_ADDR(D_8006FCF4 + TBL_LIT);
@@ -2051,6 +2135,8 @@ static u32 LitDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
     break;
   }
   ((u32 *)g_MobyShadows)[2] = shadow;
+  if (hand) /* #380 */
+    psx_vc_hand_end(hand->set, g_nd.wp, hand->made);
   nd_end();
   return 0; /* v0 and v1 are dead at every caller (tools/oracle/ignore_ranges.txt) */
 }
