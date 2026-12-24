@@ -34,7 +34,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/translation-log.md",
         "THIRD_PARTY_NOTICES.md"
       ],
-      "started_at": "2026-12-24T14:00:00+0100"
+      "started_at": "2026-12-24T14:00:00+0100",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1055,3 +1056,4 @@ continue.
 - 2026-12-24T15:09+0100 #375 merged (D339, gate PASS 15:09). Running: #376.
 - 2026-12-24T16:11+0100 #376: main read its pin code (ok) and its logs: Vita3K 9 of 9 routes the same with 0, same answers 8 of 8 at 1x and 2x, sweep with 0 passed, sweep with 2 running. Asked which mode bends a wall at S vb 14146 (keep/env-14146.png). brief-329.md is ready for step 4 (#329 with #348).
 - 2026-12-24T17:02+0100 #376: the sweep with 2 passed 5 of 5. The bent wall at S vb 14146 is develop's (modes 0 and 1); 2 draws it straight. Open before the gate: stone60's PC shots don't repeat in mode 2 under load (looks like another in-between frame; main asked for proof by the walk's answers per list and the threads' guard from the code).
+- 2026-12-24T17:30+0100 #376: report in (reports/376-1.md), no race (main compared the answers per list: the same with the walk threaded, inline and delayed). Its gate runs since 17:29 (task by85mc4b6, reports/gate-376.log). On PASS: merge, tmp/d-376.md is the decision text, translation-log entry and docs/moby-gpu.md text in the report (sections 11 and 12), its A/B replaces #375's in perf_candidates, close #376 and #351. Filed #379 (a crowded table bends a wall on develop; with #378 after step 4).
