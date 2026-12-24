@@ -116,7 +116,13 @@ spyro_mutant_test(vcache_seam_mutant6 "test_vcache_seam: FAILED")
 # list's records and names that don't fit looked up in the table. The mutants:
 # 7 a range good for ever; 8 no near rule; 9 a corner behind the eye taken as a
 # place; 10 good in its own frame only; 11 the names' mark not compared;
-# 12 a dropped triangle's corners left apart (a crack where it is missing).
+# 12 a dropped triangle's corners left apart (a crack where it is missing);
+# #376's draws of many models: 13 a model without room taken as handed over;
+# 14 a square facing the screen at a near corner's capped place; 15 a draw begun
+# past a full pool; 16 a two-sided triangle pinned in one order only; 17 a
+# moby's record whose set was written over not counted; 18 a model handed over
+# looked up in the table once another had no room; 19 a dropped triangle left
+# apart by psx_vc_hand_pin.
 add_executable(test_vcache_hand test_vcache_hand.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
@@ -127,7 +133,7 @@ target_compile_definitions(test_vcache_hand PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_hand PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_hand PRIVATE -m32 -no-pie)
 add_test(NAME vcache_hand COMMAND test_vcache_hand)
-foreach(m 7 8 9 10 11 12)
+foreach(m 7 8 9 10 11 12 13 14 15 16 17 18 19)
   add_test(NAME vcache_hand_mutant${m} COMMAND test_vcache_hand)
   set_tests_properties(vcache_hand_mutant${m} PROPERTIES ENVIRONMENT VC_HAND_MUTANT=${m})
   spyro_mutant_test(vcache_hand_mutant${m} "test_vcache_hand: FAILED")

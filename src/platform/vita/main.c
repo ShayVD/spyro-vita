@@ -322,7 +322,11 @@
  *                       with his records, not recorded in the vertex cache
  *                       and looked up by their pixels (#375,
  *                       docs/moby-gpu.md; a trial, default 0, not in the
- *                       options menu). A vcache handover line with 1
+ *                       options menu); 2 the regular and specular mobys' too
+ *                       (#376). A vcache handover line with 1 and 2
+ *       handover_pins=0 with handover=2, the mobys' triangles without area
+ *                       are tested but pin no corner (cracks; it measures
+ *                       the pins, #376); default 1
  *       vc_helper=N     with persp or subpixel, the logic draw's kept
  *                       projections: 1 worked out by a helper on core 2
  *                       while the game thread records (#272, D270), 2
@@ -794,8 +798,12 @@ static void read_config(void) {
       const int m = atoi(v);
       s_found_fast = m < 0 ? 0 : m > 2 ? 2 : m;
     }
-    else if (!strcmp(line, "handover")) /* #375 */
-      s_handover = atoi(v) != 0;
+    else if (!strcmp(line, "handover")) { /* #375, #376: 0 to 2 */
+      const int m = atoi(v);
+      s_handover = m < 0 ? 0 : m > 2 ? 2 : m;
+    }
+    else if (!strcmp(line, "handover_pins")) /* #376: 0 only measures the pins' cost */
+      g_vc_hand_pins = atoi(v) != 0;
     else if (!strcmp(line, "vc_helper")) { /* #272: 0 to 2 */
       const int m = atoi(v);
       s_vc_helper = m < 0 ? 0 : m > 2 ? 2 : m;
@@ -1283,7 +1291,10 @@ int main(int argc, char **argv) {
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
   psx_vcache_set_handover(s_handover);        /* #375 */
   if (s_handover)
-    vita_log("handover=1: Spyro's corners go to the walk with his records (#375)");
+    vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376)", s_handover,
+             s_handover > 1 ? g_vc_hand_pins ? " and the regular and specular mobys'"
+                                             : " and the regular and specular mobys' (handover_pins=0: with cracks)"
+                            : "");
   if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
     s_vc_helper = 0;
     psx_vcache_set_helper(0);
