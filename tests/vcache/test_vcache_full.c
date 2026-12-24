@@ -1,0 +1,203 @@
+/* The wobble fix's order log when it is full (#378): a corner the grid moved on
+ * screen finds its own projection wherever its grid lies against the log's end.
+ *
+ * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
+ * VC_FULL_MUTANT=27 (vcache.c VH_MUTANT; the test must fail): the order read to
+ * the log's end only. */
+#include <math.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gte_native.h"
+#include "psx_gpu.h"
+#include "psx_vcache.h"
+
+static GrVertex s_vb[MAX_VERTEX_BUFFER_SIZE], s_other[6];
+static PsxGpuWalk s_gw;
+PsxGpuWalk *psx_gpu_game_walk(void) {
+  s_gw.vb = s_vb;
+  return &s_gw;
+}
+void PsyX_Log(const char *fmt, ...) { (void)fmt; }
+int g_vh_test_mutant;
+void vh_test_delay(void) {}
+void vh_test_pause(int where) { (void)where; }
+
+static int s_fail, s_checks;
+#define CHECK(c, ...)                                                                              \
+  do {                                                                                             \
+    s_checks++;                                                                                    \
+    if (!(c) && s_fail++ < 20) {                                                                   \
+      printf("FAIL ");                                                                             \
+      printf(__VA_ARGS__);                                                                         \
+      putchar('\n');                                                                               \
+    }                                                                                              \
+  } while (0)
+
+/* vcache.c's sizes (VC_LOG, VC_XLOG) */
+enum { H = 341, OFX = 256, OFY = 120, LOG = 8192, XLOG = 8192 };
+
+typedef struct {
+  int x, y, z;
+} Pt3;
+static NgteProj s_p;
+static int s_presenter; /* the frame is the in-between one */
+static short s_pool[64][2]; /* the polygons' corners, as their records hold them */
+static int s_np;
+
+static void frame_begin(void) {
+  if (s_presenter)
+    (void)psx_vcache_pres_begin(1);
+  else
+    psx_vcache_ot_done();
+  s_np = 0;
+}
+static void frame_end(void) {
+  if (s_presenter)
+    psx_vcache_ot_done();
+}
+static uint32_t rtps(Pt3 v) {
+  const uint32_t vxy = (uint32_t)(v.x & 0xFFFF) | (uint32_t)v.y << 16, vz = (uint32_t)(v.z & 0xFFFF);
+  NgteRtp t;
+  if (!s_presenter)
+    return ngte_rtps_w(&s_p, vxy, vz).sxy;
+  t = ngte_rtps(&s_p, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz));
+  pres_vcache_ngte(&s_p, vxy, vz, &t);
+  return t.sxy;
+}
+static double px(Pt3 v) { return OFX + v.x * (double)H / v.z; }
+static double py(Pt3 v) { return OFY + v.y * (double)H / v.z; }
+
+/* a polygon of renderer name with corners at keys (the walk's order); a[k]:
+ * its corners' answers */
+static void draw(const char *name, const uint32_t *keys, int n, VCacheVert *a) {
+  static const int o4[4] = {0, 1, 5, 2};
+  VCacheVert side[6];
+  short *xy[4];
+  GrVertex *const vb = s_presenter ? s_other : s_vb;
+  int k;
+  for (k = 0; k < n; k++) {
+    xy[k] = s_pool[s_np + k];
+    xy[k][0] = (short)keys[k], xy[k][1] = (short)(keys[k] >> 16);
+  }
+  (s_presenter ? pres_vc_ctx : psx_vc_ctx)(name, 0, 0, (uintptr_t)s_pool[s_np], (uintptr_t)s_pool[s_np + n], 0);
+  s_np += n;
+  memset(vb, 0, sizeof *vb * 6);
+  memset(side, 0, sizeof side);
+  psx_vcache_poly(vb, xy, n, side);
+  for (k = 0; k < n; k++)
+    a[k] = side[n == 4 ? o4[k] : k];
+}
+
+/* a at point v's own place, drawn under key */
+static void at(const char *what, int i, const VCacheVert *a, uint32_t key, Pt3 v) {
+  const double x = px(v) - (short)key - 0.5, y = py(v) - (short)(key >> 16) - 0.5;
+  CHECK(fabs(a->dx - x) < 0.01 && fabs(a->dy - y) < 0.01 && fabs(a->w - v.z) < 0.02 * v.z,
+        "%s %d: at %.2f %.2f depth %.0f, want %.2f %.2f depth %d", what, i, a->dx, a->dy, a->w, x, y, v.z);
+}
+static void on_pixel(const char *what, int i, const VCacheVert *a) {
+  CHECK(a->dx == 0 && a->dy == 0, "%s %d: at %.2f %.2f, want its pixel", what, i, a->dx, a->dy);
+}
+
+/* a 3x3 grid as the world's renderer projects one: a floor, its rows deeper */
+static void grid(Pt3 g[9], int x0, int z0) {
+  int i;
+  for (i = 0; i < 9; i++)
+    g[i] = (Pt3){x0 + 151 * (i % 3) + 3 * (i / 3), 203 + 5 * (i % 3), z0 + 97 * (i / 3) + 7 * (i % 3)};
+}
+static const int k_quad[4] = {0, 1, 4, 3}; /* the quad of points 0 1 3 4, the walk's order */
+
+/* n projections of a few points far from the grids' */
+static void fill(int n) {
+  int i;
+  for (i = 0; i < n; i++)
+    rtps((Pt3){-1500 + 40 * (i % 60), -500, 2000});
+}
+
+/* the grid's centre is drawn 9 pixels off its own (GridCorrect), so nothing
+ * was projected under its key */
+static uint32_t moved(uint32_t key) { return (key & 0xFFFF0000u) | ((key + 9) & 0xFFFFu); }
+
+/* #378: the grid projected after `before` others */
+static void log_full(const char *what, int before, int found) {
+  Pt3 g[9];
+  uint32_t key[9], q[4];
+  VCacheVert a[4];
+  int i;
+  grid(g, -200, 700);
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  for (i = 0; i < 4; i++)
+    q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+  draw("EnvDraw", q, 4, a);
+  if (found)
+    at(what, before, &a[2], q[2], g[4]);
+  else
+    on_pixel(what, before, &a[2]);
+  if (before + 9 <= LOG + XLOG)
+    for (i = 0; i < 4; i++)
+      if (i != 2)
+        at(what, before, &a[i], q[i], g[k_quad[i]]);
+  frame_end();
+}
+
+/* the same grid twice, its centre another point: two places, so none is taken */
+static void log_two(int first, int second) {
+  Pt3 g[9];
+  uint32_t key[9], q[4];
+  VCacheVert a[4];
+  int i;
+  grid(g, -200, 700);
+  frame_begin();
+  fill(first);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  fill(second - first - 9);
+  g[4].x += 30;
+  for (i = 0; i < 9; i++)
+    (void)rtps(g[i]);
+  for (i = 0; i < 4; i++)
+    q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+  draw("EnvDraw", q, 4, a);
+  on_pixel("two places", second, &a[2]);
+  frame_end();
+}
+
+int main(void) {
+  const char *const mu = getenv("VC_FULL_MUTANT");
+  int i, k;
+  g_vh_test_mutant = mu ? atoi(mu) : 0;
+  unsetenv("VC_HELPER");
+  unsetenv("VC_OVERFLOW");
+  psx_vcache_enable(2);
+  memset(&s_p, 0, sizeof s_p);
+  s_p.r11 = s_p.r22 = s_p.r33 = 4096;
+  s_p.ofx = OFX << 16, s_p.ofy = OFY << 16;
+  s_p.h = H;
+  s_p.dqa = -100, s_p.dqb = 0x1400000;
+  ngte_proj_regen(&s_p);
+  psx_vcache_ot_done();
+  for (k = 0; k < 2; k++) {
+    s_presenter = k;
+    log_full("early", 0, 1);
+    log_full("in the log", 4000, 1);
+    /* across the log's end, each way it can split the grid, and past it */
+    for (i = LOG - 11; i <= LOG + 2; i++)
+      log_full("the log's end", i, 1);
+    log_full("past the log", LOG + 5000, 1);
+    log_full("the last places", LOG + XLOG - 9, 1);
+    log_full("early again", 0, 1); /* (the next: the same keys with no place in the order) */
+    log_full("both full", LOG + XLOG, 0);
+    log_full("the frame after", 4000, 1);
+    log_two(100, 300);
+    log_two(100, LOG + 300);
+    log_two(LOG + 20, LOG + 300);
+  }
+  printf("test_vcache_full: %s (%d checks, %d failed)\n", s_fail ? "FAILED" : "passed", s_checks, s_fail);
+  return s_fail != 0;
+}

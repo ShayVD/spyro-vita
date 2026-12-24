@@ -494,19 +494,24 @@ static unsigned s_opv[OP_N]; /* the report's: the run's or the window's (op_take
 /* #237: a frame's order past its log. A frame whose log is full (VC_LOG
  * projections: only the host's 2x Stone Hill has had one) keeps placing its
  * later projections here, at places VC_LOG on, with their own answers
- * (lc's, #181) and far places (lfar's, #192), apart from the log. Only the
- * names read them (the own points, #216, a moved corner's place, #229, and
- * the walk's own-point step): derive's order and resolve (log_index's
- * last/prev chains, idx_gen) read the log alone, as before, and resolve
- * still gives up on such a frame (RW_FULL), so every answer the log gave is
- * the same. Made the first time a table's log fills (malloc, as the lazy
- * store): a table that never fills one gains nothing. */
+ * (lc's, #181) and far places (lfar's, #192), apart from the log. The names
+ * read them (the own points, #216, a moved corner's place, #229, and the
+ * walk's own-point step), and since #378 derive's order (derive_place): the
+ * last/prev chains go on through them (log_index), so a corner the grid
+ * moved late in such a frame is found at its own projection as one early in
+ * it is; it used to stay at the pixel it was moved to, up to 37 pixels
+ * off. resolve still gives up on such a frame (RW_FULL) and so never walks
+ * a chain with a place past the log. Made the first time a table's log fills
+ * (malloc, as the lazy store): a table that never fills one gains nothing. */
 #define VC_XLOG 8192
 #define VC_XLFAR 512
 typedef struct {
   uint16_t log[VC_XLOG]; /* as Table log: the entry, LOG_LC, LOG_CL */
   Cand lc[VC_XLOG];
   float lfar[VC_XLFAR][2];
+  /* #378: Table prev of the whole order, the log's places and these, in such
+   * a frame (written by the walk, log_index; ord_prevs) */
+  uint16_t prev[VC_LOG + VC_XLOG];
 } Xlog;
 
 struct Lazy; /* the projections kept for later (#193, #179; below) */
@@ -523,7 +528,7 @@ typedef struct {
    * they're recorded. The walk's
    * first derivation of the frame (idx_gen) indexes them: each entry's
    * last (last, VC_NOSEQ: none) and the one before it under the same
-   * entry (prev). */
+   * entry (prev; #378: xl's prev in a frame with places past the log). */
   unsigned nlog;
   uint32_t idx_gen;
   uint16_t log[VC_LOG], prev[VC_LOG], last[VC_SIZE + VC_OV];
@@ -1424,6 +1429,7 @@ static int xlog_put(Table *tb, int i, unsigned *cost) {
   }
   if (!tb->xl || tb->nx >= VC_XLOG) {
     tb->nlost++;
+    tb->last[i] = VC_NOSEQ; /* #378: (log_index sets it if i has a place; else it held an earlier frame's) */
     return -1;
   }
   r = tb->nx++;
@@ -4811,24 +4817,42 @@ static int choose(const Cand *const *e, const unsigned *en, const int *idx, int 
   return best_c >= 0;
 }
 
+/* #378: the place before each under its entry (log_index): prev, or xl's in a
+ * frame with places past the log, so that walking a chain costs no more in
+ * either. (Mutant 27: the log alone, as before #378) */
+static inline const uint16_t *ord_prevs(const Table *tb) {
+  return __builtin_expect(tb->nx != 0, 0) && !VH_MUTANT(27) ? tb->xl->prev : tb->prev;
+}
+
 /* The frame's order, indexed by entry, once a frame (the walk's first
  * derive or resolve): each entry's last place in the log (VC_NOSEQ: none)
- * and, for each place, the one before it under the same entry. */
+ * and, for each place, the one before it under the same entry. #378: a
+ * frame whose log is full, its places past it too (Xlog): they come after
+ * the log's, so an entry's chain starts with them. */
 static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
+  const unsigned nx = VH_MUTANT(27) ? 0 : tab->nx;
+  uint16_t *const prev = (uint16_t *)ord_prevs(tab);
   unsigned r;
   if (tab->idx_gen == gen)
     return;
   for (r = 0; r < tab->nlog; r++)
     tab->last[LOG_E(VC_LOG_LD(tab, r))] = VC_NOSEQ;
+  for (r = 0; r < nx; r++)
+    tab->last[LOG_E(tab->xl->log[r])] = VC_NOSEQ;
   for (r = 0; r < tab->nlog; r++) {
     const unsigned e = LOG_E(VC_LOG_LD(tab, r)); /* (#296: one relaxed load) */
-    tab->prev[r] = tab->last[e];
+    prev[r] = tab->last[e];
     tab->last[e] = (uint16_t)r;
+  }
+  for (r = 0; r < nx; r++) {
+    const unsigned e = LOG_E(tab->xl->log[r]);
+    prev[VC_LOG + r] = tab->last[e];
+    tab->last[e] = (uint16_t)(VC_LOG + r);
   }
   tab->idx_gen = gen;
   /* a model: the log read twice and prev written in order, an entry's
    * last word apiece (at most the array) */
-  cost[VCC_LOOK_LINES] += tab->nlog * 6 / 32 + (tab->nlog < 512 ? tab->nlog : 512);
+  cost[VCC_LOOK_LINES] += tab->nlog * 6 / 32 + (tab->nlog < 512 ? tab->nlog : 512) + nx * 6 / 32;
 }
 
 /* A quad's vertex with no entry, its three others found (#183). Nearly
@@ -4846,8 +4870,9 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
  * frame's order is a + b - o, as on the grid: a and b are o's neighbours
  * along the grid, one of them 1 on, the other a row (3 or 5) on. Each
  * corner's projections are walked (a point shared with a neighbouring grid
- * was projected once for each); exactly one such place must come out, and
- * its entry must be valid and a single point, or none is taken. Then the
+ * was projected once for each; #378: those past a full log too); exactly
+ * one such place must come out, and its entry must be valid and a single
+ * point, or none is taken. Then the
  * vertex is drawn there (VREF_CLAMP: even without subpixel, as the quad's
  * other points are). Not found: it stays at its key.
  *
@@ -4906,19 +4931,20 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
     const uint32_t so0 = slotf[o], sa0 = slotf[ab[0]], sb0 = slotf[ab[1]];
     unsigned so, sa, sb, no, na, nb, one = VC_NOSEQ;
     int conflict = 0;
+    const uint16_t *const prev = ord_prevs(tab);
     log_index(tab, gen, cost);
-    for (so = tab->last[so0], no = 0; so != VC_NOSEQ && no < 8; so = tab->prev[so], no++)
-      for (sa = tab->last[sa0], na = 0; sa != VC_NOSEQ && na < 8; sa = tab->prev[sa], na++) {
+    for (so = tab->last[so0], no = 0; so != VC_NOSEQ && no < 8; so = prev[so], no++)
+      for (sa = tab->last[sa0], na = 0; sa != VC_NOSEQ && na < 8; sa = prev[sa], na++) {
         const unsigned da = sa > so ? sa - so : so - sa;
         if (da != 1 && da != 3 && da != 5)
           continue;
-        for (sb = tab->last[sb0], nb = 0; sb != VC_NOSEQ && nb < 8; sb = tab->prev[sb], nb++) {
+        for (sb = tab->last[sb0], nb = 0; sb != VC_NOSEQ && nb < 8; sb = prev[sb], nb++) {
           const unsigned db = sb > so ? sb - so : so - sb;
           unsigned sm;
           if (!(da == 1 ? db == 3 || db == 5 : db == 1) || sa + sb < so)
             continue;
           sm = sa + sb - so;
-          if (sm >= tab->nlog)
+          if (sm >= (VH_MUTANT(27) ? tab->nlog : ord_n(tab))) /* (#378: past the log too) */
             continue;
           if (one != VC_NOSEQ && sm != one)
             conflict = 1; /* two places: none is taken */
@@ -4933,7 +4959,7 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
         }
       }
     if (one != VC_NOSEQ && !conflict) {
-      const uint32_t k2 = LOG_E(VC_LOG_LD(tab, one));
+      const uint32_t k2 = LOG_E(ord_w(tab, one));
       uint32_t tag;
       lz_need(tab, lk, (int)k2); /* #193 */
       tag = tab->s[k2].tag;
@@ -5157,7 +5183,7 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
     unsigned en2[4], nc = 0, j, q;
     Cand c[VC_CANDS];
     for (j = 0; j < nnamed; j++) {
-      const unsigned r = named[j], k2 = LOG_E(VC_LOG_LD(tab, r));
+      const unsigned r = named[j], k2 = LOG_E(ord_w(tab, r)); /* (#378: past the log too) */
       const Entry *const s2 = &tab->s[k2];
       float x, y, w;
       int alt, cl, rk;

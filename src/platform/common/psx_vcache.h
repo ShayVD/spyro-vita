@@ -1089,8 +1089,8 @@ typedef struct {
    * and own_found too, when their polygon is found so) */
   unsigned own_centre;
   /* #237: projections of frames whose order log was full (8,192) placed
-   * past it (vcache.c Xlog: read only by the own points and their names,
-   * not by derive's order or resolve), and those that got no place there
+   * past it (vcache.c Xlog: read by the own points, their names and, since
+   * #378, derive's order, not by resolve), and those that got no place there
    * either (that store full too, or no memory for it) */
   unsigned ord_x, ord_lost;
   /* #266: vertices with no entry counted exempt (VCX_NO_PROJ) because
