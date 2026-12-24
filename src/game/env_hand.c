@@ -44,6 +44,7 @@
 #define RENDER_READABLE 1 /* render_hand.h: no GTE data registers, scratchpad or spill area (D124) */
 #include "render_hand.h"
 #include "native_draw.h"
+#include "lod.h" /* port_lod_terrain_begin, _end (#360) */
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
 #include "terrain_fill.h"
 #include "../platform/common/psx_arena.h" /* PSX_MEM_SIZE */
@@ -2625,7 +2626,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   const u32 cam = ADDR(g_Camera);
   u32 r1112 = AT32(cam + 0x14), r1321 = AT32(cam + 0x18);
   const u32 r2223 = AT32(cam + 0x1C), r3132 = AT32(cam + 0x20), r33 = AT32(cam + 0x24);
-  u32 fp, ot;
+  u32 fp, fp0, ot;
   CamPos pos;
   SubdivLists lists;
   u16 low_sector[LOW_SECTORS], high_sector[HIGH_SECTORS];
@@ -2638,6 +2639,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   nd_begin();
   packet = GpuBegin(&claim);
   gpu = claim ? packet : NULL;
+  port_lod_terrain_begin(gpu != NULL); /* the GPU's terrain has a distance of its own (#360) */
   if (packet)
     GpuCamera(packet);
   /* the view matrix, no translation: for the sector culling */
@@ -2662,7 +2664,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   CTC2(AT32(cam + 0xC), 3);
   CTC2(AT32(cam + 0x10), 4);
   s_proj = ngte_proj_get();
-  fp = AT32(ADDR(D_800757B0));
+  fp = fp0 = AT32(ADDR(D_800757B0));
   ot = MIPS_KUSEG(AT32(ADDR(g_WorldOT)));
   ot_slots_terrain_begin(); /* terrain_gpu=1, 2, 3 (#355) */
   if (packet) { /* without a claim too: the pool's last notes are of another list */
@@ -2693,6 +2695,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   PORT_LOD_ENV_END(fp);
   psx_vc_notes_end(g_nd.wp);
   ot_slots_terrain_end(AT32(ADDR(D_800757B0)), fp, packet ? GpuEnd(packet) : 0);
+  port_lod_terrain_end(fp - fp0, gpu ? gpu->verts : 0);
   AT32(ADDR(D_800757B0)) = fp;
   nd_end();
   return 0; /* v0 is dead at every caller (tools/oracle/ignore_ranges.txt) */

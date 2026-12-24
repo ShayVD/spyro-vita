@@ -20,6 +20,10 @@
 #    a marked face keeps the original's distance at 4x, the rest don't, and 1x
 #    doesn't change; and a sector listed for its marked faces costs those
 #    faces and their vertices, no more (#368).
+#  - lod_gpu_limits, lod_gpu_levels: the distance of the GPU's terrain
+#    (terrain_gpu=1, #360): the limiter given what each draw cost, and the
+#    renderer over every level with all of its sectors claimed, none, or no
+#    packet at all (test_lod_gpu.c).
 #  - their mutants: one deliberate error each, which the tests must catch.
 set(FILL_WAD "${CMAKE_SOURCE_DIR}/disc/files/WAD.WAD")
 add_executable(test_terrain_fill test_terrain_fill.c)
@@ -75,6 +79,62 @@ spyro_mutant_test(terrain_fill_env_mutant7 "FAIL: level [0-9]+: every face marke
 spyro_mutant_test(terrain_fill_env_mutant8 "FAIL: level [0-9]+: work: vertices.*terrain fill env: FAILED")
 spyro_mutant_test(terrain_fill_env_mutant9 "FAIL: level [0-9]+: every face marked isn't.*terrain fill env: FAILED")
 spyro_mutant_test(terrain_fill_env_mutant10 "FAIL: level [0-9]+: every face marked isn't.*terrain fill env: FAILED")
+
+# lod.c and the renderer again: with the limiter's mutants, and with the
+# GPU's calls answered by the test (#360)
+add_library(lod_gpu_lod OBJECT "${CMAKE_SOURCE_DIR}/src/game/lod.c")
+target_compile_definitions(lod_gpu_lod PRIVATE LOD_TEST=1)
+add_library(lod_gpu_env OBJECT "${CMAKE_SOURCE_DIR}/src/game/env_hand.c")
+target_compile_definitions(lod_gpu_env PRIVATE nd_begin=test_nd_begin terrain_frame=test_terrain_frame
+  terrain_claim=test_terrain_claim terrain_sector_moved=test_terrain_sector_moved
+  terrain_frame_end=test_terrain_frame_end)
+foreach(t lod_gpu_lod lod_gpu_env)
+  target_compile_definitions(${t} PRIVATE $<TARGET_PROPERTY:spyro_game_port,COMPILE_DEFINITIONS>)
+  target_include_directories(${t} PRIVATE $<TARGET_PROPERTY:spyro_game_port,INCLUDE_DIRECTORIES>)
+  target_link_libraries(${t} PRIVATE psycross_headers)
+  target_compile_options(${t} PRIVATE ${SPYRO_HOST_FLAGS})
+endforeach()
+add_executable(test_lod_gpu test_lod_gpu.c $<TARGET_OBJECTS:lod_gpu_lod> $<TARGET_OBJECTS:lod_gpu_env>)
+target_include_directories(test_lod_gpu PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common"
+  "${CMAKE_BINARY_DIR}/patched/spyro-1/include")
+target_link_libraries(test_lod_gpu PRIVATE -Wl,--start-group spyro_game
+  spyro_platform_linux32 spyro_platform_common -Wl,--end-group m pthread)
+target_compile_options(test_lod_gpu PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_lod_gpu PRIVATE -m32 -no-pie)
+add_test(NAME lod_gpu_limits COMMAND test_lod_gpu limits)
+add_test(NAME lod_gpu_levels COMMAND test_lod_gpu levels "${FILL_WAD}")
+set_tests_properties(lod_gpu_levels PROPERTIES SKIP_RETURN_CODE 77)
+# 1 the terrain's distance for terrain the CPU draws too, 2 past 1x in a fog
+# level, 3 the mobys grow with the GPU full, 4 the terrain comes back with the
+# mobys, not after them, 5 never for the budget, 6 nor for the vertices, 7 nor
+# at once for a full buffer, 8 by halves, 9 the budget never under 48 KB,
+# 10 no distance of its own, 11 at once to 2x where logic is at 30 Hz, 12 the
+# fill rule at the mobys' distance, 13 its marks a few sectors a draw,
+# 14 a single late frame counts
+foreach(m 1 2 3 4 5 6 7 8 9 10 11 14)
+  add_test(NAME lod_gpu_limits_mutant${m} COMMAND test_lod_gpu limits -m ${m})
+endforeach()
+spyro_mutant_test(lod_gpu_limits_mutant1 "FAIL: stopped: .*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant2 "FAIL: fog: .*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant3 "FAIL: vertices: the mobys grew.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant4 "FAIL: time: a draw 2 KB over.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant5 "FAIL: time: the terrain is still.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant6 "FAIL: vertices: x.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant7 "FAIL: buffer: x.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant8 "FAIL: steps: down.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant9 "FAIL: late: x.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant10 "FAIL: own: the terrain stops.*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant11 "FAIL: pause: .*limits: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_limits_mutant14 "FAIL: hitch: .*limits: [0-9]+ checks, [1-9]")
+foreach(m 1 2 12 13)
+  add_test(NAME lod_gpu_levels_mutant${m} COMMAND test_lod_gpu levels "${FILL_WAD}" -m ${m})
+  set_tests_properties(lod_gpu_levels_mutant${m} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+spyro_mutant_test(lod_gpu_levels_mutant1 "FAIL: level [0-9]+: stopped: .*levels: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_levels_mutant2 "FAIL: level [0-9]+: a fog level.*levels: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_levels_mutant12 "FAIL: level [0-9]+: all back: .*levels: [0-9]+ checks, [1-9]")
+spyro_mutant_test(lod_gpu_levels_mutant13 "FAIL: level [0-9]+: fill: no marks.*levels: [0-9]+ checks, [1-9]")
 if(NOT TARGET spyro OR NOT EXISTS "${CMAKE_SOURCE_DIR}/disc/files/manifest.json")
   return()
 endif()
