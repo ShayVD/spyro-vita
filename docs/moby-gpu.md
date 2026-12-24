@@ -1,6 +1,6 @@
 # Mobys, Spyro, shadows, glows, particles and the sky on the GPU: the design (#373)
 
-**Status:** a design. Nothing here is built. It follows `docs/terrain-gpu.md` (#340), whose hardware results aren't in yet.
+**Status:** a design (D338). Nothing here is built. Issues: step 1 is #377, step 2 #375, step 3 #376. It follows `docs/terrain-gpu.md` (#340), whose hardware results aren't in yet.
 
 Each claim is marked: **read** (in code or a document), **measured** (hardware log or host count, named) or **inferred** (my estimate). No speed gain here is proven.
 

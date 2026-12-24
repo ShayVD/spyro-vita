@@ -53,3 +53,4 @@
 {"date": "2026-12-24", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "about the renderer's threads and VRAM, which this step doesn't change`", "outcome": "irrelevant", "phase": 8, "port": "spyro", "ref": "#359"}
 {"date": "2026-12-24", "id": "host-checks-miss-gpu-path-add-vertex-cache-run", "note": "ran the vertex-cache runs in both modes at 4x`", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#360"}
 {"date": "2026-12-24", "id": "ps1-gpu-renderer-render-thread-cpu-vram-truth", "note": "this step changes no VRAM or texture path`", "outcome": "irrelevant", "phase": 8, "port": "spyro", "ref": "#360"}
+{"date": "2026-12-24", "id": "ps1-wobble-fix-name-screen-points-by-projection", "note": "the hand-over is its \"name each point\" rule carried into the record, so the walk needs no lookup", "outcome": "used", "phase": 8, "port": "spyro", "ref": "#373"}

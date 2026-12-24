@@ -11,18 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 373,
-      "attempt": 1,
-      "agent": "a73a55dedbf1ddce5",
-      "branch": "docs/373-design-mobys-spyro-shadows-glows",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-373",
-      "files": [
-        "docs/moby-gpu.md"
-      ],
-      "started_at": "2026-12-24T09:02:00+0100",
-      "reported": true
-    },
-    {
       "issue": 375,
       "attempt": 1,
       "agent": "a6781e0130f911ebe",
@@ -1050,3 +1038,4 @@ continue.
 - 2026-12-24T09:02+0100 #373 filed and started (docs only: mobys, Spyro, shadows, glows, particles, sky on the GPU). #360's sweeps passed in both modes; its last linux32 ctest waits behind two kh1 Docker jobs.
 - 2026-12-24T09:24+0100 #360 and #373 reported. #360's gate waits for the Docker queue (kh1's job may run until 11:47); #373's comes after it. #373's answer: the sky goes to the GPU after the terrain's hardware numbers (#377, blocked); mobys, Spyro and effects stay on the CPU and hand their exact corners to the walk (#375 started, then #376; #329, #347, #348, #351 follow from them). Filed #374 (two camera-in-a-wall views against the PS1, held).
 - 2026-12-24T09:27+0100 #360 merged (gate PASS 09:25, D336); #340's verdict is D337: keep, default 0, needs-owner for #359's Vita run. #373 at the gate.
+- 2026-12-24T09:38+0100 #373 merged (D338, gate PASS). Running: #375.

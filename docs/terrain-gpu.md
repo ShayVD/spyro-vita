@@ -24,7 +24,7 @@ Units: "HP units" are world/4, the high-poly transform's units. Function and lin
 |---|---|
 | Terrain, high-poly (HP) | per face, plus 0–28 from the face's bias bits |
 | Terrain, low-poly (LP) | per face, plus 0x40 and the face's own bias, so it lies behind the HP |
-| Mobys | the whole moby in one slot (`moby_hand.c`) |
+| Mobys | lit ones: the whole moby in one slot; regular and specular ones: each face in its own, around the moby's depth (`moby_hand.c`; `docs/moby-gpu.md`, section 4) |
 | Shadows, flame, particles | their own depth slot |
 | Portals | slot `D_80075934` |
 | Sky | the last slot |
@@ -718,10 +718,11 @@ The thresholds are my judgement. 11 ms leaves about 5 ms of a 16.7 ms frame. Bet
 
 ## 8. If it works
 
-- **Mobys:** the same static buffers and shader, with the animation blend between two frames in the shader and one key per moby. This would close #351.
-- **Shadows and glows:** float corners from the same matrices would close #329 and #348.
-- **Portal sky:** a static mesh at the last slot would close #347.
-- Terrain itself would need no wobble-fix lookups, about half of its records today.
+`docs/moby-gpu.md` (D338) is the plan for everything else. It replaces this section's first version, which expected mobys, shadows and glows on the GPU.
+
+- **The level sky** goes to the GPU next (#377), once the hardware numbers of section 6 are in.
+- **Mobys, Spyro, shadows and glows** stay on the CPU and hand their exact corners to the walk (#375, #376). That is what closes #329, #347, #348 and #351.
+- Terrain itself needs no wobble-fix lookups on this path, about half of all records today.
 
 ## 9. Sources
 

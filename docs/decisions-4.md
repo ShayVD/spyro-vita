@@ -693,3 +693,13 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **Missed thresholds:** six levels pass 12,000 vertices (all under the drop line of 20,000).
 - **What turns it on:** #359's hardware A/B. Game thread plus walk at least 2.0 ms a vblank less, the GPU's worst window at most 11 ms, no more late vblanks, and faces through the camera drawn right on the SGX. **What drops it:** under 1.0 ms with no clearly better picture, or over 13 ms.
 - **Next:** #373, a design only, for mobys, Spyro, shadows, glows, particles and the sky. Nothing of it is built before those numbers are in. #329, #347, #348 and #351 stay behind it.
+
+### D338. The sky goes to the GPU after the terrain; mobys, Spyro and the effects stay on the CPU and hand their exact corners to the walk (#373)
+
+- **Design:** `docs/moby-gpu.md`. Nothing is built and no speed gain is proven.
+- **Why the hand-over:** on hardware logs, turning the wobble fix off halves these classes' game-thread time and takes about 70% off the walk. The fix files every exact place in a table keyed by screen pixel, and the walk looks it up on another core. A face that names its own corners needs neither, adds no draw, vertex or video memory, and can't pick another vertex's place.
+  - Those runs also turned the perspective-correct drawing off, so not all of that is there to win. The Spyro step (#375) measures it.
+- **Why the sky:** 27 to 30% of the polygons on the measured routes, static, untextured, one slot, and the game reads nothing it writes (#377).
+- **Why not GPU mobys now:** not the order. One key a face reproduces the PS1's order (measured, 35 levels). But every frame's positions take up to 6.5 MB a level, a draw a moby breaks Vita3K's copy limit, and 6,800 more vertices on the terrain's 17,140 pass a line nobody has measured.
+- **OpenPete** (f5ec9f6f) keeps these classes on the CPU too, with float places handed on as triangles.
+- **Order of work:** #375 (Spyro), #376 (regular and specular mobys), then shadows, glows and the dragon ring (#329, #348), then lit mobys and the portal sky (#347). These need no hardware result to start. #377 waits for the terrain's A/B.
