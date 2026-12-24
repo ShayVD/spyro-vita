@@ -115,7 +115,7 @@ spyro_mutant_test(vcache_seam_mutant6 "test_vcache_seam: FAILED")
 # drawn at its exact place, a list walked twice the same both times, a later
 # list's records and names that don't fit looked up in the table. The mutants:
 # 7 a range good for ever; 8 no near rule; 9 a corner behind the eye taken as a
-# place; 10 good in its own frame only; 11 the names' number not compared.
+# place; 10 good in its own frame only; 11 the names' mark not compared.
 add_executable(test_vcache_hand test_vcache_hand.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")

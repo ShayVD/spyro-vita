@@ -248,7 +248,7 @@ int main(void) {
     CHECK(st->walked == walked, "a later list's record drawn from the old array");
     CHECK(!(a[0].ref & VREF_PERSP), "a later list's record found in an empty table");
   }
-  { /* names that don't fit: another draw's number, an entry past the last */
+  { /* names that don't fit: another draw's mark, an entry past the last */
     Rec o = emit(&t[0], 0, s_pool[0]);
     const uint32_t walked = st->walked, lost = st->lost;
     o.rec[-1] += 1u << 24;

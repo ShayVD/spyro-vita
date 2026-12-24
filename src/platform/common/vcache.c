@@ -7236,7 +7236,7 @@ static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in o
 /* whether range i's head is still in the pool: no later list has reached it */
 static inline int hand_good(const VcHand *s, int i) {
   const uint32_t *const w = (const uint32_t *)(s->base + s->r[i].lo);
-  return (w[0] == VC_HAND_MAGIC && w[1] == s->r[i].seq) || VH_MUTANT(7);
+  return (w[0] == VC_HAND_MAGIC && w[1] == VC_HAND_AT(s->r[i].lo)) || VH_MUTANT(7);
 }
 
 static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t bytes, uint32_t *from,
@@ -7253,12 +7253,10 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
     st->full++;
     return NULL;
   }
-  s->seq++;
   from[0] = VC_HAND_MAGIC;
-  from[1] = s->seq;
+  from[1] = VC_HAND_AT(at);
   s->r[s->nr].lo = at;
   s->r[s->nr].hi = at + VC_HAND_HEAD * 4;
-  s->r[s->nr].seq = s->seq;
   s->nr++;
   *first = s->n;
   s->n += nverts;
@@ -7339,7 +7337,7 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
   w = (const uint32_t *)xy[0] - 3 - VC_HAND_NAMES; /* the record's first x/y is its word 3 */
   id[0] = w[0] & 0x3FFF, id[1] = w[0] >> 14 & 0x3FFF;
   id[2] = w[0] >> 28 | (w[1] & 0x3FF) << 4, id[3] = w[1] >> 10 & 0x3FFF;
-  if ((w[1] >> 24 != (s->r[i].seq & 0xFF) && !VH_MUTANT(11)) || id[0] >= s->n || id[1] >= s->n || id[2] >= s->n || id[3] >= s->n) {
+  if ((w[1] >> 24 != (VC_HAND_AT(s->r[i].lo) & 0xFF) && !VH_MUTANT(11)) || id[0] >= s->n || id[1] >= s->n || id[2] >= s->n || id[3] >= s->n) {
     st->lost++;
     return 0;
   }

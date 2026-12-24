@@ -392,9 +392,10 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
  * pool is written, which is never while the pool's list is walked.
  *
  * A draw begins with VC_HAND_HEAD words in the pool, which its range keeps
- * too. A pool is written from its start without gaps, so a later list whose
- * records reach the range has overwritten them, and the range then names
- * nothing. Until then it is good, however often its list is walked.
+ * too: a mark, and where it lies. A pool is written from its start without
+ * gaps, so a later list whose records reach the range has written over them,
+ * and the range then names nothing. Until then it is good, however often its
+ * list is walked.
  *
  * The choice is made once per draw, at its begin: with no room for all the
  * draw could need, it records in the table as with handover=0, and is
@@ -402,15 +403,15 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
  * names don't fit the set is looked up in the table, and counted. */
 enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 2048, VC_HAND_RANGES = 8, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2 };
 #define VC_HAND_MAGIC 0x37505950u
+#define VC_HAND_AT(lo) ((lo) / 4 ^ 0x5AA5A5u) /* the second word, for a draw at byte lo */
 typedef struct VcHand {
   uintptr_t base; /* the pool's first word */
   size_t bytes;
   uint32_t n, nr;  /* the entries; the draws */
-  uint32_t seq;    /* the draws ever begun: the last one's number */
   uint32_t nverts, faces; /* the draw being written: its vertices, its records named */
   float ox, oy, h; /* its projection (psx_vc_hand_proj) */
   struct {
-    uint32_t lo, hi, seq; /* a draw's words in the pool, as byte offsets, and its number */
+    uint32_t lo, hi; /* a draw's words in the pool, as byte offsets */
   } r[VC_HAND_RANGES];
   /* a place, as g_vcache_side's. w: 0 no projection (the eye's plane or
    * behind it: drawn at its key), negative the GTE clamped it (the depth is
@@ -504,10 +505,10 @@ static inline uint32_t psx_vc_hand_cut(VcHand *s, const float *a, const float *b
 
 /* The names of a record's corners, in the primitive's order (d: 0 for a
  * triangle), into the two words in front of it: 14 bits each, and the low
- * bits of the draw's number. */
+ * bits of its draw's VC_HAND_AT. */
 static inline void psx_vc_hand_name(VcHand *s, uint32_t *w, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
   w[0] = a | b << 14 | c << 28;
-  w[1] = c >> 4 | d << 10 | s->seq << 24;
+  w[1] = c >> 4 | d << 10 | VC_HAND_AT(s->r[s->nr - 1].lo) << 24;
   s->faces++;
 }
 
