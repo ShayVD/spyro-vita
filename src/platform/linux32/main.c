@@ -949,6 +949,12 @@ int main(int argc, char **argv) {
     return 1;
   if (s_walk_synth) /* random packets through both walks, then exit (the report at exit) */
     return walk_check_synth((unsigned)s_walk_synth, 1) ? 1 : 0;
+  if (g_vc_handover && (g_nd_check || g_nd_pcheck || s_walk_check)) {
+    /* #375: these hold the records' picture against one whose corners the
+     * vertex cache looks up, and Spyro's aren't there with his own handed over */
+    host_log("handover=1: off for the native draw and walk checks");
+    psx_vcache_set_handover(0);
+  }
   nd_init(host_log);
   if (s_walk && psx_walk_init(PSX_WALK_LAZY, port_present_prim_ranges, NULL) != 0) {
     host_log("walk: no 16 MB-aligned memory for the copy");

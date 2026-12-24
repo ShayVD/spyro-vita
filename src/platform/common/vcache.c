@@ -1048,7 +1048,7 @@ static void op_take(int window) {
   }
 }
 
-static void hand_lines(void); /* #375 */
+static void hand_lines(int window); /* #375 */
 static void op_line(void) {
   PsyX_Log("vcache one point: %u vertices left ambiguous on a polygon with every vertex at one "
            "screen point, no area here or on the PS1 (SpyroDraw %u, other %u); left an invalid "
@@ -1080,7 +1080,7 @@ void psx_vcache_stats_sum(VCacheStats *out) {
   sev_line(0);
   nm_line(0); /* #310 */
   op_line();  /* #318 */
-  hand_lines(); /* #375 */
+  hand_lines(0); /* #375 */
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -1107,7 +1107,7 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
   sev_line(1);
   nm_line(1); /* #310 */
   op_line();  /* #318 */
-  hand_lines(); /* #375 */
+  hand_lines(1); /* #375 */
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -7366,16 +7366,28 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
 }
 
 /* them, for the log, and back to 0 (nothing with handover=0) */
-static void hand_lines(void) {
+/* the run's counts, or the window's: what was added since the last window
+ * (the counters are never written here: the walk's thread may be adding to
+ * them, as psx_vcache_stats_take's, #181) */
+static void hand_lines(int window) {
+  static VcHandStats base[2];
   int k;
+  size_t i;
   for (k = 0; k < 2; k++) {
-    VcHandStats *const s = &g_vc_hand_stats[k];
-    if (s->draws | s->full | s->walked | s->lost)
+    const volatile uint32_t *const c = (const volatile uint32_t *)&g_vc_hand_stats[k];
+    uint32_t *const b = (uint32_t *)&base[k];
+    VcHandStats s;
+    for (i = 0; i < sizeof s / sizeof(uint32_t); i++) {
+      const uint32_t v = c[i];
+      ((uint32_t *)&s)[i] = window ? v - b[i] : v;
+      if (window)
+        b[i] = v;
+    }
+    if (s.draws | s.full | s.walked | s.lost)
       PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
                "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit (#375)",
-               k ? " in-between" : "", s->draws, s->verts, s->faces, s->full, s->walked, s->corners, s->none,
-               s->lost);
-    memset(s, 0, sizeof *s);
+               k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
+               s.lost);
   }
 }
 
