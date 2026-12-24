@@ -424,7 +424,8 @@ typedef struct {
                                            projection; polygons whose names didn't fit */
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
-extern int g_vc_handover; /* handover= (default 0) */
+extern int g_vc_handover;      /* handover= (default 0) */
+extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int on); /* before the cache records */
 
 /* A draw's begin, while the cache records: nverts entries (its vertices,

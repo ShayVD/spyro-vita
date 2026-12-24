@@ -7226,8 +7226,8 @@ static __attribute__((noinline)) void poly_noted(int pres, GrVertex *vertex, sho
 /* ---- a renderer's own corners (#375, psx_vcache.h) ---- */
 static VcHand s_hands[VC_HAND_SETS], s_pres_hand;
 VcHandStats g_vc_hand_stats[2];
-int g_vc_handover;
-void psx_vcache_set_handover(int on) { g_vc_handover = on != 0; }
+int g_vc_handover, g_pres_vc_handover;
+void psx_vcache_set_handover(int on) { g_vc_handover = g_pres_vc_handover = on != 0; }
 _Static_assert(VC_HAND_VERTS <= 1 << 14, "a name is 14 bits");
 #ifdef VH_TEST
 static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in only) */

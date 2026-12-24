@@ -44,6 +44,7 @@
 #if RENDER_PRES
 #define psx_vc_hand_begin pres_vc_hand_begin
 #define psx_vc_hand_end pres_vc_hand_end
+#define g_vc_handover g_pres_vc_handover
 #endif
 #define HAND_VERTS 0x100u /* a part record's end is 10 bits of byte offset */
 
