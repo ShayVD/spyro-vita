@@ -9,7 +9,29 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 329,
+      "attempt": 1,
+      "agent": "a9643e13134992812",
+      "branch": "fix/329-wobble-fix-spyroshadow-and-dragonring",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-329",
+      "files": [
+        "src/game/shadows_hand.c",
+        "src/game/particles_hand.c",
+        "src/game/pete_render_hand.c",
+        "src/platform/common/psx_vcache.h",
+        "src/platform/common/vcache.c",
+        "src/platform/vita/main.c",
+        "src/platform/linux32/main.c",
+        "src/platform/pc/gpu_gl.c",
+        "tests/vcache/",
+        "docs/translation-log.md",
+        "docs/moby-gpu.md"
+      ],
+      "started_at": "2026-12-24T18:01:32+0100"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -1030,3 +1052,4 @@ continue.
 - 2026-12-24T17:02+0100 #376: the sweep with 2 passed 5 of 5. The bent wall at S vb 14146 is develop's (modes 0 and 1); 2 draws it straight. Open before the gate: stone60's PC shots don't repeat in mode 2 under load (looks like another in-between frame; main asked for proof by the walk's answers per list and the threads' guard from the code).
 - 2026-12-24T17:30+0100 #376: report in (reports/376-1.md), no race (main compared the answers per list: the same with the walk threaded, inline and delayed). Its gate runs since 17:29 (task by85mc4b6, reports/gate-376.log). On PASS: merge, tmp/d-376.md is the decision text, translation-log entry and docs/moby-gpu.md text in the report (sections 11 and 12), its A/B replaces #375's in perf_candidates, close #376 and #351. Filed #379 (a crowded table bends a wall on develop; with #378 after step 4).
 - 2026-12-24T18:00+0100 #376 merged (D340, gate PASS 17:59); #351 closed by it. Next: step 4, #329 with #348 (handover=3).
+- 2026-12-24T18:01+0100 #329 with #348: worker a9643e13134992812 started on brief-329.md (handover=3), run folder runs/vita/issue-329-1.
