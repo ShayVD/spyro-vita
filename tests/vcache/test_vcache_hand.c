@@ -3,9 +3,10 @@
  * as pete_render_hand.c lays them, driven through gte_native.h's RTPS and
  * psx_vcache_poly on one thread.
  *
- * #376's draws of many models too, as moby_hand.c lays them.
+ * #376's draws of many models too, as moby_hand.c lays them, and #329's
+ * shadows and glows, as shadows_hand.c and particles_hand.c do.
  *
- * VC_HAND_MUTANT=7..19 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * VC_HAND_MUTANT=7..23 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -472,6 +473,92 @@ int main(void) {
         s_pool[0][1] ^= 1;
         walk(&r[0], 3, a);
         CHECK(st->stale == stale + 1, "a moby's record without its set: %u counted", st->stale - stale);
+      }
+    }
+    psx_vcache_set_handover(1);
+  }
+  { /* #329, #348: a moby's shadow, a fan of four triangles round its centre, its corners moved a line up or down;
+     * a glow, whose rim is the centre and an offset; a corner nearer than H / 2; one behind the eye */
+    static const int c[8][3] = {{100, 60, 1000}, {180, 58, 1100}, {96, 66, 1180}, {20, 64, 1090},
+                                {104, 55, 910},  {30, 21, 90},    {40, 30, -200}, {-300, 40, 900}};
+    static const int line[5] = {0, 1, -1, 1, -1};
+    const NgteProj pr = proj();
+    const uint32_t walked = st->walked;
+    uint32_t *wp = s_pool[0], first = 0, key[8];
+    Ans e[4][3];
+    Rec r[7];
+    VcHand *s;
+    psx_vcache_ot_done();
+    psx_vcache_set_handover(4);
+    CHECK(g_vc_handover == 3 && g_pres_vc_handover == 3, "handover=4 is mode %d", g_vc_handover);
+    s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &first);
+    CHECK(s && psx_vc_hand_model(s, wp + VC_HAND_HEAD, 8, 0, 7 * (11 + VC_HAND_NAMES), &first), "no set for a shadow");
+    if (s) {
+      wp += VC_HAND_HEAD;
+      psx_vc_hand_proj(s, pr.ofx, pr.ofy, pr.h);
+      for (i = 0; i < 8; i++) {
+        const NgteRtp t = rtp(&pr, c[i], 0);
+        key[i] = i < 5 ? t.sxy + (uint32_t)line[i] * 0x10000u : t.sxy;
+        psx_vc_hand_point(s, first + (uint32_t)i, t.m1, t.m2, t.m3, t.sz3, t.flag, key[i], i == 7 || key[i] != t.sxy);
+      }
+      for (k = 0; k < 7; k++) {
+        /* the fan; a triangle to the near point; the glow; one to the point behind the eye */
+        const uint32_t at[3] = {k == 5 ? 7u : 0u, k < 4 ? 1u + (uint32_t)k : k == 5 ? 7u : 1u,
+                                k < 4 ? 1u + (uint32_t)(k + 1) % 4 : k == 4 ? 5u : k == 5 ? 7u : 6u};
+        r[k].rec = wp + VC_HAND_NAMES;
+        r[k].rec[0] = 0xFFFFFFFFu, r[k].rec[1] = 6;
+        for (i = 0; i < 3; i++) {
+          r[k].rec[3 + 3 * i] = key[at[i]];
+          r[k].xy[i] = (short *)&r[k].rec[3 + 3 * i];
+        }
+        if (k == 5) { /* 25 pixels right, then 17 right and 11 down */
+          r[k].rec[6] = key[7] + 25;
+          r[k].rec[9] = key[7] + 17 + (11u << 16);
+        }
+        psx_vc_hand_name(s, wp, first + at[0], first + at[1], first + at[2], first);
+        wp = r[k].rec + 11;
+      }
+      psx_vc_hand_end(s, wp, 8);
+      for (k = 0; k < 4; k++) {
+        const int at[3] = {0, 1 + k, 1 + (k + 1) % 4};
+        walk(&r[k], 3, e[k]);
+        for (i = 0; i < 3; i++) {
+          const int *const q = c[at[i]];
+          CHECK(fabs(e[k][i].x - (OFX + (double)q[0] * H / q[2])) < 0.003 &&
+                    fabs(e[k][i].y - (OFY + (double)q[1] * H / q[2])) < 0.003 && fabs(e[k][i].w - q[2]) < 0.01,
+                "shadow triangle %d: corner %d at %.3f %.3f depth %.1f, want %.3f %.3f %d", k, i, e[k][i].x, e[k][i].y,
+                e[k][i].w, OFX + (double)q[0] * H / q[2], OFY + (double)q[1] * H / q[2], q[2]);
+          CHECK((e[k][i].ref & (VREF_POLY | VREF_PERSP)) == (VREF_POLY | VREF_PERSP) &&
+                    !(e[k][i].ref & VREF_CLAMP) == !line[at[i]],
+                "shadow triangle %d: corner %d ref %08x", k, i, e[k][i].ref);
+        }
+      }
+      for (k = 0; k < 4; k++) /* triangle k's last corner is the next one's second */
+        CHECK(same(&e[k][2], &e[(k + 1) & 3][1], 1) && same(&e[k][0], &e[(k + 1) & 3][0], 1),
+              "shadow triangles %d and %d don't meet", k, (k + 1) & 3);
+      walk(&r[4], 3, a); /* D327's cap is the models' */
+      CHECK(fabs(a[2].x - (OFX + 30.0 * H / 90)) < 0.003 && fabs(a[2].y - (OFY + 21.0 * H / 90)) < 0.003 &&
+                fabs(a[2].w - 90) < 0.01,
+            "a shadow's corner near the camera at %.3f %.3f depth %.2f", a[2].x, a[2].y, a[2].w);
+      walk(&r[5], 3, a);
+      for (i = 0; i < 3; i++)
+        CHECK(fabs(a[i].x - (OFX - 300.0 * H / 900 + (i == 1 ? 25 : i == 2 ? 17 : 0))) < 0.003 &&
+                  fabs(a[i].y - (OFY + 40.0 * H / 900 + (i == 2 ? 11 : 0))) < 0.003 && fabs(a[i].w - 900) < 0.01 &&
+                  (a[i].ref & VREF_CLAMP),
+              "the glow's corner %d at %.3f %.3f depth %.1f ref %08x", i, a[i].x, a[i].y, a[i].w, a[i].ref);
+      walk(&r[6], 3, a);
+      CHECK(!(a[0].ref & VREF_PERSP) && !(a[2].ref & VREF_CLAMP) && a[2].x == (int16_t)key[6] + 0.5 && a[0].w == 1,
+            "a shadow's corner behind the eye at %.3f, key %d", a[2].x, (int16_t)key[6]);
+      CHECK(st->walked == walked + 7, "%u of a shadow's 7 answered", st->walked - walked);
+      for (i = 0; i < 4; i++) { /* each renderer's record whose set a later list wrote over is counted */
+        static const char *const who[4] = {"SpyroShadow", "MobyShadows", "GlowsAndSparkles", "DragonRing"};
+        const uint32_t stale = st->stale;
+        psx_vcache_ot_done();
+        psx_vc_ctx(who[i], 0, 0, (uintptr_t)s_pool[0], (uintptr_t)wp, 0);
+        s_pool[0][1] ^= 1;
+        walk(&r[0], 3, a);
+        s_pool[0][1] ^= 1;
+        CHECK(st->stale == stale + 1, "%s's record without its set: %u counted", who[i], st->stale - stale);
       }
     }
     psx_vcache_set_handover(1);
