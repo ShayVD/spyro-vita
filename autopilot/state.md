@@ -26,7 +26,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/pc/gpu_gl.c",
         "tests/vcache/"
       ],
-      "started_at": "2026-12-24T20:43+0100"
+      "started_at": "2026-12-24T20:43+0100",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1058,3 +1059,5 @@ continue.
 - 2026-12-24T21:10+0100 #347: the portal sky's affine polygons can't be seen (2,245 on S, none over 4 levels wrong): close as won't do when the branch merges. A cut corner with another point's depth does kink the horizon (vb 6710, main looked): filed #381, after #378 and #379. #380 (lit mobys, handover=4) goes on; main read its draft 79b7aade (ok) and asked for five proofs.
 - 2026-12-24T21:35+0100 #380: main read 753c3616 (code and tests, ok); same answers 8 of 8 with 0 at 2x, Vita3K regression running. brief-378.md is ready: the projections past the log (#237) and in the overflow (#221) are kept already, only not read where #378 and #379 need them.
 - 2026-12-24T22:34+0100 #380: 9 Vita3K routes the same with 0, same answers 8 of 8 in modes 0 to 3, Linux checks and the sweep with 0 passed, the sweep with 4 running; main viewed keep/ (counters, pause menu, letters: edge pixels). kh1 has four jobs waiting in the Docker queue: the gate comes after them.
+- 2026-12-24T23:13+0100 #380: report in (reports/347-1.md), logs and pictures checked by main; its gate runs since 23:12 (reports/gate-347.log), behind kh1 in the Docker queue. On PASS: tmp/d-347.md, tl-347.md, doc-347.py, st-347.py are ready; close #380 (done) and #347 (won't do, counts); then #378 with #379.
+- 2026-12-24T23:26+0100 #380's gate waits for Docker, second behind kh1's issue-504 (kh1-459 runs). brief-378.md: what derive_place misses past the log, added.
