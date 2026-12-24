@@ -9,7 +9,46 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 360,
+      "attempt": 1,
+      "agent": "aaeed4e496889b20c",
+      "branch": "feat/360-gpu-terrain-step-6-longer-draw-distance",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-360",
+      "files": [
+        "src/game/lod.c",
+        "src/game/lod.h",
+        "src/game/env_hand.c",
+        "src/game/pres/pres_draw.c",
+        "src/platform/common/terrain_mesh.c",
+        "src/platform/common/psx_terrain.h",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/vita/lod_time.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/pc/terrain_gl.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/linux32/gpu_soft.c",
+        "tests/lod/",
+        "tests/terrain/",
+        "docs/terrain-gpu.md",
+        "docs/translation-log.md",
+        "THIRD_PARTY_NOTICES.md"
+      ],
+      "started_at": "2026-12-24T04:53:00+0100"
+    },
+    {
+      "issue": 373,
+      "attempt": 1,
+      "agent": "a73a55dedbf1ddce5",
+      "branch": "docs/373-design-mobys-spyro-shadows-glows",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-373",
+      "files": [
+        "docs/moby-gpu.md"
+      ],
+      "started_at": "2026-12-24T09:02:00+0100"
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -997,3 +1036,4 @@ continue.
 - 2026-12-23T19:59+0100 #369 merged (gate PASS; the first gate failed because main made the worktree without worktree-setup).
 - 2026-12-23T22:24+0100 #368 merged (D334, form A; its hardware A/B queued after #357's and #358's). #359 with #370 started. brief-360.md drafted. To file when its place is known: the same-answers hash should leave out the vertex cache's slot number (reports/368-1.md, New work 1).
 - 2026-12-24T04:55+0100 #359 with #370 merged (D335, gate PASS 04:51). Its hardware A/B replaces #357's and #358's. Filed #371, #372 (held, p3). #360 starts next.
+- 2026-12-24T09:02+0100 #373 filed and started (docs only: mobys, Spyro, shadows, glows, particles, sky on the GPU). #360's sweeps passed in both modes; its last linux32 ctest waits behind two kh1 Docker jobs.
