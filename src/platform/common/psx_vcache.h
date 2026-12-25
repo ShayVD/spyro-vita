@@ -90,9 +90,10 @@ void psx_vcache_game_recs(unsigned out[4]);
  * it made none and every polygon of its vertex's fan was missed (1, the
  * default; 0: none, as before). The slots hold what they held before; an
  * overflow entry takes no place in the frame's order, is worked out at
- * once, is no hand-over's source, and is read only for a SkyDraw polygon's
- * vertex with no entry in the slots, so every other polygon is found as
- * before. Host builds read VC_OVERFLOW=0 from the environment too. */
+ * once, is no hand-over's source, and is read only for a polygon's vertex
+ * with no entry in the slots (#379: any polygon's; before, SkyDraw's
+ * alone), in a frame that has one. Host builds read VC_OVERFLOW=0 from the
+ * environment too. */
 void psx_vcache_set_overflow(int on);
 
 /* Points a renderer makes or moves on screen after the projection (#189):
@@ -1082,15 +1083,15 @@ typedef struct {
   unsigned pk_found, pk_kept, pk_full, own_corner;
   /* #221: projections recorded in the overflow, their probe past VC_PROBE
    * (32) slots (none recorded before: counted in full then); and the
-   * vertices of SkyDraw polygons found there (the only ones that look) */
+   * polygons' vertices found there (#379: any renderer's) */
   unsigned ov_kept, ov_found;
   /* #226: moby shadows' centres not found whose own point under (centre,
    * centre) was missing or dead, taken under VCD_CENTRE (counted in hits
    * and own_found too, when their polygon is found so) */
   unsigned own_centre;
   /* #237: projections of frames whose order log was full (8,192) placed
-   * past it (vcache.c Xlog: read only by the own points and their names,
-   * not by derive's order or resolve), and those that got no place there
+   * past it (vcache.c Xlog: read by the own points, their names and, since
+   * #378, derive's order, not by resolve), and those that got no place there
    * either (that store full too, or no memory for it) */
   unsigned ord_x, ord_lost;
   /* #266: vertices with no entry counted exempt (VCX_NO_PROJ) because
