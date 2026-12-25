@@ -1113,3 +1113,4 @@ continue.
 - 2026-12-25T08:30+0100 Brief written for #386.
 - 2026-12-25T09:15+0100 #382's worker is done (reports/382-1.md, read by main; b763ce5b): handover=4 holds in all 35 levels, state the same, one fault fixed (twins), #385 and #386 are older weaknesses. Its merge waits for #378's (gate script tmp/gate-382.sh, texts tmp/d-382.md, tl-382.md). The hand-over's hardware session is now issue-382-1/hw-session-382-1.sh.
 - 2026-12-25T09:16+0100 #383 with #384's pictures: worker started (brief-383.md). #387 filed: the hand-over's log line should show near misses.
+- 2026-12-25T09:25+0100 #383: visible at a held 4x (level 22, vb 8991: a wall's border bends for one frame, up to 32 px; viewed by main), so it stays open. Worker asked to count a version for large polygons only; levels 20, 21, 44, 52, 53, 62, S at 2x and #384 still running.
