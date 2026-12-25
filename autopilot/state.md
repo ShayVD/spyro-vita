@@ -1118,3 +1118,4 @@ continue.
 - 2026-12-25T09:46+0100 #383 also shows at the default 2x with in-betweens (worker's counts, host): 92 pictures over 6 of 7 levels and 5 on route S; with the 24 px limit 5 and 0 left (to be confirmed). Built on its branch as 2f27e7b9; no check group run yet.
 - 2026-12-25T09:47+0100 #383: 2f27e7b9 read by main, no changes asked; its five check groups and #384's pictures are running.
 - 2026-12-25T09:56+0100 #384 can be seen (4x: a hole in level 52's grass, a jagged edge in level 51, one frame each; viewed by main): it stays open, issue and brief corrected, next after #383.
+- 2026-12-25T10:01+0100 CORRECTION: #383's 2x counts (92 pictures, 5 on route S, 5 left) are withdrawn: the measuring copy dropped the game frames' answers at 2x with in-betweens (drawn 240 lines lower). The 4x table and pictures and the fix 2f27e7b9 stand; 2x is being measured again. Asked whether #378's and #382's tools share that check.
