@@ -1,18 +1,17 @@
 /* The wobble fix's table when it runs out of room (#378, #379): a corner the
  * grid moved on screen finds its own projection in a frame whose order log is
- * full, wherever its grid lies against the log's end; so does a corner on a
- * pixel with too many points (resolve), unless a projection of the frame got no
- * place at all; and a corner whose projection found no free slot in its probe is
- * found in the overflow, whatever its renderer, instead of being guessed from
- * the frame's order.
+ * full, wherever its grid lies against the log's end; a corner on a pixel with
+ * too many points is still left alone there (resolve); and a corner whose
+ * projection found no free slot in its probe is found in the overflow, whatever
+ * its renderer, instead of being guessed from the frame's order.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27|28|29|31|32 (vcache.c VH_MUTANT; the test must fail): 27 the order
- * read to the log's end only; 28 the overflow read for SkyDraw's polygons only;
- * 29 resolve gives up on any full log; 31 an entry whose projections all lie past
- * the log's end keeps the place it had in an earlier frame; 32 the order not
- * read again when the frame has grown since. (30, no mutant: no memory for the places
- * past the log, which the test sets itself.) */
+ * VC_FULL_MUTANT=27|28|31|32 (vcache.c VH_MUTANT; the test must fail): 27 the
+ * order read to the log's end only; 28 the overflow read for SkyDraw's polygons
+ * only; 31 an entry whose projections all lie past the log's end keeps the place
+ * it had in an earlier frame; 32 the order not read again when the frame has
+ * grown since. (30, no mutant: no memory for the places past the log, which the
+ * test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -237,8 +236,9 @@ static void log_two(int first, int second) {
 
 /* a pixel with six points at depths 1.5 times apart, more than an entry holds
  * (ambiguous), each projected with two points beside it: every triangle takes
- * its own, by the order. The triangles' records start after `before` others,
- * 300 apart (resolve looks 256 round a polygon's other corners) */
+ * its own, by the order, or none (affine) in a frame whose log is full. The
+ * triangles' records start after `before` others, 300 apart (resolve looks 256
+ * round a polygon's other corners) */
 static void many_points(const char *what, int before, int found) {
   Pt3 v[6][3];
   uint32_t key[6][3];
@@ -377,17 +377,15 @@ int main(void) {
     log_two(100, LOG + 300);
     log_two(LOG + 20, LOG + 300);
     many_points("many points, early", 0, 1);
-    for (i = LOG - 1530; i <= LOG + 20; i += 31)
-      many_points("many points, the log's end", i, 1);
-    many_points("many points, the last places", LOG + XLOG - 1518, 1);
-    many_points("many points, one without a place", LOG + XLOG - 1517, 0);
+    many_points("many points, one place left", LOG - 1519, 1);
+    many_points("many points, the log just full", LOG - 1518, 0);
+    many_points("many points, across the log's end", LOG - 700, 0);
+    many_points("many points, past the log", LOG + 20, 0);
     many_points("many points, the frame after", 0, 1);
     if (!mu) { /* no memory for the places past the log: what is in it is found, nothing guessed */
       g_vh_test_mutant = 30;
       log_full("no memory, in the log", 4000, 1);
       log_full("no memory, past it", LOG + 100, 0);
-      many_points("many points, no memory", 0, 1);
-      many_points("many points, no memory, a full log", LOG, 0);
       g_vh_test_mutant = 0;
     }
     for (i = 0; i < (int)(sizeof names / sizeof names[0]); i++)

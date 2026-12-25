@@ -519,11 +519,9 @@ static unsigned s_opv[OP_N]; /* the report's: the run's or the window's (op_take
  * last/prev chains go on through them (log_index), so a corner the grid
  * moved late in such a frame is found at its own projection as one early in
  * it is; it used to stay at the pixel it was moved to, up to 37 pixels
- * off. resolve walks the same chains: until #378 it gave up on such a frame,
- * so that every polygon with an ambiguous vertex was drawn affine there. It
- * still does where a projection got no place at all (nlost: RW_FULL). Made
- * the first time a table's log fills (malloc, as the lazy store): a table
- * that never fills one gains nothing. */
+ * off. resolve still gives up on such a frame (RW_FULL) and so never walks
+ * a chain with a place past the log. Made the first time a table's log fills
+ * (malloc, as the lazy store): a table that never fills one gains nothing. */
 #define VC_XLOG 8192
 #define VC_XLFAR 512
 typedef struct {
@@ -5286,11 +5284,10 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
  * Not resolved (the vertex stays ambiguous, the polygon affine): an
  * invalid projection among those near the others (the prim may be that
  * one; #192: one elsewhere in the frame doesn't count), a clamped point
- * among several near ones, more than RC_MAX depths, or a frame with a
- * projection that got no place in its order, the log and Xlog full (it may
- * be missing; #378: until then, a frame whose log was full). Until #192 a
- * key with more than 32 projections, any clamped or invalid one among them,
- * or a clamped first point stayed ambiguous too.
+ * among several near ones, more than RC_MAX depths, or a frame whose log is
+ * full (a projection may be missing). Until #192 a key with more than 32
+ * projections, any clamped or invalid one among them, or a clamped first
+ * point stayed ambiguous too.
  *
  * Fills rc[v], rn[v] for each vertex v with amb[v] set (its entry ks[v]):
  * depths only (dx, dy 0), and rx[v] 1 with its place in rp[v] (pixels from
@@ -5500,10 +5497,9 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
     Cand d[RC_MAX];
   } g[SEV_PTS];
   float x0 = 0, x1 = 0, y0 = 0, y1 = 0, x, y, w;
-  const uint16_t *const prev = ord_prevs(tab); /* (#378) */
   unsigned r, a = 0, ng = 0, have = 0, t, m, fit = 0, gf = 0;
   int alt, cl, rk, j;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r]) { /* 1: the key's box */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 1: the key's box */
     ++*seen;
     if (!res_place(tab, en, r, &x, &y, &w, &alt, &cl))
       continue;
@@ -5524,7 +5520,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   }
   if (!fe)
     return 0;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r]) { /* 2: the points near, by depth */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 2: the points near, by depth */
     ++*seen;
     if (!pass && na) { /* (resolve's walk of the chain and the anchors) */
       while (a < na && anc[a] > r + VC_NEAR)
@@ -5576,7 +5572,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   *rn = g[gf].nd;
   rp[0] = g[gf].ox;
   rp[1] = g[gf].oy;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r], ++*seen) /* its oldest (#192's) */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r], ++*seen) /* its oldest (#192's) */
     if (res_place(tab, en, r, &x, &y, &w, &alt, &cl) && near8(g[gf].x, g[gf].y, x, y)) {
       rp[0] = x;
       rp[1] = y;
@@ -5587,18 +5583,17 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
 static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int n,
                    Cand rc[4][RC_MAX], unsigned *rn, float rp[4][2], int *rx, unsigned *cost,
                    int *one, int *why, const Cand *const *fe, const unsigned *fen, int *sev) {
-  const uint16_t *const prev = ord_prevs(tab); /* (#378: the places past a full log too) */
   unsigned anc[32], na = 0, a;
   int i;
   *one = 1;
   *why = RW_FULL;
-  if (tab->nlost || (VH_MUTANT(29) && tab->nlog >= VC_LOG)) /* (mutant 29: a full log, as before #378) */
+  if (tab->nlog >= VC_LOG)
     return 0;
   log_index(tab, gen, cost);
   for (i = 0; i < n; i++) /* the places of the polygon's found vertices (#189: not a hand-over's) */
     if (!amb[i] && ks[i] >= 0) {
       unsigned r = tab->last[ks[i]], k;
-      for (k = 0; r != VC_NOSEQ && k < 8 && na < 32; r = prev[r], k++) {
+      for (k = 0; r != VC_NOSEQ && k < 8 && na < 32; r = tab->prev[r], k++) {
         /* #206: kept largest first, for the walk below */
         for (a = na++; a && anc[a - 1] < r; a--)
           anc[a] = anc[a - 1];
@@ -5625,7 +5620,7 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       cl = 0;
       onept = 1;
       a = 0;
-      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = prev[r]) {
+      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r]) {
         seen++;
         if (!pass && na) { /* only whether one is near counts (#193: not the nearest) */
           /* |r - anc[a]| <= VC_NEAR for some a. #206: the chain's places
@@ -5702,7 +5697,7 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       rx[i] = 1;
       rp[i][0] = pl_x(&f);
       rp[i][1] = pl_y(&f);
-      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = prev[r], seen++) /* its oldest */
+      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r], seen++) /* its oldest */
         if (res_pl(tab, en, r, &p, &w, &alt, &ccl) && near8p(&f, &p)) {
           rp[i][0] = pl_x(&p);
           rp[i][1] = pl_y(&p);
