@@ -3,14 +3,19 @@
  * full, wherever its grid lies against the log's end; a corner on a pixel with
  * too many points is still left alone there (resolve); and a corner whose
  * projection found no free slot in its probe is found in the overflow, whatever
- * its renderer, instead of being guessed from the frame's order.
+ * its renderer, instead of being guessed from the frame's order. And every
+ * projection keeps its place in that order, one in the overflow and one with no
+ * entry at all too: the places behind it stay where the grids expect them.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27|28|31|32 (vcache.c VH_MUTANT; the test must fail): 27 the
+ * VC_FULL_MUTANT=27|28|31|32|43-47 (vcache.c VH_MUTANT; the test must fail): 27 the
  * order read to the log's end only; 28 the overflow read for SkyDraw's polygons
  * only; 31 an entry whose projections all lie past the log's end keeps the place
  * it had in an earlier frame; 32 the order not read again when the frame has
- * grown since. (30, no mutant: no memory for the places past the log, which the
+ * grown since; 44 a projection in the overflow takes no place in the order; 45 one
+ * with no entry takes none; 46 that one's place names another's entry; 47 a corner on that
+ * one's key is derived; 43 with no memory to note such keys, corners are derived in
+ * their frame all the same. (30 and 42, no mutant: no memory for the places past the log, which the
  * test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
@@ -46,7 +51,7 @@ static int s_fail, s_checks;
   } while (0)
 
 /* vcache.c's sizes (VC_LOG, VC_XLOG, VC_BITS, VC_PROBE) */
-enum { H = 341, OFX = 256, OFY = 120, LOG = 8192, XLOG = 8192, BITS = 13, PROBE = 32 };
+enum { H = 341, OFX = 256, OFY = 120, LOG = 8192, XLOG = 8192, BITS = 13, PROBE = 32, OV = 64, MAX = 6144 };
 
 typedef struct {
   int x, y, z;
@@ -341,6 +346,152 @@ static void overflow(const char *name) {
   }
 }
 
+/* a grid drawn in quads, its centre 9 pixels off its own as in log_full, where one
+ * of its points, miss, finds no free slot: it goes to the overflow (none: the
+ * overflow is full too, so it has no entry). before: the projections before the
+ * grid's, so its places are in the log or past it. The corner is at its own point
+ * where that has an entry, else on its pixel: never at the point projected next */
+static int s_nomem; /* no memory for the keys with no entry: none is derived in their frames */
+static void place_kept(const char *what, int before, int miss, int none) {
+  Pt3 g[9], v;
+  uint32_t key[9], q[4];
+  VCacheVert a[4];
+  VCacheStats s0, s1;
+  int i, j, n = 0;
+  grid(g, -200, 700);
+  frame_begin();
+  for (i = 0; i < 9; i++) /* the keys alone */
+    key[i] = rtps(g[i]);
+  frame_end();
+  frame_begin();
+  crowd(key[miss], key, 9);
+  psx_vcache_stats_sum(&s0);
+  /* pixels whose probe is taken: slots of key[miss]'s, one after another */
+  for (j = -200; none && j < 440 && n < OV; j++)
+    for (i = -1000; i < 1000 && n < OV; i++) {
+      const uint32_t c = (uint32_t)(i & 0xFFFF) | (uint32_t)j << 16;
+      int k;
+      if (slot(c) != slot(key[miss]))
+        continue;
+      for (k = 0; k < 9 && key[k] != c; k++)
+        ;
+      v = (Pt3){(int)floor((i + 0.5 - OFX) * 3 + 0.5), (int)floor((j + 0.5 - OFY) * 3 + 0.5), 3 * H};
+      if (k == 9 && rtps(v) == c) { /* (one of them the crowd's own) */
+        psx_vcache_stats_sum(&s1);
+        n = (int)(s1.ov_kept - s0.ov_kept);
+      }
+    }
+  psx_vcache_stats_sum(&s1);
+  CHECK(s1.full == s0.full && (!none || s1.ov_kept - s0.ov_kept == OV), "%s: %u in the overflow, %u without an entry", what,
+        s1.ov_kept - s0.ov_kept, s1.full - s0.full);
+  fill(before);
+  psx_vcache_stats_sum(&s0);
+  for (i = 0; i < 9; i++)
+    CHECK(rtps(g[i]) == key[i], "%s: point %d's pixel", what, i);
+  psx_vcache_stats_sum(&s1);
+  CHECK(none ? s1.full - s0.full == 1 : s1.ov_kept - s0.ov_kept == 1, "%s %d: %u in the overflow, %u without an entry",
+        what, miss, s1.ov_kept - s0.ov_kept, s1.full - s0.full);
+  for (i = 0; i < 4; i++)
+    q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+  draw("EnvDraw", q, 4, a);
+  if ((miss == 4 || s_nomem) && none)
+    on_pixel(what, before, &a[2]);
+  else
+    at(what, before, &a[2], q[2], g[4]);
+  if (miss != 4) { /* a quad whose last corner is on that point's pixel, though the order names the centre */
+    q[2] = key[miss];
+    draw("EnvDraw", q, 4, a);
+    if (none)
+      on_pixel(what, -before, &a[2]);
+    else
+      at(what, -before, &a[2], q[2], g[miss]);
+  }
+  frame_end();
+}
+
+/* the table at its limit of entries (VC_MAX): a grid whose points have entries but
+ * for miss, new to the full table. The corner stays on its pixel where it is the
+ * one with none, and is at its own point where another is */
+static void table_full(int before, int miss) {
+  Pt3 g[9];
+  uint32_t q[4], key[9];
+  VCacheVert a[4];
+  VCacheStats s0, s1;
+  uint32_t r = 1;
+  int i, x, y, n = 0;
+  grid(g, -200, 700);
+  frame_begin();
+  for (i = 0; i < 9; i++) /* apart, so these places are no grid's */
+    if (i != miss) {
+      rtps(g[i]);
+      fill(20);
+    }
+  /* other pixels, scattered, until one finds no room: the limit, not the overflow's */
+  psx_vcache_stats_sum(&s0);
+  for (s1 = s0; s1.full == s0.full && n < 2 * MAX; n++) {
+    r = r * 1103515245u + 12345u;
+    x = (int)(r >> 8) % 1200 - 350, y = (int)(r >> 20) % 700 - 230;
+    if (fabs(x - px(g[miss])) > 4 || fabs(y - py(g[miss])) > 4)
+      rtps((Pt3){(int)floor((x + 0.5 - OFX) * 3 + 0.5), (int)floor((y + 0.5 - OFY) * 3 + 0.5), 3 * H});
+    psx_vcache_stats_sum(&s1);
+  }
+  CHECK(s1.full == s0.full + 1 && s1.ov_kept - s0.ov_kept < OV, "table full: %u without room, %u in the overflow",
+        s1.full - s0.full, s1.ov_kept - s0.ov_kept);
+  fill(before);
+  psx_vcache_stats_sum(&s0);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  psx_vcache_stats_sum(&s1);
+  CHECK(s1.full - s0.full == 1, "table full %d %d: %u without an entry", before, miss, s1.full - s0.full);
+  for (i = 0; i < 4; i++)
+    q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+  draw("EnvDraw", q, 4, a);
+  if (miss == 4)
+    on_pixel("table full, the corner with no entry", before, &a[2]);
+  else
+    at("table full, another point with none", before, &a[2], q[2], g[4]);
+  frame_end();
+}
+
+/* the world's renderer names the projection made p back as a moved corner's own
+ * (VCD_SELF, #229), whatever is at that place: one with no entry gives none, one
+ * in the overflow its point */
+static PsxVcacheDeriveHook s_pres_hook; /* psx_vcache_pres_begin sets it */
+static void named_back(int before, int none) {
+  Pt3 g[9], v;
+  uint32_t key[9];
+  VCacheStats s0, s1;
+  int i, j;
+  grid(g, -200, 700);
+  frame_begin();
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  frame_end();
+  frame_begin();
+  crowd(key[4], key, 9);
+  psx_vcache_stats_sum(&s0);
+  s1 = s0;
+  for (j = -200; none && j < 440; j++)
+    for (i = -1000; i < 1000 && s1.ov_kept - s0.ov_kept < OV; i++) {
+      const uint32_t c = (uint32_t)(i & 0xFFFF) | (uint32_t)j << 16;
+      v = (Pt3){(int)floor((i + 0.5 - OFX) * 3 + 0.5), (int)floor((j + 0.5 - OFY) * 3 + 0.5), 3 * H};
+      if (slot(c) == slot(key[4]) && c != key[4]) {
+        rtps(v);
+        psx_vcache_stats_sum(&s1);
+      }
+    }
+  fill(before);
+  for (i = 0; i < 9; i++)
+    rtps(g[i]);
+  psx_vcache_stats_sum(&s0);
+  (s_presenter ? s_pres_hook : g_psyxRtpDeriveHook)(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_SELF, moved(key[4]),
+                                                    moved(key[4]), VCD_MOVED, 4, 0);
+  psx_vcache_stats_sum(&s1);
+  CHECK(s1.sp_moved - s0.sp_moved == (unsigned)!none, "named back %d, %s: %u kept", before,
+        none ? "no entry" : "in the overflow", s1.sp_moved - s0.sp_moved);
+  frame_end();
+}
+
 int main(void) {
   static const char *const names[] = {"EnvDraw", "MobyDraw", "ParticlesDraw", "PortalSkyPlain", "SkyDraw"};
   const char *const mu = getenv("VC_FULL_MUTANT");
@@ -349,6 +500,7 @@ int main(void) {
   unsetenv("VC_HELPER");
   unsetenv("VC_OVERFLOW");
   psx_vcache_enable(2);
+  psx_vcache_pres_derive_at(&s_pres_hook);
   memset(&s_p, 0, sizeof s_p);
   s_p.r11 = s_p.r22 = s_p.r33 = 4096;
   s_p.ofx = OFX << 16, s_p.ofy = OFY << 16;
@@ -358,6 +510,20 @@ int main(void) {
   psx_vcache_ot_done();
   for (k = 0; k < 2; k++) {
     s_presenter = k;
+    /* first, before a frame has made a table's bits: no memory for them. (The same
+     * calls as below; mutant 43 has none either, and must fail here) */
+    if (!mu || g_vh_test_mutant == 43) {
+      g_vh_test_mutant = mu ? 43 : 42;
+      s_nomem = 1;
+      for (i = 4; i < 9; i++) {
+        place_kept("no memory for the keys", 0, i, 1);
+        place_kept("no memory for the keys, past the log", LOG + 700, i, 1);
+      }
+      s_nomem = 0;
+      g_vh_test_mutant = mu ? 43 : 0;
+      if (mu)
+        continue;
+    }
     log_full("early", 0, 1);
     log_full("in the log", 4000, 1);
     /* across the log's end, each way it can split the grid, and past it */
@@ -390,6 +556,19 @@ int main(void) {
     }
     for (i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
       overflow(names[i]);
+    for (i = 0; i < 9; i++) /* each point of the grid left out in turn, but the quad's other corners */
+      if (i != 0 && i != 1 && i != 3)
+        for (int none = 0; none < 2; none++) {
+          place_kept(none ? "no entry" : "an entry in the overflow", 0, i, none);
+          place_kept(none ? "no entry, across the log's end" : "in the overflow, across the log's end", LOG - 100, i, none);
+          place_kept(none ? "no entry, past the log" : "in the overflow, past the log", LOG + 700, i, none);
+        }
+    for (i = 2; i < 9; i += 2) { /* (2 and 4 before or at the corner's place, 6 and 8 behind it) */
+      table_full(0, i);
+      table_full(LOG, i);
+    }
+    for (i = 0; i < 4; i++)
+      named_back(i & 1 ? LOG + 40 : 0, i >> 1);
   }
   printf("test_vcache_full: %s (%d checks, %d failed)\n", s_fail ? "FAILED" : "passed", s_checks, s_fail);
   return s_fail != 0;

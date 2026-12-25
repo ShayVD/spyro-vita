@@ -21,7 +21,36 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/psx_vcache.h",
         "tests/vcache/"
       ],
-      "started_at": "2026-12-24T23:58+0100"
+      "started_at": "2026-12-24T23:58+0100",
+      "reported": true
+    },
+    {
+      "issue": 382,
+      "attempt": 1,
+      "agent": "a5e20a41e8a56d917",
+      "branch": "feat/382-the-hand-over-checked-in-all-35-levels",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-382",
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/game/moby_hand.c",
+        "tests/vcache/"
+      ],
+      "started_at": "2026-12-25T03:32+0100",
+      "reported": true
+    },
+    {
+      "issue": 383,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "feat/383-perspective-is-lost-on-ambiguous-corners",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-383",
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "tests/vcache/"
+      ],
+      "started_at": "2026-12-25T09:15+0100"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -468,7 +497,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "needs": "hardware",
       "status": "queued",
       "target": "vita",
-      "ab": "runs/vita/issue-347-1/hw-session-347-1.sh (SHA-1 1967549b), VPK spyro-vita-347-1.vpk (880114e5), 15 runs, ~70 min; read-347-1.py; replaces #329's (hw-session-329-1.sh, SHA-1 86b0dcb8) and #376's (SHA-1 f907c57a), both kept"
+      "ab": "runs/vita/issue-382-1/hw-session-382-1.sh (SHA-1 948835bc), VPK spyro-vita-382-1.vpk (6c2a9340, b763ce5b with #378, #379 and #382), 15 runs, ~70 min; read-382-1.py; replaces hw-session-347-1.sh (its VPK has the balloon slit), #329's and #376's, all kept"
     }
   ],
   "owner_decisions": [
@@ -1065,3 +1094,31 @@ continue.
 - 2026-12-25T02:05+0100 #378: the frame-grown count is 0 in Vita3K with the presenter thread and the helper (S 7,297 frames, H too); main asked for a control that the counter counts. The 1 and 3 polygons at 1x are #379's: a particle's corner whose projection was in the overflow, 0.26 to 0.63 px, now at its own place. Open: thread sanitizer, sweep, 35 levels against the reference, pictures, 9 Vita3K routes.
 - 2026-12-25T02:26+0100 #378: grown count's control counts (2,035), 0 in Vita3K with 351 and 220 full frames; thread sanitizer clean; linux32 all passed on 03651190 (sweep 5/5). But resolve on a full log costs the walk 16,390 chain steps a frame on average over the 35 levels (busy and not full: 3,827), and its effect can't be seen so far. Main takes back its yes to that commit: it leaves the branch and becomes #383 (patch kept in runs/vita/issue-378-1/keep-resolve-5e74c0c1.patch). The two proven fixes go on alone; the final commit is checked again.
 - 2026-12-25T03:25+0100 #378 at c31481ea: main viewed the pictures: torn floors at 4x on develop in levels 20, 52 and 64 (10 of 35 levels have the stale read), whole with the fix. Cost in full frames 304 chain steps against develop's 178. Passed: thread sanitizer, strict at 1x, handover 0 against 4 on the 35 levels, 8 of 9 Vita3K routes. Open: strict at 2x, dark-hollow, a short grown count, the linux32 job (in line behind kh1's container, started 02:15).
+- 2026-12-25T03:32+0100 #378: final report in (reports/378-1.md, c31481ea), all passed but the linux32 job, still in line behind kh1. The gate refused it at once: the report names a clean-up command (rm -rf with variable paths, the worker's own leftovers) that the permission check refused. Held as needs-owner until the owner settles it; the merge texts are ready (tmp/d-378.md, tl-378.md). Filed #384 (an overflow entry has no place in the order). #382's worker started on develop plus #378's branch: Mac measurements first.
+- 2026-12-25T04:03+0100 #382 part 1 (moving camera): a hand-over set runs out at a real 4x with the budget lifted in levels 52 (9,640 of 8,192) and 53 (8,442); at 2x at most 6,252, at 48 KB 4,293; fallback counted. The order log fills with handover=4 as well (23, 32, 51, 62), so #378 is needed there. Main asked for pictures of the fallback before choosing a larger set.
+- 2026-12-25T04:32+0100 #382: main decided the hand-over's sets stay at 8,192 with the counted fallback (not visible in 52 and 53; the Vita's largest draw seen fits). With handover=4 #378's two fixes take wrong corners in full-log levels from 5,101 to 4 at most. All-level comparison and pictures still running.
+- 2026-12-25T04:34+0100 #382: the Vita's log already prints the hand-over's refusals each window (no new VPK needed); 31 levels at 4x have the same traces, saves and limiter values with 0 and 4. The 28 px corner is #384's gap: a hole in the order makes derive_place name the neighbour (noted there).
+- 2026-12-25T05:27+0100 #382: 70 of 70 level pairs same state with handover 0 and 4; one fault found: a slit in the balloons (levels 30, 60) from D340's pin rule, two copies of one vertex of which only one is pinned. Main said yes to pinning the exact twins too, on #382's branch. It needs a new VPK for the hand-over's hardware session (the one in issue-347-1 has the slit).
+- 2026-12-25T05:27+0100 #378: linux32 job on c31481ea ended with exit 0: native-draw check, ctest, all routes, sweep 5/5, every chain step checked (runs/vita/issue-378-1/keep-lx/*-c31481ea.log). Nothing left before its gate but the owner's word on the refused clean-up.
+- 2026-12-25T05:30+0100 #382: the twin-pin rule runs from handover=2 on, Spyro included; 0 and 1 keep their answers (main's choice). More than half the twins aren't neighbours, so the full rule, by a hash on the pixel.
+- 2026-12-25T05:53+0100 #382: the twin rule is built (b763ce5b, read by main, no changes asked); the balloons of levels 30 and 60 are whole in the pictures main viewed. Flight and boss levels: no fault seen; with 4 a yellow beam under Sparx (level 14, mode 0) is gone. Left: a slit on Spyro's head in level 34 (another cause, being traced), the 149 polygons, the 8 routes, 9 Vita3K routes, linux32 with the sweep.
+- 2026-12-25T06:19+0100 #382: b763ce5b is final. The slit on Spyro's head is a face culled on whole pixels that faces the camera exactly; its fix costs a test for every culled face, so it is 385 (blocked until the hand-over's hardware A/B). In total 4 has fewer open pixels than 0 (Spyro -14%, mobys -18% over 11 levels), but more for mobys in 23, 21 and 15: 23 being traced.
+- 2026-12-25T06:49+0100 #382: level 23's extra open pixels are a far object whose parts touch without a shared face (not seen in the seven frames looked at), and a visible gap at Spyro's body in level 15 (vb 7441, a face with two cut corners): both to #385. Passed on b763ce5b: 8 of 8 routes the same with 0 and 1 at 1x and 2x, thread sanitizer with 0 and 4.
+- 2026-12-25T07:07+0100 #382's worker found a fault in its redraw tool (draw4.c, two corners on one pixel swapped): level 15's gap wasn't real (#385 corrected), the balloon fix holds in the redrawn pictures main viewed; all 47 frames are being redrawn. #378's pictures a to e came from the same tool: main redraws them (runs/vita/issue-378-1/redraw/redraw.sh, background task). Level 51's 103 polygons explained (mode 0's vertex table is full there). linux32 on b763ce5b is running. Disk 17 GB: the worker frees its own files.
+- 2026-12-25T07:13+0100 #378's pictures redrawn with the fixed tool (runs/vita/issue-378-1/redraw): byte-identical to the old ones, develop torn, fix whole; the tool's fault only matters with handover on. #378 stands as it was, held for the owner.
+- 2026-12-25T07:16+0100 #382: the beam under Sparx (level 14, vb 7718, 2x, in-between) is real with 0 and gone with 4: one glow corner placed 277 px too low, shared by two triangles; redrawn picture viewed by main. Vita3K 6 of 9 routes the same so far; the worker freed 8 GB.
+- 2026-12-25T07:31+0100 Briefs written for #383 with #384's pictures (one worker, first), #384 (only if it shows) and #381; they start after #382's worker is done (the Mac is full).
+- 2026-12-25T07:53+0100 #382: all 47 frames redrawn and judged again, no fault but the known head slit (#385). A new count of shared world edges found a slit in level 23's water with 4 (vb 6890): a moved corner takes a lone far point on its pixel, an older weakness of the lookup, now 386; over the first 11 levels 0 has far more such edges than 4. 9 Vita3K routes the same; linux32 sweep with 0 5 of 5, with 4 running.
+- 2026-12-25T08:28+0100 #382: linux32 done on b763ce5b (build, ctest, 14 check runs exit 0; sweep 5 of 5 with 0 and with 4, read by main in runs/vita/issue-382-1/lxlogs/). Shared world edges that don't meet, 35 levels at 4x: 59 only with 4, 5,091 only with 0, 3,619 both; two causes, both older than the hand-over (level 23's tower wall at 2x has the same hole with 0 and 4, viewed by main). #386 rewritten with both causes; order after #382: #383 with #384's pictures, #386, #381.
+- 2026-12-25T08:30+0100 Brief written for #386.
+- 2026-12-25T09:15+0100 #382's worker is done (reports/382-1.md, read by main; b763ce5b): handover=4 holds in all 35 levels, state the same, one fault fixed (twins), #385 and #386 are older weaknesses. Its merge waits for #378's (gate script tmp/gate-382.sh, texts tmp/d-382.md, tl-382.md). The hand-over's hardware session is now issue-382-1/hw-session-382-1.sh.
+- 2026-12-25T09:16+0100 #383 with #384's pictures: worker started (brief-383.md). #387 filed: the hand-over's log line should show near misses.
+- 2026-12-25T09:25+0100 #383: visible at a held 4x (level 22, vb 8991: a wall's border bends for one frame, up to 32 px; viewed by main), so it stays open. Worker asked to count a version for large polygons only; levels 20, 21, 44, 52, 53, 62, S at 2x and #384 still running.
+- 2026-12-25T09:36+0100 #383: over seven levels at a held 4x 270 of 21,840 pictures show it (worker's measure: over 100 px moved 4 px or more); perspective past the full log only for polygons of 24 PS1 px or more leaves 6, for 336 to 831 chain steps a full frame (today 225 to 720, full version 10,132 to 32,823; worked out from run pairs, to be confirmed by a real run). Main said yes to building it with 24.
+- 2026-12-25T09:46+0100 #383 also shows at the default 2x with in-betweens (worker's counts, host): 92 pictures over 6 of 7 levels and 5 on route S; with the 24 px limit 5 and 0 left (to be confirmed). Built on its branch as 2f27e7b9; no check group run yet.
+- 2026-12-25T09:47+0100 #383: 2f27e7b9 read by main, no changes asked; its five check groups and #384's pictures are running.
+- 2026-12-25T09:56+0100 #384 can be seen (4x: a hole in level 52's grass, a jagged edge in level 51, one frame each; viewed by main): it stays open, issue and brief corrected, next after #383.
+- 2026-12-25T10:01+0100 CORRECTION: #383's 2x counts (92 pictures, 5 on route S, 5 left) are withdrawn: the measuring copy dropped the game frames' answers at 2x with in-betweens (drawn 240 lines lower). The 4x table and pictures and the fix 2f27e7b9 stand; 2x is being measured again. Asked whether #378's and #382's tools share that check.
+- 2026-12-25T10:03+0100 #378's and #382's 2x results aren't touched by #383's measuring fault: no pixel test in their stream code (ed382.py, ed382f.py, ed382g.py, diag2.py, read by main and the worker), and #382's 2x totals over 35 levels are 36,396,322 shared edges in game frames against 36,435,250 in-between (edges-table-2x.txt).
+- 2026-12-25T10:24+0100 OWNER: "vita is free, run hw runs on it. clean up old wroktrees and files to clear space. and continue loop". Hardware: runs/vita/hw-1225/session.sh runs #367, #359, #382, #368, #360 in that order (log session.log), the installed eboot saved first and put back last. Clean-up: also settles #378's refused clean-up.
+- 2026-12-25T10:27+0100 Clean-up done: 23 to 64 GB free (runtime/autopilot/tmp/cleanup-1225.log; the old worktrees' logs are in runs/old-worktrees-1225/). Kept: worktree same-answers (2 commits not in develop, an untracked doc). #367's Vita test couldn't start: SPYT00367 must be installed once with VitaShell. #378's gate started on the owner's words.

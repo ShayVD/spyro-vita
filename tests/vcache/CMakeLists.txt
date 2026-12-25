@@ -154,7 +154,10 @@ endforeach()
 # a vertex whose record's probe found no free slot. The mutants: 27 the order
 # read to the log's end only; 28 the overflow read for SkyDraw's polygons only;
 # 31 an entry with places past the log alone keeps an earlier frame's; 32 the
-# order not read again when the frame has grown since.
+# order not read again when the frame has grown since; 44 a projection in the
+# overflow takes no place in the order; 45 one with no entry takes none; 46 that
+# one's place names another's entry; 47 a corner on that one's key is derived;
+# 43 so are all in its frame when there is no memory to note it.
 add_executable(test_vcache_full test_vcache_full.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
@@ -165,7 +168,7 @@ target_compile_definitions(test_vcache_full PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_full PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_full PRIVATE -m32 -no-pie)
 add_test(NAME vcache_full COMMAND test_vcache_full)
-foreach(m 27 28 31 32)
+foreach(m 27 28 31 32 43 44 45 46 47)
   add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
   set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT VC_FULL_MUTANT=${m})
   spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")

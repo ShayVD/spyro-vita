@@ -79,6 +79,11 @@ typedef struct {
   double x, y, w; /* its place on the screen (pixels) and depth */
   uint32_t ref;
 } Ans;
+/* (by its fields: the struct ends in padding, which nothing sets) */
+static int same(const Ans *a, const Ans *b) {
+  return !memcmp(&a->x, &b->x, sizeof a->x) && !memcmp(&a->y, &b->y, sizeof a->y) &&
+         !memcmp(&a->w, &b->w, sizeof a->w) && a->ref == b->ref;
+}
 
 static short s_pool[4096][2];
 static int s_np;
@@ -270,7 +275,8 @@ int main(void) {
     static const int t[3][3] = {{-300, -100, 400}, {200, -90, 500}, {50, 150, 450}};
     draw("MobyDraw", t, 3, a, k);
     draw("EnvDraw", t, 3, b, k);
-    CHECK(!memcmp(a, b, sizeof(Ans) * 3), "a far face differs between renderers");
+    for (i = 0; i < 3; i++)
+      CHECK(same(&a[i], &b[i]), "a far face differs between renderers, corner %d", i);
   }
 
   /* clamped in X alone (SX past 1023, the depth past the cap): exact, still

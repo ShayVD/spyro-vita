@@ -232,7 +232,12 @@ void vh_test_pause(int where);
 #define VH_DELAY() vh_test_delay()
 #define VH_PAUSE(w) vh_test_pause(w)
 #else
+#if VC_CHECK /* tools/vcache_check.sh's host build (below, ck_env) */
+static int s_ck_mutant;
+#define VH_MUTANT(m) (s_ck_mutant == (m))
+#else
 #define VH_MUTANT(m) 0
+#endif
 #define VH_DELAY() ((void)0)
 #define VH_PAUSE(w) ((void)0)
 #endif
@@ -240,24 +245,73 @@ void vh_test_pause(int where);
 /* 8192 entries (320 KB) stay in the A9's L2; a frame projects up to ~4100
  * distinct points (logs/run6-host-demo-vcache2), and recording stops at
  * 3/4 full rather than probe far */
+#ifndef VC_CHECK
+#define VC_CHECK 0
+#endif
+#if VC_CHECK
+/* tools/vcache_check.sh's host builds: 1 writes every polygon's answers (ck_poly,
+ * VC_CHECK_OUT), 2 is the reference as well: room for every key and every place, and
+ * it stops where it has none after all (CK_ROOM). VC_CHECK_MUTANT: a VH_MUTANT, to
+ * show the check catches it. No other build has any of it. */
+__attribute__((constructor)) static void ck_env(void) {
+  const char *const m = getenv("VC_CHECK_MUTANT");
+  s_ck_mutant = m ? atoi(m) : 0;
+}
+#endif
+#if VC_CHECK == 2
+#define CK_ROOM(ok, what)                                                                          \
+  do {                                                                                             \
+    if (!(ok)) {                                                                                   \
+      fprintf(stderr, "vcache_check: the reference has no room for " what "\n");                   \
+      abort();                                                                                     \
+    }                                                                                              \
+  } while (0)
+#else
+#define CK_ROOM(ok, what) ((void)0)
+#endif
 #define VC_BITS 13
+#if VC_CHECK == 2 /* (level 51 at 4x: over 8,191 keys and 16,384 points in a frame) */
+#define VC_SIZE (1u << (VC_BITS + 1))
+#define VC_PROBE VC_SIZE
+#define VC_MAX (VC_SIZE - 1)
+#define VC_LOG 49152 /* (never full, so resolve reads every frame's) */
+#define VC_XLOG 8192u
+#define VC_XLFAR 8192
+#define VC_FAR 8192
+#define VC_LFAR 8192
+typedef uint32_t LogW;
+#define LOG_LC 0x80000000u
+#define LOG_CL 0x40000000u
+#define LOG_NONE 0xFFFFFu
+#define LOG_E(x) ((x) & LOG_NONE)
+#else
 #define VC_SIZE (1u << VC_BITS)
 #define VC_PROBE 32
+#define VC_MAX (VC_SIZE * 3 / 4) /* entries per frame before recording stops */
+#define VC_FAR 1024 /* exact positions out of a candidate's int16 range, per frame (#178) */
+#define VC_LFAR 1024   /* those places out of a candidate's int16 range, per frame (#192) */
+#define VC_LOG 8192  /* projections a frame in the order they came (#183) */
+#define VC_XLOG 8192 /* places past a full log (#237), and the far ones' positions */
+#define VC_XLFAR 512
+#define LOG_LC 0x8000u /* a log place's flag: lc holds its answer (#181) */
+#define LOG_CL 0x4000u /* ... a clamped projection's (#192: its own place, in lc or lfar) */
+#define LOG_E(x) ((x) & 0x3FFFu) /* a log place's entry (#378: the overflow's too), or LOG_NONE */
+/* #378: the place of a projection with no entry at all (its probe ran out and the
+ * overflow is full, or the frame has its VC_MAX entries). It is kept so the places
+ * after it stay where the renderers' grids expect them (derive_place's a + b - o),
+ * and it names no entry: never a slot's index, see each reader. */
+#define LOG_NONE 0x3FFFu
+typedef uint16_t LogW; /* a log place's word */
+#endif
 /* #221: entries a frame for records whose probe ran out, apart from the
  * table's slots (s[VC_SIZE...]; ov_find) */
 #define VC_OV 64
-#define VC_MAX (VC_SIZE * 3 / 4) /* entries per frame before recording stops */
 #define VC_CANDS 4
-#define VC_FAR 1024 /* exact positions out of a candidate's int16 range, per frame (#178) */
 #define FAR_MARK INT16_MIN /* a candidate's dy: dx is the far array's index (fix8 never gives it) */
 #define VREF_CAND_SHIFT 24 /* which of the entry's candidates (VREF bits 24-25) */
 #define VC_DER 512   /* keys a frame's polygons derived (#183) */
-#define VC_LOG 8192  /* projections a frame in the order they came (#183) */
 #define VC_NOSEQ 0xFFFFu
-#define LOG_LC 0x8000u /* a log place's flag: lc holds its answer (#181) */
-#define LOG_CL 0x4000u /* ... a clamped projection's (#192: its own place, in lc or lfar) */
-#define VC_LFAR 1024   /* those places out of a candidate's int16 range, per frame (#192) */
-#define LOG_E(x) ((x) & 0x1FFFu) /* a log place's entry */
+#define VC_DROP 65536u /* bits (a power of two): a frame of level 51 at 4x has up to 2,109 such keys, 3 in 100 of them */
 
 enum { E_VALID = 1, E_INVALID = 2, E_AMBIGUOUS = 3 };
 
@@ -339,7 +393,7 @@ _Static_assert(sizeof(Entry) == 40, "an entry stays 40 bytes (#159)");
 #define VC_TAG_LD(e) __atomic_load_n(&(e)->tag, __ATOMIC_RELAXED)
 #define VC_TAG_ST(e, v) __atomic_store_n(&(e)->tag, (uint32_t)(v), __ATOMIC_RELAXED)
 #define VC_LOG_LD(tb, r) ((unsigned)__atomic_load_n(&(tb)->log[r], __ATOMIC_RELAXED))
-#define VC_LOG_ST(tb, r, v) __atomic_store_n(&(tb)->log[r], (uint16_t)(v), __ATOMIC_RELAXED)
+#define VC_LOG_ST(tb, r, v) __atomic_store_n(&(tb)->log[r], (LogW)(v), __ATOMIC_RELAXED)
 
 /* A key with no entry whose position a polygon derived (#183): the same
  * for every polygon of the frame that uses it, so they don't crack apart.
@@ -522,10 +576,8 @@ static unsigned s_opv[OP_N]; /* the report's: the run's or the window's (op_take
  * off. resolve still gives up on such a frame (RW_FULL) and so never walks
  * a chain with a place past the log. Made the first time a table's log fills
  * (malloc, as the lazy store): a table that never fills one gains nothing. */
-#define VC_XLOG 8192
-#define VC_XLFAR 512
 typedef struct {
-  uint16_t log[VC_XLOG]; /* as Table log: the entry, LOG_LC, LOG_CL */
+  LogW log[VC_XLOG]; /* as Table log: the entry, LOG_LC, LOG_CL */
   Cand lc[VC_XLOG];
   float lfar[VC_XLFAR][2];
   /* #378: Table prev of the whole order, the log's places and these, in such
@@ -551,7 +603,14 @@ typedef struct {
   unsigned nlog;
   uint32_t idx_gen;
   unsigned idx_n; /* #378: ... and how many it had then (ord_n) */
-  uint16_t log[VC_LOG], prev[VC_LOG], last[VC_SIZE + VC_OV];
+  LogW log[VC_LOG];
+  uint16_t prev[VC_LOG], last[VC_SIZE + VC_OV];
+  /* #378: how many of the frame's projections have no entry (LOG_NONE), and a bit
+   * for the key of each, by a hash (VC_DROP bits, made the first time the table has
+   * one; NULL: none yet, or no memory): a corner on one has no entry because of
+   * that, not because its grid moved it (derive_place) */
+  unsigned ndrop;
+  uint32_t *drop;
   /* The answer of each projection a key with different points (or one
    * made ambiguous) had after its first (#181), at its log place, flagged
    * LOG_LC there: position as a candidate's, w > 0 its depth, w < 0 minus
@@ -1176,8 +1235,8 @@ static int find(Rec *r, int kind, uint32_t key, int add, unsigned *probes, Touch
  * (add, kind) a free one made for it, or -1. Only a record whose probe ran
  * out makes one, and only the walk's lookup of a vertex with no entry in
  * the slots (#379: any polygon's) reads one, in such a frame, so a scan of
- * the few each frame. Its last (#183) is VC_NOSEQ: no place in the frame's
- * order. */
+ * the few each frame. Its last (#183) is VC_NOSEQ until log_index finds its
+ * places in the frame's order (#378: it has them, as a slot's entry does). */
 static int ov_find(Table *tb, uint32_t gen, uint32_t key, int add, int kind, unsigned *probes) {
   int i, fr = -1;
   for (i = VC_SIZE; i < (int)(VC_SIZE + VC_OV); i++) {
@@ -1315,6 +1374,7 @@ static int add_cand(Table *tb, Entry *s, int16_t dx, int16_t dy, float px, float
      * run past the cap, which reads as full until the table's reset. */
     const unsigned f = __atomic_fetch_add(&tb->nfar, 1u, __ATOMIC_RELAXED);
     if (f >= VC_FAR) {
+      CK_ROOM(0, "a far place");
       k->st->far_full++;
       return -1;
     }
@@ -1368,6 +1428,7 @@ static inline __attribute__((always_inline)) unsigned ans_in(Table *tb, Cand *l,
       if (cnt)
         cost[VCC_REC_LINES]++; /* a model: a line each */
     } else {
+      CK_ROOM(0, "a far place");
       k->st->far_full++;
       keep = 0;
     }
@@ -1420,6 +1481,7 @@ static void xlog_answer(Table *tb, int q, unsigned state, int clamped, int16_t f
   const unsigned r = (unsigned)q - VC_LOG;
   Cand *const l = &x->lc[r];
   x->log[r] |= LOG_LC;
+  CK_ROOM(state != E_VALID || fy != FAR_MARK || tb->nxlfar < VC_XLFAR, "a far place past the log");
   if (state == E_VALID && (fy != FAR_MARK || tb->nxlfar < VC_XLFAR)) {
     if (clamped)
       x->log[r] |= LOG_CL;
@@ -1445,6 +1507,7 @@ static void xlog_answer(Table *tb, int q, unsigned state, int clamped, int16_t f
 /* #237: entry i's projection a place past the log (Xlog), made the first
  * time the table's log fills; -1 none (both full, or no memory: counted in
  * nlost, as every projection past a full log was before) */
+/* (#378: i LOG_NONE, a projection with no entry) */
 static int xlog_put(Table *tb, int i, unsigned *cost) {
   unsigned r;
   if (!tb->xl && !tb->xl_tried) {
@@ -1452,13 +1515,14 @@ static int xlog_put(Table *tb, int i, unsigned *cost) {
     tb->xl = malloc(sizeof *tb->xl);
   }
   if (!tb->xl || tb->nx >= VC_XLOG || VH_MUTANT(30)) { /* (30: the test's, no memory) */
+    CK_ROOM(0, "a place in the order");
     tb->nlost++;
-    if (!VH_MUTANT(31))
+    if (!VH_MUTANT(31) && i != (int)LOG_NONE)
       tb->last[i] = VC_NOSEQ; /* #378: (log_index sets it if i has a place; else it held an earlier frame's) */
     return -1;
   }
   r = tb->nx++;
-  tb->xl->log[r] = (uint16_t)i;
+  tb->xl->log[r] = (LogW)i;
   cost[VCC_REC_LINES] += (r & 15) == 0; /* written in order: a line every 16 */
   return (int)(VC_LOG + r);
 }
@@ -1819,7 +1883,8 @@ typedef struct Lazy {
 #define VH_BACKLOG 512 /* records the helper may be behind before the game thread works out at once */
 #define VH_PUB 32      /* keeps a publish */
 #define VH_WAKE 32     /* records behind before a publish wakes the helper */
-_Static_assert(VC_LOG <= 0x2000u, "a claim word's index is 13 bits");
+_Static_assert(VC_CHECK == 2 || VC_LOG <= 0x2000u, "a claim word's index is 13 bits"); /* (a kept record's, not a log word's entry) */
+_Static_assert(VC_SIZE + VC_OV <= LOG_NONE, "a log word's entry is 14 bits, one of them no entry's");
 _Static_assert((VH_PUB & (VH_PUB - 1)) == 0, "VH_PUB a power of two");
 #define VH_LINE(name) char name[60]
 typedef struct LzHelp {
@@ -1842,7 +1907,7 @@ typedef struct LzHelp {
    * its index) its log answer (sflag: the log word's LOG_LC | LOG_CL, 0 for
    * none) */
   uint16_t scov[VC_SIZE + VC_OV];
-  uint16_t sflag[VC_LOG];
+  LogW sflag[VC_LOG];
   Cand sans[VC_LOG];
   Entry se[VC_SIZE + VC_OV];
   Rp srp[VC_SIZE + VC_OV];
@@ -2448,6 +2513,53 @@ static inline int vh_keep(Table *tb, int i, const Sink *k) {
   return 0;
 }
 
+/* #378: a key with no entry (Table drop): noted by the thread that records the
+ * table's frame, which also clears them as it starts one (as it does the log); read
+ * by that frame's walk, once it is recorded. Two keys on one bit: a moved corner
+ * may be left on its pixel */
+static inline uint32_t drop_bit(uint32_t key) { return (key * 0x9E3779B1u) >> 16 & (VC_DROP - 1); }
+static __attribute__((noinline)) void drop_note(Table *tb, uint32_t key) {
+  const uint32_t b = drop_bit(key);
+  if (!tb->ndrop++ && !tb->drop && !VH_MUTANT(42) && !VH_MUTANT(43)) /* (42: the test's, no memory; 43: that, and derived) */
+    tb->drop = calloc(VC_DROP / 32, sizeof *tb->drop);
+  if (tb->drop)
+    tb->drop[b / 32] |= 1u << b % 32;
+}
+/* key may be one of those (no memory for them: any key may be) */
+static __attribute__((noinline)) int drop_has(const Table *tb, uint32_t key) {
+  const uint32_t b = drop_bit(key);
+  if (!tb->drop)
+    return !VH_MUTANT(43);
+  return (tb->drop[b / 32] >> b % 32 & 1) && !VH_MUTANT(47); /* (47: derived all the same) */
+}
+/* tb starts a frame */
+static inline void drop_reset(Table *tb) {
+  if (__builtin_expect(tb->ndrop != 0, 0) && tb->drop)
+    memset(tb->drop, 0, VC_DROP / 8);
+  tb->ndrop = 0;
+}
+
+/* #378: a projection's place in the frame's order (its entry i, or LOG_NONE),
+ * in the log (#183) or past it (#237); -1 none left. Every projection takes one:
+ * derive_place counts places, so one left out moves every later grid's. */
+static inline __attribute__((always_inline)) int ord_put(Table *tb, const Sink *k, int i,
+                                                         unsigned *cost, int cnt) {
+  int q;
+  if (tb->nlog < VC_LOG) {
+    q = (int)tb->nlog++;
+    VC_LOG_ST(tb, q, i);
+    if (cnt)
+      cost[VCC_REC_LINES] += (q & 15) == 0; /* written in order: a line every 16 */
+    return q;
+  }
+  q = xlog_put(tb, i, cost); /* #237: the log full, a place past it (worked out at once, as before) */
+  if (q >= 0)
+    k->st->ord_x++;
+  else
+    k->st->ord_lost++;
+  return q;
+}
+
 /* One projection recorded: its registers as words (proj), or a native
  * projection's registers by pointer (np) with the GTE's own sums (o) (#205;
  * proj NULL), or with none (o NULL: the sky's, #213, summed here from np
@@ -2473,28 +2585,23 @@ static inline __attribute__((always_inline)) void rtp_point(int kind, const Sink
   if (i < 0 && s_ov && rec->count < VC_MAX &&
       (i = ov_find(tb, rec->gen, key, 1, kind, &cost[VCC_REC_PROBES])) >= 0) {
     /* #221: the probe ran out; its entry in the overflow, worked out at
-     * once, with no place in the frame's order */
+     * once (never kept for the walk or the helper) */
     k->st->ov_kept++;
+    CK_ROOM(0, "a slot");
     ov = 1;
   }
   if (i < 0) {
     k->st->full++;
+    CK_ROOM(0, "an entry");
+    drop_note(tb, key);
+    if (!VH_MUTANT(45)) /* (mutant 45: no place; 46: another's entry) */
+      (void)ord_put(tb, k, VH_MUTANT(46) ? (int)(hash(key) & (VC_SIZE - 1)) : (int)LOG_NONE, cost, cnt);
     if (cnt)
       cost[VCC_REC_LINES] += t.n;
     return;
   }
-  if (!ov && tb->nlog < VC_LOG) { /* its place in the frame's order (#183) */
-    q = (int)tb->nlog++;
-    VC_LOG_ST(tb, q, i);
-    if (cnt)
-      cost[VCC_REC_LINES] += (q & 15) == 0; /* written in order: a line every 16 */
-  } else if (!ov) { /* #237: the log full, a place past it (worked out at once, as before) */
-    q = xlog_put(tb, i, cost);
-    if (q >= 0)
-      k->st->ord_x++;
-    else
-      k->st->ord_lost++;
-  }
+  if (!ov || !VH_MUTANT(44)) /* (mutant 44: the overflow's no place, as before) */
+    q = ord_put(tb, k, i, cost, cnt);
   /* #193, #179: the logic draw's kept for its walk only while the walk is
    * idle: with the last frame's walk still running, the walk is the
    * thread short of time, so the game thread works them out itself.
@@ -2930,6 +3037,8 @@ static int log_point(Table *tb, const Sink *k, unsigned r, int ox, int oy, float
   int e, alt, cl, rk;
   unsigned m, n = 0;
   e = (int)LOG_E(ord_w(tb, r)); /* (#237) */
+  if (e == (int)LOG_NONE) /* (#378: own_self counts places back, whatever is there) */
+    return -1;
   en = &tb->s[e];
   lz_need(tb, k, e);
   touch(t, (size_t)e * sizeof(Entry) + offsetof(Entry, c), sizeof(Cand) * VC_CANDS);
@@ -4835,6 +4944,38 @@ static inline const uint16_t *ord_prevs(const Table *tb) {
   return __builtin_expect(tb->nx != 0, 0) && !VH_MUTANT(27) ? tb->xl->prev : tb->prev;
 }
 
+/* log_index's: every entry's last place and each place's one before it under the
+ * same entry. drops (a constant): the frame has places of no entry (#378: on no
+ * entry's chain; their prev is never read) */
+static inline __attribute__((always_inline)) void index_places(Table *tab, uint16_t *prev,
+                                                               unsigned nx, int drops) {
+  unsigned r;
+  for (r = 0; r < tab->nlog; r++) {
+    const unsigned e = LOG_E(VC_LOG_LD(tab, r));
+    if (!drops || e != LOG_NONE)
+      tab->last[e] = VC_NOSEQ;
+  }
+  for (r = 0; r < nx && !VH_MUTANT(31); r++) { /* (mutant 31: an entry with places here alone keeps an earlier frame's) */
+    const unsigned e = LOG_E(tab->xl->log[r]);
+    if (!drops || e != LOG_NONE)
+      tab->last[e] = VC_NOSEQ;
+  }
+  for (r = 0; r < tab->nlog; r++) {
+    const unsigned e = LOG_E(VC_LOG_LD(tab, r)); /* (#296: one relaxed load) */
+    if (drops && e == LOG_NONE)
+      continue;
+    prev[r] = tab->last[e];
+    tab->last[e] = (uint16_t)r;
+  }
+  for (r = 0; r < nx; r++) {
+    const unsigned e = LOG_E(tab->xl->log[r]);
+    if (drops && e == LOG_NONE)
+      continue;
+    prev[VC_LOG + r] = tab->last[e];
+    tab->last[e] = (uint16_t)(VC_LOG + r);
+  }
+}
+
 /* The frame's order, indexed by entry, once a frame (the walk's first
  * derive or resolve): each entry's last place in the log (VC_NOSEQ: none)
  * and, for each place, the one before it under the same entry. #378: a
@@ -4846,23 +4987,12 @@ static inline const uint16_t *ord_prevs(const Table *tb) {
 static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
   const unsigned nx = VH_MUTANT(27) ? 0 : tab->nx;
   uint16_t *const prev = (uint16_t *)ord_prevs(tab);
-  unsigned r;
   if (tab->idx_gen == gen && (tab->idx_n == ord_n(tab) || VH_MUTANT(32)))
     return; /* (mutant 32: not read again when it has grown since) */
-  for (r = 0; r < tab->nlog; r++)
-    tab->last[LOG_E(VC_LOG_LD(tab, r))] = VC_NOSEQ;
-  for (r = 0; r < nx && !VH_MUTANT(31); r++) /* (mutant 31: an entry with places here alone keeps an earlier frame's) */
-    tab->last[LOG_E(tab->xl->log[r])] = VC_NOSEQ;
-  for (r = 0; r < tab->nlog; r++) {
-    const unsigned e = LOG_E(VC_LOG_LD(tab, r)); /* (#296: one relaxed load) */
-    prev[r] = tab->last[e];
-    tab->last[e] = (uint16_t)r;
-  }
-  for (r = 0; r < nx; r++) {
-    const unsigned e = LOG_E(tab->xl->log[r]);
-    prev[VC_LOG + r] = tab->last[e];
-    tab->last[e] = (uint16_t)(VC_LOG + r);
-  }
+  if (__builtin_expect(tab->ndrop != 0, 0)) /* (#378: the frame's one test for places of no entry) */
+    index_places(tab, prev, nx, 1);
+  else
+    index_places(tab, prev, nx, 0);
   tab->idx_gen = gen;
   tab->idx_n = ord_n(tab);
   /* a model: the log read twice and prev written in order, an entry's
@@ -4927,6 +5057,10 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
   *dr_out = NULL;
   if (nnamed)
     *nnamed = 0;
+  if (__builtin_expect(tab->ndrop != 0, 0) && drop_has(tab, key)) { /* #378: projected, with no entry: at its key, not where a grid's point is */
+    *slot_out = 0;
+    return;
+  }
   /* the key's place this frame, if a polygon gave it one */
   h = hash(key) & (VC_DER - 1);
   for (p = 0; p < 8; p++, h = (h + 1) & (VC_DER - 1)) {
@@ -4973,7 +5107,9 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
           }
         }
       }
-    if (one != VC_NOSEQ && !conflict) {
+    /* (#378: a place of no entry: the vertex's own projection is not known, so
+     * it stays at its key, or where another polygon found it) */
+    if (one != VC_NOSEQ && !conflict && LOG_E(ord_w(tab, one)) != LOG_NONE) {
       const uint32_t k2 = LOG_E(ord_w(tab, one));
       uint32_t tag;
       lz_need(tab, lk, (int)k2); /* #193 */
@@ -5199,9 +5335,11 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
     Cand c[VC_CANDS];
     for (j = 0; j < nnamed; j++) {
       const unsigned r = named[j], k2 = LOG_E(ord_w(tab, r)); /* (#378: past the log too) */
-      const Entry *const s2 = &tab->s[k2];
+      const Entry *const s2 = &tab->s[k2 == LOG_NONE ? 0 : k2];
       float x, y, w;
       int alt, cl, rk;
+      if (k2 == LOG_NONE)
+        continue; /* (#378: a place of no entry) */
       if (k2 == slotf[(m + 2) & 3] || k2 == slotf[(m + 1) & 3] || k2 == slotf[(m + 3) & 3])
         continue; /* a corner's own projection */
       lz_need(tab, lk, (int)k2);
@@ -7458,7 +7596,65 @@ static void hand_lines(int window) {
   }
 }
 
+#if VC_CHECK
+/* a polygon's answers to VC_CHECK_OUT.0 (the logic draw's) or .1 (the
+ * in-between's), a header where a frame starts: tools/vcache_check.c reads it */
+extern int host_vblank_count(void);
+extern int g_LevelId;
+#ifdef LOG_NONE
+static int ck_keys(const Table *t) {
+  int n = 0, i;
+  for (i = 0; t && t->ndrop && t->drop && i < (int)(VC_DROP / 32); i++)
+    n += __builtin_popcount(t->drop[i]);
+  return n;
+}
+#define CK_KEYS(t) ck_keys(t)
+#else
+#define CK_KEYS(t) 0
+#endif
+static void ck_poly(const GrVertex *v, short *const *xy, int n, const VCacheVert *side) {
+  static const int o4[4] = {0, 1, 5, 2};
+  static FILE *f[2];
+  static uint32_t last[2];
+  const int k = s_pres;
+  const uint32_t gen = k || !s_rtab ? s_rec[k].gen : s_rgen;
+  struct { int n, vb, level, persp; } h = {-1, host_vblank_count(), g_LevelId, CK_KEYS(s_pres || !s_rtab ? s_rec[k].tab : s_rtab)};
+  struct { float x, y, w; short kx, ky; } c[4];
+  uint32_t ref;
+  int i;
+  if (!f[k]) {
+    const char *const e = getenv("VC_CHECK_OUT");
+    char name[1024];
+    if (!e)
+      return;
+    snprintf(name, sizeof name, "%s.%d", e, k);
+    if (!(f[k] = fopen(name, "wb")))
+      abort();
+  }
+  if (gen != last[k]) /* (its persp: the keys with no entry) */
+    fwrite(&h, sizeof h, 1, f[k]);
+  last[k] = gen;
+  memcpy(&ref, &v[0].tcx, sizeof ref);
+  h.n = n, h.persp = (ref & VREF_PERSP) != 0;
+  memset(c, 0, sizeof c);
+  for (i = 0; i < n; i++) {
+    const VCacheVert *const s = &side[n == 4 ? o4[i] : i];
+    c[i].x = xy[i][0] + 0.5f + s->dx, c[i].y = xy[i][1] + 0.5f + s->dy, c[i].w = s->w;
+    c[i].kx = xy[i][0], c[i].ky = xy[i][1];
+  }
+  fwrite(&h, sizeof h, 1, f[k]);
+  fwrite(c, sizeof c, 1, f[k]);
+}
+static void poly_all(void *vertex_, short *const *xy, int n, VCacheVert *side);
 void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+  poly_all(vertex_, xy, n, side);
+  if (side && g_psyxRtpHook)
+    ck_poly((const GrVertex *)vertex_, xy, n, side);
+}
+static void poly_all(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+#else
+void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+#endif
   if (__builtin_expect(g_vc_handover, 0) && g_psyxRtpHook && poly_handed((GrVertex *)vertex_, xy, n, side))
     return;
   poly_found(vertex_, xy, n, side);
@@ -7491,6 +7687,7 @@ static void pres_next(void) {
   r->tab->nfar = 0;
   r->tab->nlfar = 0;
   r->tab->nlog = 0;
+  drop_reset(r->tab); /* #378 */
   r->tab->idx_gen = 0;
   s_pres_lc_line = 0; /* #296: the presenter's Sink lc_line, as the table's was */
   r->tab->nx = r->tab->nlost = r->tab->xlc_line = r->tab->nxlfar = 0; /* #237 */
@@ -7513,7 +7710,7 @@ static const Sink k_help = SINK_ACC(2); /* the helper's counts */
  * there: a copy dropped leaves its slots unused until the table's reset. */
 static void stg_answer(Table *tb, const VhStg *g, unsigned state, int clamped, int16_t fx,
                        int16_t fy, float px, float py, float w, float w_alt) {
-  g->h->sflag[g->r] = (uint16_t)ans_in(tb, &g->h->sans[g->r], LOG_LC, state, clamped, fx, fy, px,
+  g->h->sflag[g->r] = (LogW)ans_in(tb, &g->h->sans[g->r], LOG_LC, state, clamped, fx, fy, px,
                                        py, w, w_alt, &k_help, 1);
 }
 
@@ -7884,6 +8081,7 @@ static void done_hook(void) {
   r->tab->nfar = 0;
   r->tab->nlfar = 0;
   r->tab->nlog = 0;
+  drop_reset(r->tab); /* #378 */
   r->tab->idx_gen = 0;
   s_acc[0].lc_line = 0; /* #296: the game thread's Sink lc_line, as the table's was */
   r->tab->nx = r->tab->nlost = r->tab->xlc_line = r->tab->nxlfar = 0; /* #237 */
