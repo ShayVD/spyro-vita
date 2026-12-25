@@ -36,7 +36,21 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/game/moby_hand.c",
         "tests/vcache/"
       ],
-      "started_at": "2026-12-25T03:32+0100"
+      "started_at": "2026-12-25T03:32+0100",
+      "reported": true
+    },
+    {
+      "issue": 383,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "feat/383-perspective-is-lost-on-ambiguous-corners",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-383",
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "tests/vcache/"
+      ],
+      "started_at": "2026-12-25T09:15+0100"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -483,7 +497,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "needs": "hardware",
       "status": "queued",
       "target": "vita",
-      "ab": "runs/vita/issue-347-1/hw-session-347-1.sh (SHA-1 1967549b), VPK spyro-vita-347-1.vpk (880114e5), 15 runs, ~70 min; read-347-1.py; replaces #329's (hw-session-329-1.sh, SHA-1 86b0dcb8) and #376's (SHA-1 f907c57a), both kept"
+      "ab": "runs/vita/issue-382-1/hw-session-382-1.sh (SHA-1 948835bc), VPK spyro-vita-382-1.vpk (6c2a9340, b763ce5b with #378, #379 and #382), 15 runs, ~70 min; read-382-1.py; replaces hw-session-347-1.sh (its VPK has the balloon slit), #329's and #376's, all kept"
     }
   ],
   "owner_decisions": [
@@ -1097,3 +1111,5 @@ continue.
 - 2026-12-25T07:53+0100 #382: all 47 frames redrawn and judged again, no fault but the known head slit (#385). A new count of shared world edges found a slit in level 23's water with 4 (vb 6890): a moved corner takes a lone far point on its pixel, an older weakness of the lookup, now 386; over the first 11 levels 0 has far more such edges than 4. 9 Vita3K routes the same; linux32 sweep with 0 5 of 5, with 4 running.
 - 2026-12-25T08:28+0100 #382: linux32 done on b763ce5b (build, ctest, 14 check runs exit 0; sweep 5 of 5 with 0 and with 4, read by main in runs/vita/issue-382-1/lxlogs/). Shared world edges that don't meet, 35 levels at 4x: 59 only with 4, 5,091 only with 0, 3,619 both; two causes, both older than the hand-over (level 23's tower wall at 2x has the same hole with 0 and 4, viewed by main). #386 rewritten with both causes; order after #382: #383 with #384's pictures, #386, #381.
 - 2026-12-25T08:30+0100 Brief written for #386.
+- 2026-12-25T09:15+0100 #382's worker is done (reports/382-1.md, read by main; b763ce5b): handover=4 holds in all 35 levels, state the same, one fault fixed (twins), #385 and #386 are older weaknesses. Its merge waits for #378's (gate script tmp/gate-382.sh, texts tmp/d-382.md, tl-382.md). The hand-over's hardware session is now issue-382-1/hw-session-382-1.sh.
+- 2026-12-25T09:16+0100 #383 with #384's pictures: worker started (brief-383.md). #387 filed: the hand-over's log line should show near misses.
