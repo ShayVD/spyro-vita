@@ -666,6 +666,28 @@ enum { TERRAIN_GL_STATE = 1, /* buffers and textures bound */
        TERRAIN_GL_TARGET = 2 /* the target too (terrain_check=1 on the Vita) */ };
 int terrain_gl_take(TerrainPacket *p, uint32_t swaps);
 extern int g_terrain_check;
+/* The check's draws. It draws each vertex three times with glDrawArrays, and
+ * vitaGL's own list of indices for that holds 49,152 (MAX_IDX_NUMBER, 0xC000,
+ * its source/shared.h): a longer draw reads past the list and nothing says so
+ * (#388). So at most this many vertices a draw. */
+enum { TERRAIN_CHECK_PART = 0xC000 / 3 };
+#if TERRAIN_TEST
+extern int g_terrain_mutant; /* 26, 27 here; the others are terrain_mesh.c's */
+#define TERRAIN_PART_MUTANT(m) (g_terrain_mutant == (m))
+#else
+#define TERRAIN_PART_MUTANT(m) 0
+#endif
+/* The next part of n vertices: *first and *count, both 0 before the first.
+ * 0: that was all. */
+static inline int terrain_check_part(uint32_t n, uint32_t *first, uint32_t *count) {
+  *first += *count + (TERRAIN_PART_MUTANT(27) && *count);
+  if (*first >= n)
+    return 0;
+  *count = n - *first;
+  if (*count > TERRAIN_CHECK_PART && !TERRAIN_PART_MUTANT(26))
+    *count = TERRAIN_CHECK_PART;
+  return 1;
+}
 /* Draws the packet into the bound target, depth test and write already set.
  * vram: the CPU's. Returns 1 if it drew (or had nothing to), 0 if it can't. */
 int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float hh, const uint16_t *vram);
