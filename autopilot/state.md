@@ -21,7 +21,22 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/psx_vcache.h",
         "tests/vcache/"
       ],
-      "started_at": "2026-12-24T23:58+0100"
+      "started_at": "2026-12-24T23:58+0100",
+      "reported": true
+    },
+    {
+      "issue": 382,
+      "attempt": 1,
+      "agent": "a5e20a41e8a56d917",
+      "branch": "feat/382-the-hand-over-checked-in-all-35-levels",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-382",
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/game/moby_hand.c",
+        "tests/vcache/"
+      ],
+      "started_at": "2026-12-25T03:32+0100"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1065,3 +1080,4 @@ continue.
 - 2026-12-25T02:05+0100 #378: the frame-grown count is 0 in Vita3K with the presenter thread and the helper (S 7,297 frames, H too); main asked for a control that the counter counts. The 1 and 3 polygons at 1x are #379's: a particle's corner whose projection was in the overflow, 0.26 to 0.63 px, now at its own place. Open: thread sanitizer, sweep, 35 levels against the reference, pictures, 9 Vita3K routes.
 - 2026-12-25T02:26+0100 #378: grown count's control counts (2,035), 0 in Vita3K with 351 and 220 full frames; thread sanitizer clean; linux32 all passed on 03651190 (sweep 5/5). But resolve on a full log costs the walk 16,390 chain steps a frame on average over the 35 levels (busy and not full: 3,827), and its effect can't be seen so far. Main takes back its yes to that commit: it leaves the branch and becomes #383 (patch kept in runs/vita/issue-378-1/keep-resolve-5e74c0c1.patch). The two proven fixes go on alone; the final commit is checked again.
 - 2026-12-25T03:25+0100 #378 at c31481ea: main viewed the pictures: torn floors at 4x on develop in levels 20, 52 and 64 (10 of 35 levels have the stale read), whole with the fix. Cost in full frames 304 chain steps against develop's 178. Passed: thread sanitizer, strict at 1x, handover 0 against 4 on the 35 levels, 8 of 9 Vita3K routes. Open: strict at 2x, dark-hollow, a short grown count, the linux32 job (in line behind kh1's container, started 02:15).
+- 2026-12-25T03:32+0100 #378: final report in (reports/378-1.md, c31481ea), all passed but the linux32 job, still in line behind kh1. The gate refused it at once: the report names a clean-up command (rm -rf with variable paths, the worker's own leftovers) that the permission check refused. Held as needs-owner until the owner settles it; the merge texts are ready (tmp/d-378.md, tl-378.md). Filed #384 (an overflow entry has no place in the order). #382's worker started on develop plus #378's branch: Mac measurements first.
