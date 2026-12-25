@@ -552,6 +552,7 @@ typedef struct {
    * entry (prev; #378: xl's prev in a frame with places past the log). */
   unsigned nlog;
   uint32_t idx_gen;
+  unsigned idx_n; /* #378: ... and how many it had then (ord_n) */
   uint16_t log[VC_LOG], prev[VC_LOG], last[VC_SIZE + VC_OV];
   /* The answer of each projection a key with different points (or one
    * made ambiguous) had after its first (#181), at its log place, flagged
@@ -4827,7 +4828,11 @@ static int choose(const Cand *const *e, const unsigned *en, const int *idx, int 
 
 /* #378: the place before each under its entry (log_index): prev, or xl's in a
  * frame with places past the log, so that walking a chain costs no more in
- * either. (Mutant 27: the log alone, as before #378) */
+ * either. (Mutant 27: the log alone, as before #378.) A chain never leaves its
+ * array and always ends: log_index, called first, writes prev for every place
+ * the frame has (again when it has more), each below its own place or
+ * VC_NOSEQ, and last for every entry with one; an entry with none has
+ * VC_NOSEQ (ov_find, xlog_put). */
 static inline const uint16_t *ord_prevs(const Table *tb) {
   return __builtin_expect(tb->nx != 0, 0) && !VH_MUTANT(27) ? tb->xl->prev : tb->prev;
 }
@@ -4836,13 +4841,16 @@ static inline const uint16_t *ord_prevs(const Table *tb) {
  * derive or resolve): each entry's last place in the log (VC_NOSEQ: none)
  * and, for each place, the one before it under the same entry. #378: a
  * frame whose log is full, its places past it too (Xlog): they come after
- * the log's, so an entry's chain starts with them. */
+ * the log's, so an entry's chain starts with them. The order is read again if
+ * it has grown since (--native-draw-check walks a frame that goes on after
+ * it): an entry that is new since has an earlier frame's last, and the chains
+ * are in the other array once the log fills. */
 static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
   const unsigned nx = VH_MUTANT(27) ? 0 : tab->nx;
   uint16_t *const prev = (uint16_t *)ord_prevs(tab);
   unsigned r;
-  if (tab->idx_gen == gen)
-    return;
+  if (tab->idx_gen == gen && (tab->idx_n == ord_n(tab) || VH_MUTANT(32)))
+    return; /* (mutant 32: not read again when it has grown since) */
   for (r = 0; r < tab->nlog; r++)
     tab->last[LOG_E(VC_LOG_LD(tab, r))] = VC_NOSEQ;
   for (r = 0; r < nx && !VH_MUTANT(31); r++) /* (mutant 31: an entry with places here alone keeps an earlier frame's) */
@@ -4858,6 +4866,7 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
     tab->last[e] = (uint16_t)(VC_LOG + r);
   }
   tab->idx_gen = gen;
+  tab->idx_n = ord_n(tab);
   /* a model: the log read twice and prev written in order, an entry's
    * last word apiece (at most the array) */
   cost[VCC_LOOK_LINES] += tab->nlog * 6 / 32 + (tab->nlog < 512 ? tab->nlog : 512) + nx * 6 / 32;

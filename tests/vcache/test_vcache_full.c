@@ -7,10 +7,11 @@
  * the frame's order.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27|28|29|31 (vcache.c VH_MUTANT; the test must fail): 27 the order
+ * VC_FULL_MUTANT=27|28|29|31|32 (vcache.c VH_MUTANT; the test must fail): 27 the order
  * read to the log's end only; 28 the overflow read for SkyDraw's polygons only;
  * 29 resolve gives up on any full log; 31 an entry whose projections all lie past
- * the log's end keeps the place it had in an earlier frame. (30, no mutant: no memory for the places
+ * the log's end keeps the place it had in an earlier frame; 32 the order not
+ * read again when the frame has grown since. (30, no mutant: no memory for the places
  * past the log, which the test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
@@ -160,6 +161,56 @@ static void log_full(const char *what, int before, int found) {
 static void log_stale(int before, int found) {
   log_full("stale, the frame before", 40, 1);
   log_full("stale, the same keys past the log", before, found);
+}
+
+/* a frame whose polygons are drawn, then goes on (as --native-draw-check's
+ * second list does): the order is read again with what came since, the log's end
+ * passed in between */
+static void log_grows(int before) {
+  Pt3 g[9];
+  uint32_t key[9], q[4];
+  VCacheVert a[4];
+  int i, j;
+  grid(g, -200, 700);
+  frame_begin();
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  for (i = 0; i < 4; i++)
+    q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+  draw("EnvDraw", q, 4, a);
+  at("grows, in the log", before, &a[2], q[2], g[4]);
+  fill(before - 9);
+  for (j = 0; j < 2; j++) { /* another grid past the log, then a third */
+    grid(g, -210 + 400 * j, 900 + 200 * j);
+    for (i = 0; i < 9; i++)
+      key[i] = rtps(g[i]);
+    for (i = 0; i < 4; i++)
+      q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+    draw("EnvDraw", q, 4, a);
+    at("grows, past it", before + j, &a[2], q[2], g[4]);
+  }
+  frame_end();
+}
+
+/* ... and without filling its log, after a frame that did: the entries that are
+ * new since the first walk had places past the log's end in that one */
+static void order_grows(void) {
+  Pt3 g[9];
+  uint32_t key[9], q[4];
+  VCacheVert a[4];
+  int i, j;
+  log_full("grows, the full frame before", LOG + 700, 1);
+  frame_begin();
+  for (j = 1; j >= 0; j--) { /* a grid not in that frame, walked; then that frame's */
+    grid(g, -200 + 10 * j, 700 + 200 * j);
+    for (i = 0; i < 9; i++)
+      key[i] = rtps(g[i]);
+    for (i = 0; i < 4; i++)
+      q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+    draw("EnvDraw", q, 4, a);
+    at("grows, the log not full", j, &a[2], q[2], g[4]);
+  }
+  frame_end();
 }
 
 /* the same grid twice, its centre another point: two places, so none is taken */
@@ -318,6 +369,10 @@ int main(void) {
     log_stale(LOG + XLOG, 0); /* (no place in the order at all) */
     log_full("both full", LOG + XLOG, 0);
     log_full("the frame after", 4000, 1);
+    order_grows();
+    log_grows(LOG);
+    log_grows(LOG - 4);
+    log_grows(LOG + 900);
     log_two(100, 300);
     log_two(100, LOG + 300);
     log_two(LOG + 20, LOG + 300);
