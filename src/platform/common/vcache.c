@@ -7303,6 +7303,9 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
   s->nverts = nverts;
   s->faces = s->models = s->full = s->tests = s->pins = 0;
   s->pin = g_vc_hand_pins;
+  s->first = *first, s->mverts = nverts;
+  s->npin = s->twins = s->crowded = 0;
+  s->twin = g_vc_handover >= 2;
 #ifdef VH_TEST
   s_hand_gen = s_rec[VC_LOGIC].gen;
 #endif
@@ -7310,6 +7313,8 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
 }
 
 static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
+  if (s->npin)
+    psx_vc_hand_twins(s);
   s->r[s->nr - 1].hi = (uint32_t)((uintptr_t)to - s->base);
   st->draws++;
   st->verts += s->nverts;
@@ -7318,6 +7323,8 @@ static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
   st->full += s->full;
   st->tests += s->tests;
   st->pins += s->pins;
+  st->twins += s->twins;
+  st->crowded += s->crowded;
 }
 
 VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
@@ -7444,9 +7451,10 @@ static void hand_lines(int window) {
     }
     if (s.draws | s.full | s.walked | s.lost | s.stale)
       PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
-               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376)",
+               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376), "
+               "%u vertices pinned as another's twin, %u models too large for that (#382)",
                k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
-               s.lost, s.stale, s.models, s.tests, s.pins);
+               s.lost, s.stale, s.models, s.tests, s.pins, s.twins, s.crowded);
   }
 }
 

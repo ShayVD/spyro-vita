@@ -412,7 +412,8 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
  * model, and the lit mobys (handover=4, #380), each with the projection of its
  * own (a HUD model's screen offset); Spyro's shadow and the dragon ring are
  * whole ones. */
-enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2 };
+enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2,
+       VC_HAND_MODEL = 256 };
 #define VC_HAND_MAGIC 0x37505950u
 #define VC_HAND_AT(lo) ((lo) / 4 ^ 0x5AA5A5u) /* the second word, for a draw at byte lo */
 typedef struct VcHand {
@@ -424,6 +425,18 @@ typedef struct VcHand {
   uint32_t full;                  /* ... and those without room */
   uint32_t tests, pins;           /* psx_vc_hand_pin's: triangles with no area, those pinned */
   int pin;                        /* g_vc_hand_pins */
+  /* #382: the twins of the pinned (psx_vc_hand_twins), from handover=2 on:
+   * the model being written (or the whole draw), its first entry and its
+   * vertices; the pixels these are drawn at; those pinned, each at its own
+   * place from before */
+  int twin;
+  uint32_t first, mverts, npin;
+  uint32_t twins, crowded; /* the draw's: those pinned as another's twin; models with no room for all their vertices */
+  uint32_t key[VC_HAND_MODEL];
+  struct {
+    uint32_t key;
+    VCacheVert at;
+  } was[VC_HAND_MODEL];
   float ox, oy, h; /* its projection (psx_vc_hand_proj) */
   struct {
     uint32_t lo, hi; /* a draw's words in the pool, as byte offsets */
@@ -440,6 +453,7 @@ typedef struct {
   uint32_t stale; /* ... or whose set was written over; both looked up in the table */
   uint32_t models; /* the renderer's (#376): the models of the draws of many (in full: those without room) */
   uint32_t tests, pins; /* triangles dropped with no area, those pinned */
+  uint32_t twins, crowded; /* (#382) vertices pinned as another's twin; models too large to find them all */
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
 extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too, 3 the
@@ -516,6 +530,8 @@ static inline int psx_vc_hand_vert(VcHand *s, uint32_t at, long long mx, long lo
   const float z = (float)(int32_t)(mz >> 12) + (float)(int32_t)(mz & 0xFFF) * (1.0f / 4096);
   if (xyz)
     xyz[0] = x, xyz[1] = y, xyz[2] = z;
+  if (at - s->first < VC_HAND_MODEL)
+    s->key[at - s->first] = sxy;
   return psx_vc_hand_place(s, &s->v[at], x, y, sz3 && !(flag & VC_HAND_LOST) ? z : 0, sxy,
                            (flag & VC_HAND_SAT) != 0);
 }
@@ -560,14 +576,64 @@ static inline uint32_t psx_vc_hand_cut(VcHand *s, const float *a, const float *b
   return at;
 }
 
+/* #382: a model can have the same vertex twice: a face dropped with no area
+ * names the one, the face beside it the other. With only the named one pinned
+ * they part, and a slit opens between the two faces (the ring of the home
+ * worlds' balloon). So at the model's end each vertex on the same pixel, at
+ * exactly the same place and depth as a pinned one was, is pinned too. The
+ * pixel is compared as well: an entry holds its place counted from its pixel,
+ * so different points of two pixels can look the same.
+ * The pinned are found by their pixel (a small hash), and a model with none
+ * costs nothing. Past VC_HAND_MODEL vertices (no model of the game's has
+ * more) a twin isn't found, and the model is counted. */
+static __attribute__((noinline, unused)) void psx_vc_hand_twins(VcHand *s) {
+  const uint32_t n = s->mverts < VC_HAND_MODEL ? s->mverts : VC_HAND_MODEL;
+  uint16_t head[64] = {0}, next[VC_HAND_MODEL];
+  uint32_t i, j;
+  if (s->mverts > n)
+    s->crowded++;
+  for (i = 0; i < s->npin; i++) {
+    uint16_t *const h = &head[(s->was[i].key * 0x9E3779B1u) >> 26];
+    next[i] = *h, *h = (uint16_t)(i + 1);
+  }
+  for (i = 0; i < n; i++) {
+    VCacheVert *const v = &s->v[s->first + i];
+    if (v->dx == 0 && v->dy == 0)
+      continue; /* there already */
+    for (j = head[(s->key[i] * 0x9E3779B1u) >> 26]; j; j = next[j - 1]) {
+      const VCacheVert *const w = &s->was[j - 1].at;
+      if ((s->was[j - 1].key == s->key[i] || VC_HAND_MUTANT(34)) &&
+          ((v->dx == w->dx && v->dy == w->dy && v->w == w->w) || VC_HAND_MUTANT(35))) {
+        v->dx = v->dy = 0;
+        s->twins++;
+        break;
+      }
+    }
+  }
+  s->npin = 0;
+}
+/* ... a vertex pinned at its pixel key: noted for its twins, unless it is
+ * there already (so once: there is room for every vertex of a model) */
+static inline void psx_vc_hand_pinned(VcHand *s, VCacheVert *v, uint32_t key) {
+  if (s->twin && !(v->dx == 0 && v->dy == 0) && s->npin < VC_HAND_MODEL && !VC_HAND_MUTANT(33)) {
+    s->was[s->npin].key = key;
+    s->was[s->npin++].at = *v;
+  }
+  v->dx = v->dy = 0;
+}
+
 /* #376: a model of a draw of many begins: nverts entries from *first on, and
  * room for `more` appended and for the pool words it may need from wp on,
  * names included. 0: no room; it is recorded in the table. */
 static inline int psx_vc_hand_model(VcHand *s, const uint32_t *wp, uint32_t nverts, uint32_t more, size_t words,
                                     uint32_t *first) {
+  if (s->npin && !VC_HAND_MUTANT(36))
+    psx_vc_hand_twins(s); /* the model before */
+  s->npin = 0;
   if (nverts + more > VC_HAND_VERTS - s->n || (uintptr_t)wp - s->base + words * 4 > s->bytes)
     return 0;
-  *first = s->n;
+  *first = s->first = s->n;
+  s->mverts = nverts;
   s->n += nverts;
   s->nverts += nverts;
   s->models++;
@@ -641,9 +707,10 @@ static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c
   if (VC_HAND_MUTANT(12))
     return;
   s->pins++;
-  p->dx = p->dy = q->dx = q->dy = 0;
+  psx_vc_hand_pinned(s, p, at);
+  psx_vc_hand_pinned(s, q, line ? xb : at);
   if (line || last == at)
-    r->dx = r->dy = 0;
+    psx_vc_hand_pinned(s, r, last);
 }
 
 /* #380: a quad (entries id under pixels xy, in the primitive's order) that the
