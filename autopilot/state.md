@@ -51,6 +51,20 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/vcache/"
       ],
       "started_at": "2026-12-25T09:15+0100"
+    },
+    {
+      "issue": 388,
+      "attempt": 1,
+      "agent": "a35e11f4004d5547e",
+      "branch": "feat/388-terrain-check-1-reads-past-vitagl-s",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-388",
+      "files": [
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/common/psx_terrain.h",
+        "tests/terrain/",
+        "docs/terrain-gpu.md"
+      ],
+      "started_at": "2026-12-25T10:30:19+01:00"
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1122,3 +1136,11 @@ continue.
 - 2026-12-25T10:03+0100 #378's and #382's 2x results aren't touched by #383's measuring fault: no pixel test in their stream code (ed382.py, ed382f.py, ed382g.py, diag2.py, read by main and the worker), and #382's 2x totals over 35 levels are 36,396,322 shared edges in game frames against 36,435,250 in-between (edges-table-2x.txt).
 - 2026-12-25T10:24+0100 OWNER: "vita is free, run hw runs on it. clean up old wroktrees and files to clear space. and continue loop". Hardware: runs/vita/hw-1225/session.sh runs #367, #359, #382, #368, #360 in that order (log session.log), the installed eboot saved first and put back last. Clean-up: also settles #378's refused clean-up.
 - 2026-12-25T10:27+0100 Clean-up done: 23 to 64 GB free (runtime/autopilot/tmp/cleanup-1225.log; the old worktrees' logs are in runs/old-worktrees-1225/). Kept: worktree same-answers (2 commits not in develop, an untracked doc). #367's Vita test couldn't start: SPYT00367 must be installed once with VitaShell. #378's gate started on the owner's words.
+- 2026-12-25T10:30+0100 #359's c1 on the Vita: far land exact in all 4 checks (0 differ); near land only partly checked, the check itself reads past vitaGL's 49,152 index list over 16,384 vertices (filed #388, worker started; run it again on the Vita as hw-vh388c1 at the end of today's session).
+- 2026-12-25T10:50+0100 #383 at 2x redone with a guard (worker's table; main viewed 22-9344-2x, S-13200-2x-zoom, left-52-8330): 179 pictures over the count today, 6 with the 24 px limit (2f27e7b9), none of the 6 seen; plain at a glance in level 22 only. #359 pictures on the Vita, Stone Hill (main compared 31 pairs, viewed 5): no holes, no stray triangles; clearly different pixels at most 1.3%; W clamp on and off 0.00% apart in all 31.
+- 2026-12-25T10:56+0100 #359 pictures on the Vita, Twilight Harbor (main viewed 6 of the pairs): GPU land is right; at 7800 and 9000 it's better than today (today: two holes in the floor at the camera and smeared texels; view/hw-twilight-old-gpu.png).
+- 2026-12-25T11:30+0100 #359 on the Vita, times (2 runs a side, spread at most 0.04 ms): Metalhead game -4.96, walk -4.08, GPU -2.04 ms (worst window 6.03 to 3.95); Artisans 60 Hz game -2.71, walk -2.68, GPU -1.73 (8.40 to 6.69), 0 late in both modes; CDRAM -5.1 to -5.5 MB. Toasty running. Go lines met in Artisans; Toasty decides.
+- 2026-12-25T11:32+0100 #383 confirmed at 4x (270 to 6), comment commit 33766f9c; the fix adds 10 slightly wrong triangles in 3 pictures (hardly visible). Filed https://github.com/ShayVD/spyro-vita/issues/389 (moved corner takes another vertex's depth, there today); example added to #386. Before building #384, #386 or that one: do they still show with terrain_gpu=1 or handover=4?
+- 2026-12-25T11:44+0100 #384's three pictures (52 vb 23611, 51 vb 22977, 62 vb 8855) are clean with handover=4 and with probe 128 (viewed by main); #389's 62 vb 8856 isn't. #383's fix does act with handover=4, only in level 62 at 4x (243 full of 3,339, 214 changed, none visible). Vita: another project's run (CRSH00001) got the lock at 11:28 between t1 and t2; ours waits its turn (HW_LOCK_WAIT 3 h), kh1 queued too.
+- 2026-12-25T11:58+0100 #384 is plain in moving play (384-play-h4.png viewed by main; 285 of ~3,150 pictures in 51 at 4x, 47 in 62 at 2x; none with handover=4): now p2. HOLD #378's MERGE, whatever its gate says, until #383's worker answers whether develop has the same holes without #378/#379.
+- 2026-12-25T12:08+0100 #378's GATE STOPPED BY MAIN (12:08; log gate-378-stopped.log): with handover=0 the stack #378/#379/#382 makes holes develop doesn't have (384-develop.png viewed by main; 51 at 4x 174 to 285 pictures, 62 at 2x 6 to 47). NOT TO BE MERGED until reworked; #382 and #383 stand on it and wait too. #383's worker splits the change, gives the mechanism and proposes a rule (nowhere worse than develop, 35 levels, 2x and 4x, every picture). Every 'today' of #383/#384/#389 was measured on the stack, not on develop: being checked.
