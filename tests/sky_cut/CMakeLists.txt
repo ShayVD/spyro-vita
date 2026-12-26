@@ -1,0 +1,63 @@
+# A portal's sky, its corners at their own places (#381, src/platform/common/
+# psx_sky_cut.h, sky_cut.c). Part A: the lists the clipper keeps them in; nothing
+# in the game reads them yet.
+#  - sky_cut: the rules alone: one place for a corner whichever triangle asks, the
+#    8 pixels, a side parallel to the line, a corner on it, the clipper's six
+#    cases, a full list, two portals in a draw, a draw with none, and the lists
+#    under the game's two threads.
+#  - sky_cut_env: the clipper itself (func_8004F4BC and func_80050240,
+#    src/game/sky_clip_hand.c) over a sky the test makes: with 1 what it leaves in
+#    memory and hands to the vertex table is as with 0; every side of every
+#    polygon lies on the outline or has its neighbour's, to the last bit; and each
+#    corner's depth is the sky's there.
+#  - their mutants: one deliberate error each (sky_cut.c MUTANT; test_sky_cut.c
+#    says which), which they must catch.
+# sky_cut.c is compiled here again with SKY_CUT_TEST, which holds the mutants;
+# every other build has none of it.
+set(SKY_CUT_C "${CMAKE_SOURCE_DIR}/src/platform/common/sky_cut.c")
+add_executable(test_sky_cut test_sky_cut.c "${SKY_CUT_C}")
+target_include_directories(test_sky_cut PRIVATE "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_sky_cut PRIVATE SKY_CUT_TEST=1)
+target_compile_options(test_sky_cut PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_sky_cut PRIVATE -m32 -no-pie)
+target_link_libraries(test_sky_cut PRIVATE m pthread)
+add_test(NAME sky_cut COMMAND test_sky_cut)
+foreach(m 1 2 3 4 5 6 7 8 10 11 12 13 14 15 16)
+  add_test(NAME sky_cut_mutant${m} COMMAND test_sky_cut -m ${m})
+endforeach()
+set(SC_END ".*sky cut: [0-9]+ checks, [1-9]")
+spyro_mutant_test(sky_cut_mutant1 "sky cut FAIL: shared: [1-9][0-9]* of 200000 cuts at another place${SC_END}")
+spyro_mutant_test(sky_cut_mutant2 "sky cut FAIL: shared: [1-9][0-9]* of 200000 cuts at another place${SC_END}")
+spyro_mutant_test(sky_cut_mutant3 "sky cut FAIL: one vertex, one place: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant4 "sky cut FAIL: 8 pixels: 8.5 from the clipper's corner.*${SC_END}")
+spyro_mutant_test(sky_cut_mutant5 "sky cut FAIL: past the end: a crossing the side doesn't reach.*${SC_END}")
+spyro_mutant_test(sky_cut_mutant6 "sky cut FAIL: parallel: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant7 "sky cut FAIL: on the line: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant8 "sky cut FAIL: full: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant10 "sky cut FAIL: two portals: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant11 "sky cut FAIL: no portal: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant12 "sky cut FAIL: threads: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant13 "sky cut FAIL: split: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant14 "sky cut FAIL: written over: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant15 "sky cut FAIL: drawn twice: .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant16 "sky cut FAIL: 8 pixels: the crossing's depth .*${SC_END}")
+
+if(NOT TARGET spyro_platform_linux32)
+  return()
+endif()
+# As tests/terrain's test_terrain_env: the game's libraries, which refer to each other
+add_executable(test_sky_cut_env test_sky_cut_env.c "${SKY_CUT_C}")
+target_include_directories(test_sky_cut_env PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_sky_cut_env PRIVATE SKY_CUT_TEST=1)
+target_link_libraries(test_sky_cut_env PRIVATE -Wl,--start-group spyro_game
+  spyro_platform_linux32 spyro_platform_common -Wl,--end-group m pthread)
+target_compile_options(test_sky_cut_env PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_sky_cut_env PRIVATE -m32 -no-pie)
+add_test(NAME sky_cut_env COMMAND test_sky_cut_env)
+foreach(m 3 13 16)
+  add_test(NAME sky_cut_env_mutant${m} COMMAND test_sky_cut_env -m ${m})
+endforeach()
+spyro_mutant_test(sky_cut_env_mutant3 "sky cut env FAIL: [1-9][0-9]* sides without a neighbour.*sky cut env: FAILED")
+spyro_mutant_test(sky_cut_env_mutant13 "sky cut env FAIL: [1-9][0-9]* polygons left out.*sky cut env: FAILED")
+spyro_mutant_test(sky_cut_env_mutant16 "sky cut env FAIL: [1-9][0-9]* corners at another depth.*sky cut env: FAILED")
