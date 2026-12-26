@@ -3,13 +3,15 @@
 # in the game reads them yet.
 #  - sky_cut: the rules alone: one place for a corner whichever triangle asks, the
 #    8 pixels, a side parallel to the line, a corner on it, the clipper's six
-#    cases, a full list, two portals in a draw, a draw with none, and the lists
-#    under the game's two threads.
+#    cases, a side nearly along the line from both of its triangles, a full list,
+#    two portals in a draw, a draw with none, and the lists under the game's two
+#    threads.
 #  - sky_cut_env: the clipper itself (func_8004F4BC and func_80050240,
 #    src/game/sky_clip_hand.c) over a sky the test makes: with 1 what it leaves in
 #    memory and hands to the vertex table is as with 0; every side of every
-#    polygon lies on the outline or has its neighbour's, to the last bit; and each
-#    corner's depth is the sky's there.
+#    polygon lies on the outline or has its neighbour's, to the last bit (at most
+#    2 pixels inside it, in a draw with a corner on the clipper's own pixel); every
+#    cut starts inside the line; and each corner's depth is the sky's there.
 #  - their mutants: one deliberate error each (sky_cut.c MUTANT; test_sky_cut.c
 #    says which), which they must catch.
 # sky_cut.c is compiled here again with SKY_CUT_TEST, which holds the mutants;
@@ -22,7 +24,7 @@ target_compile_options(test_sky_cut PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_sky_cut PRIVATE -m32 -no-pie)
 target_link_libraries(test_sky_cut PRIVATE m pthread)
 add_test(NAME sky_cut COMMAND test_sky_cut)
-foreach(m 1 2 3 4 5 6 7 8 10 11 12 13 14 15 16)
+foreach(m 1 2 3 4 5 6 7 8 10 11 12 13 14 15 16 17 18 19)
   add_test(NAME sky_cut_mutant${m} COMMAND test_sky_cut -m ${m})
 endforeach()
 set(SC_END ".*sky cut: [0-9]+ checks, [1-9]")
@@ -41,6 +43,9 @@ spyro_mutant_test(sky_cut_mutant13 "sky cut FAIL: split: .*${SC_END}")
 spyro_mutant_test(sky_cut_mutant14 "sky cut FAIL: written over: .*${SC_END}")
 spyro_mutant_test(sky_cut_mutant15 "sky cut FAIL: drawn twice: .*${SC_END}")
 spyro_mutant_test(sky_cut_mutant16 "sky cut FAIL: 8 pixels: the crossing's depth .*${SC_END}")
+spyro_mutant_test(sky_cut_mutant17 "sky cut FAIL: neighbours: [1-9][0-9]* of [0-9]+ not on the clipper's pixel${SC_END}")
+spyro_mutant_test(sky_cut_mutant18 "sky cut FAIL: the limit: 0 of 2 crossings just 8 pixels away taken${SC_END}")
+spyro_mutant_test(sky_cut_mutant19 "sky cut FAIL: neighbours: [1-9][0-9]* of [0-9]+ corners on the clipper's pixel at another place${SC_END}")
 
 if(NOT TARGET spyro_platform_linux32)
   return()
@@ -55,9 +60,11 @@ target_link_libraries(test_sky_cut_env PRIVATE -Wl,--start-group spyro_game
 target_compile_options(test_sky_cut_env PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_sky_cut_env PRIVATE -m32 -no-pie)
 add_test(NAME sky_cut_env COMMAND test_sky_cut_env)
-foreach(m 3 13 16)
+foreach(m 3 13 16 17 19)
   add_test(NAME sky_cut_env_mutant${m} COMMAND test_sky_cut_env -m ${m})
 endforeach()
 spyro_mutant_test(sky_cut_env_mutant3 "sky cut env FAIL: [1-9][0-9]* sides without a neighbour.*sky cut env: FAILED")
 spyro_mutant_test(sky_cut_env_mutant13 "sky cut env FAIL: [1-9][0-9]* polygons left out.*sky cut env: FAILED")
 spyro_mutant_test(sky_cut_env_mutant16 "sky cut env FAIL: [1-9][0-9]* corners at another depth.*sky cut env: FAILED")
+spyro_mutant_test(sky_cut_env_mutant17 "sky cut env FAIL: [1-9][0-9]* of [0-9]+ sides over 2 pixels inside.*sky cut env: FAILED")
+spyro_mutant_test(sky_cut_env_mutant19 "sky cut env FAIL: [1-9][0-9]* of [0-9]+ sides over 2 pixels inside.*sky cut env: FAILED")

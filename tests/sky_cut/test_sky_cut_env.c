@@ -8,11 +8,18 @@
  *   all kept             every polygon drawn is in the list, by its address
  *   no open side         a side of a polygon lies on the outline, or another
  *                        polygon has the same two corners, to the last bit. (A
- *                        corner at the clipper's own fraction needn't be on the
- *                        outline: draws with one are counted apart)
- *   depth                a corner's is the net's at its place
+ *                        corner on the clipper's own pixel is by the outline, not
+ *                        on it. Draws with one are counted apart: no side is over
+ *                        2 pixels inside, a notch the portal's frame wouldn't
+ *                        cover; outside, 3, where the pixel is rounded away from
+ *                        two of the outline's lines)
+ *   from the inside      every cut starts at the corner inside the line, so a
+ *                        side's two triangles have the same pixel for it
+ *   depth                a corner's is the net's at its place, in draws where
+ *                        every corner has its own
  *
  *   test_sky_cut_env [-m MUTANT] */
+#include "clip.h"
 #include "mips2c_rt.h"
 #include "native_draw.h"
 #include "psx_arena.h"
@@ -173,18 +180,19 @@ static void outline(Outline *o, int cx, int cy, int rx, int ry) {
   W(D_8007AA00, 0) = (u32)lo[1] << 16, W(D_8007AA00, 4) = (u32)hi[1] << 16;
   W(D_8007AA00, 8) = (u32)hi[0] << 16, W(D_8007AA00, 12) = (u32)lo[0] << 16;
 }
-/* how far both points are from one line of the outline */
-static double off_outline(const Outline *o, const double *a, const double *b) {
+/* how far a side a-b is from the outline's nearest line: the end that is further from it; *in, *out: how far inside and
+ * outside that line the two are */
+static double off_outline(const Outline *o, const double *a, const double *b, double *in, double *out) {
   double best = 1e9;
   int i;
   for (i = 0; i < o->n; i++) {
     const int j = (i + 1) % o->n;
     const double x0 = o->x[i] + .5, y0 = o->y[i] + .5, nx = o->y[i] - o->y[j], ny = o->x[j] - o->x[i];
     const double len = sqrt(nx * nx + ny * ny);
-    const double da = fabs(nx * (a[0] - x0) + ny * (a[1] - y0)) / len, db = fabs(nx * (b[0] - x0) + ny * (b[1] - y0)) / len;
-    const double d = da > db ? da : db;
+    const double da = (nx * (a[0] - x0) + ny * (a[1] - y0)) / len, db = (nx * (b[0] - x0) + ny * (b[1] - y0)) / len;
+    const double hi = da > db ? da : db, lo = da > db ? db : da, d = hi > -lo ? hi : -lo;
     if (d < best)
-      best = d;
+      best = d, *in = hi > 0 ? hi : 0, *out = lo < 0 ? -lo : 0;
   }
   return best;
 }
@@ -208,8 +216,9 @@ typedef struct {
 } Portal;
 
 static unsigned s_polys, s_left, s_lost, s_open, s_sides, s_edge, s_depth, s_far, s_draws, s_changed, s_most;
-static unsigned s_own_edge, s_own_off; /* in draws with a corner at the clipper's own fraction */
-static double s_worst_edge, s_worst_own, s_worst_depth;
+static unsigned s_own_edge, s_notch; /* in draws with a corner on the clipper's own pixel */
+static unsigned s_cuts, s_outside, s_model;
+static double s_worst_edge, s_worst_in, s_worst_out, s_worst_depth, s_worst_own_depth;
 
 /* memory as a draw left it */
 static uint8_t s_mem[2][PRIMS + OT + WORK];
@@ -306,9 +315,10 @@ static void check(const Portal *p, uint32_t id, int own) {
         double room;
         const double iw = net(x, y, &room), err = fabs(iw * c[0].v.w - 1);
         /* (its place is cut to 1/256 pixel, and depth moves by some 2% a pixel at most) */
-        s_depth += !(err < 2e-3);
-        if (err > s_worst_depth)
-          s_worst_depth = err;
+        double *const worst = own ? &s_worst_own_depth : &s_worst_depth;
+        s_depth += !own && !(err < 2e-3);
+        if (err > *worst)
+          *worst = err;
         s_far += fabsf(c[0].v.dx) > 3 || fabsf(c[0].v.dy) > 3;
       }
       if (!memcmp(&c[0], &c[1], sizeof c[0]))
@@ -326,15 +336,34 @@ static void check(const Portal *p, uint32_t id, int own) {
       const Corner *const c = &s_side[i].a;
       const double a[2] = {(short)c[0].key + .5 + c[0].v.dx, (short)(c[0].key >> 16) + .5 + c[0].v.dy};
       const double b[2] = {(short)c[1].key + .5 + c[1].v.dx, (short)(c[1].key >> 16) + .5 + c[1].v.dy};
-      const double d = off_outline(&p->o, a, b);
-      double *const worst = own ? &s_worst_own : &s_worst_edge;
-      if (d > *worst)
-        *worst = d;
-      if (own)
-        s_own_edge++, s_own_off += d > 2;
-      else
-        s_edge++, s_open += d > 1. / 128; /* (its place is cut to 1/256 pixel each way) */
+      double in = 0, past = 0;
+      const double d = off_outline(&p->o, a, b, &in, &past);
+      if (own) {
+        s_own_edge++;
+        s_notch += in > 2;
+        s_worst_in = in > s_worst_in ? in : s_worst_in;
+        s_worst_out = past > s_worst_out ? past : s_worst_out;
+      } else {
+        s_edge++;
+        s_open += d > 1. / 128; /* (its place is cut to 1/256 pixel each way) */
+        s_worst_edge = d > s_worst_edge ? d : s_worst_edge;
+      }
     }
+  }
+}
+
+/* the cuts a draw handed to the vertex table (CutSide's PSX_VC_DERIVE): each from the corner inside the line to one that
+ * isn't, and as clip.h has them */
+static void cuts(void) {
+  uint32_t i;
+  for (i = 0; i + 6 <= s_nhands[1]; i += 6) {
+    const uint32_t *const w = &s_hands[1][i];
+    int t;
+    if (!VCD_HAS_T(w[0]))
+      continue; /* not a sky side's cut */
+    s_cuts++;
+    s_outside += !sky_cut_test_inner(w[2], w[4], w[5]) || sky_cut_test_inner(w[3], w[4], w[5]);
+    s_model += sky_cut_test_clip(w[2], w[3], w[4], w[5], &t) != w[1] || t != VCD_T_OF(w[0]);
   }
 }
 
@@ -350,7 +379,7 @@ int main(int argc, char **argv) {
   cut = g_sky_cut;
   if (!cut)
     return printf("sky cut env FAIL: no context\n"), 1;
-  for (i = 0; i < (g_sky_cut_mutant ? 40 : 400); i++) {
+  for (i = 0; i < (g_sky_cut_mutant && g_sky_cut_mutant < 17 ? 40 : 400); i++) { /* (17 and 19 show in few draws) */
     const int n = 1 + (i & 1);
     const unsigned own = cut->made.own_t;
     Portal p[2];
@@ -371,6 +400,7 @@ int main(int argc, char **argv) {
       s_most = s_nhand;
     for (k = 0; k < n; k++)
       check(&p[k], g_nd.id, cut->made.own_t != own);
+    cuts();
     s_draws++;
     nd_list_linked();
   }
@@ -378,9 +408,10 @@ int main(int argc, char **argv) {
   psx_sky_cut_line(cut, line, sizeof line);
   puts(line);
   printf("%u draws, %u polygons, %u sides, %u of them on the outline, at most %.4f pixels off it; in draws with a corner "
-         "at the clipper's own fraction %u, at most %.4f, %u of them over 2; depths at most %.6f apart; %u corners more "
-         "than 3 pixels from their pixel\n",
-         s_draws, s_polys, s_sides, s_edge, s_worst_edge, s_own_edge, s_worst_own, s_own_off, s_worst_depth, s_far);
+         "on the clipper's own pixel %u, at most %.4f inside and %.4f outside; depths at most %.6f apart, %.6f in those draws; %u "
+         "corners more than 3 pixels from their pixel; %u cuts\n",
+         s_draws, s_polys, s_sides, s_edge, s_worst_edge, s_own_edge, s_worst_in, s_worst_out, s_worst_depth,
+         s_worst_own_depth, s_far, s_cuts);
 #define CHECK(ok, ...)                                                         \
   do {                                                                         \
     if (!(ok)) {                                                               \
@@ -397,7 +428,12 @@ int main(int argc, char **argv) {
   CHECK(!s_lost, "%u polygons not in the list", s_lost);
   CHECK(s_edge > (g_sky_cut_mutant ? 100u : 5000u), "only %u sides on the outline", s_edge);
   CHECK(!s_open, "%u sides without a neighbour or the outline", s_open);
-  CHECK(s_own_off * 200 <= s_own_edge, "%u of %u sides over 2 pixels off the outline", s_own_off, s_own_edge);
+  CHECK(!s_notch, "%u of %u sides over 2 pixels inside the outline, in draws with a corner on the clipper's pixel", s_notch,
+        s_own_edge);
+  CHECK(s_worst_out < 3, "a side %.4f pixels outside the outline", s_worst_out);
+  CHECK(s_cuts == cut->made.cuts && !s_outside, "%u of %u cuts (%u kept) don't start inside the line", s_outside, s_cuts,
+        cut->made.cuts);
+  CHECK(!s_model, "%u of %u cuts aren't as clip.h has them", s_model, s_cuts);
   CHECK(!s_depth, "%u corners at another depth than the sky's there", s_depth);
   printf("sky cut env: %s\n", bad ? "FAILED" : "ok");
   return bad;
