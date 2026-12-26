@@ -1,7 +1,7 @@
 /* The wobble fix's answers, picture by picture (#378): three runs of one walk (a
  * VC_CHECK build's VC_CHECK_OUT streams, vcache.c ck_poly): BASE, NEW and STRICT,
  * the reference with room for every key. tools/vcache_check.sh runs it, and says what
- * its two measures and their limits are for.
+ * its three measures and their limits are for.
  *
  * usage: vcache_check BASE NEW STRICT LEVEL [LIST]; exit 1 with a worse picture, 2 with
  * streams that don't match or none of LEVEL's pictures. */
@@ -12,6 +12,8 @@
 
 #define WRONG_PX 4.0   /* a polygon, or a pixel, this far (of 960x544) from the reference */
 #define WORSE_PX 100.0 /* a picture with more of it than this is worse, or wrong */
+#define TORN_PX 1.0    /* two polygons draw their common edge this far apart: it is torn */
+#define EDGE_POLYS 8   /* (polygons on one edge that are compared: more lie on each other) */
 #define W 960
 #define H 544
 #define SX (W / 512.0)
@@ -121,13 +123,104 @@ static long pixels(const Pic *g, const Pic *r, double *most) {
   return n;
 }
 
-static long s_pictures, s_worse[2], s_better[2], s_bad[2][2]; /* [0] the pixels, [1] the polygons */
+/* a polygon's side by its corners' pixels (the smaller first): what its neighbour has too */
+typedef struct { unsigned k0, k1; int i, a, b; } Side;
+static int side_cmp(const void *a, const void *b) {
+  const Side *const p = a, *const q = b;
+  if (p->k0 != q->k0)
+    return p->k0 < q->k0 ? -1 : 1;
+  if (p->k1 != q->k1)
+    return p->k1 < q->k1 ? -1 : 1;
+  return p->i - q->i;
+}
+/* where p draws the point u of its side s (0 to 1, along the edge in the world) */
+static void point(const Poly *p, const Side *s, double u, double at[2]) {
+  const Corner *const a = &p->c[s->a], *const b = &p->c[s->b];
+  const int persp = p->h.persp && a->w > 0 && b->w > 0;
+  const double wa = persp ? a->w : 1, wb = persp ? b->w : 1;
+  const double t = u * wb / ((1 - u) * wa + u * wb);
+  at[0] = (a->x + t * (b->x - a->x)) * SX, at[1] = (a->y + t * (b->y - a->y)) * SY;
+}
+/* how far apart two polygons draw their common edge: *ends its corners (a gap one can
+ * look through), and the return value any of its points (its texture and colours too) */
+static double apart(const Pic *g, const Side *s, const Side *o, double *ends) {
+  double most = 0, p[2], q[2], d;
+  int u;
+  *ends = 0;
+  for (u = 0; u <= 8; u++) {
+    point(&g->p[s->i], s, u / 8.0, p), point(&g->p[o->i], o, u / 8.0, q);
+    d = hypot(p[0] - q[0], p[1] - q[1]);
+    most = d > most ? d : most;
+    if ((u == 0 || u == 8) && d > *ends)
+      *ends = d;
+  }
+  return most;
+}
+enum { TORN, SLID, KINDS }; /* the edge's ends are apart; only its texture and colours */
+typedef struct { long torn[KINDS], ref[KINDS], healed[KINDS]; double most[KINDS]; int x, y; } Edges; /* ref: torn newly, and in the reference too */
+/* the edges newly torn in the picture g[1]: whole in g[0], the base's. Only those on the screen */
+static void edges(const Pic *g, Edges *e) {
+  static __thread Side *s;
+  static __thread int cap;
+  int n = 0, i, j, k, m;
+  memset(e, 0, sizeof *e);
+  if (cap < g[2].n * 4 && !(s = realloc(s, sizeof *s * (size_t)(cap = g[2].n * 8))))
+    exit(2);
+  for (i = 0; i < g[2].n; i++) {
+    const Poly *const p = &g[2].p[i];
+    for (k = 0; k < p->h.n; k++) {
+      const int b = (k + 1) % p->h.n;
+      const Corner *const c = &p->c[k], *const d = &p->c[b];
+      const unsigned kc = (unsigned)(c->kx + 32768) << 16 | (unsigned)(c->ky + 32768), kd = (unsigned)(d->kx + 32768) << 16 | (unsigned)(d->ky + 32768);
+      if (kc == kd || fmax(c->x, d->x) < 0 || fmax(c->y, d->y) < 0 || fmin(c->x, d->x) > 512 || fmin(c->y, d->y) > 240)
+        continue;
+      s[n].k0 = kc < kd ? kc : kd, s[n].k1 = kc < kd ? kd : kc, s[n].i = i;
+      s[n].a = kc < kd ? k : b, s[n++].b = kc < kd ? b : k;
+    }
+  }
+  qsort(s, (size_t)n, sizeof *s, side_cmp);
+  for (i = 0; i < n; i = m) {
+    int is[KINDS] = {0, 0}, own[KINDS] = {0, 0}, heal[KINDS] = {0, 0}; /* own: whole in the reference */
+    for (m = i + 1; m < n && s[m].k0 == s[i].k0 && s[m].k1 == s[i].k1; m++)
+      ;
+    for (j = i; j < m && j < i + EDGE_POLYS; j++)
+      for (k = j + 1; k < m && k < i + EDGE_POLYS; k++) {
+        double end[3], any[3];
+        int v, t;
+        if (s[j].i == s[k].i)
+          continue;
+        for (v = 0; v < 3; v++)
+          any[v] = apart(&g[v], &s[j], &s[k], &end[v]);
+        for (t = 0; t < KINDS; t++) {
+          const double *const d = t == TORN ? end : any;
+          if (t == SLID && (end[0] >= TORN_PX || end[1] >= TORN_PX))
+            continue;
+          if (d[0] < TORN_PX && d[1] >= TORN_PX) {
+            is[t] = 1, own[t] |= d[2] < TORN_PX;
+            if (d[1] > e->most[t]) {
+              e->most[t] = d[1];
+              if (t == TORN || !e->most[TORN])
+                e->x = (int)(s[i].k0 >> 16) - 32768, e->y = (int)(s[i].k0 & 65535) - 32768;
+            }
+          }
+          heal[t] |= d[0] >= TORN_PX && d[1] < TORN_PX;
+        }
+      }
+    for (k = 0; k < KINDS; k++)
+      e->torn[k] += is[k], e->ref[k] += is[k] && !own[k], e->healed[k] += heal[k];
+  }
+}
+
+static long s_pictures, s_worse[3], s_better[3], s_bad[2][2]; /* [0] the pixels, [1] the polygons, [2] the edges */
+static long s_torn[KINDS][4]; /* the edges newly torn, those torn in the reference too, the pictures with one, the healed */
+static double s_most[KINDS];
 static int s_keys;
 /* a picture ends: g the base's, the new one's and the reference's polygons */
 static void picture(const Pic *g, int vb, int keys, FILE *list) {
   double far[2] = {0, 0}, more[2] = {0, 0}, wrong[2] = {0, 0}, seen[2] = {0, 0}, d[2], a;
   long px[2] = {0, 0};
-  int i, k, w[2], b[2];
+  int i, k, w[3], b[3];
+  Edges e;
   s_pictures++;
   s_keys = keys > s_keys ? keys : s_keys;
   for (i = 0; i < g[2].n; i++) {
@@ -148,11 +241,21 @@ static void picture(const Pic *g, int vb, int keys, FILE *list) {
   w[1] = more[1] > WORSE_PX, b[1] = more[0] > WORSE_PX;
   for (k = 0; k < 2; k++)
     s_worse[k] += w[k], s_better[k] += b[k], s_bad[0][k] += px[k] > WORSE_PX, s_bad[1][k] += wrong[k] > WORSE_PX;
-  if (list && (w[0] || w[1] || b[0] || b[1]))
+  edges(g, &e);
+  w[2] = e.torn[TORN] > e.ref[TORN], b[2] = !e.torn[TORN] && e.healed[TORN];
+  s_worse[2] += w[2], s_better[2] += b[2];
+  for (k = 0; k < KINDS; k++) {
+    s_torn[k][0] += e.torn[k], s_torn[k][1] += e.ref[k], s_torn[k][2] += e.torn[k] > 0, s_torn[k][3] += e.healed[k];
+    s_most[k] = fmax(s_most[k], e.most[k]);
+  }
+  if (list && (w[0] || w[1] || w[2] || b[0] || b[1] || b[2] || px[0] > WORSE_PX || px[1] > WORSE_PX || e.torn[SLID]))
     fprintf(list, "vblank %d: pixels %s, %ld wrong, was %ld, the farthest %.1f, was %.1f; polygons %s, %.0f px farther off, "
-                  "%.0f nearer, the farthest %.1f, was %.1f; %d keys with no entry\n",
+                  "%.0f nearer, the farthest %.1f, was %.1f; %d keys with no entry; edges %s, %ld newly torn "
+                  "(%ld in the reference too) by %.1f px at most, near %d,%d, %ld healed; %ld slid (%ld), by %.1f px\n",
             vb, w[0] ? "WORSE" : b[0] ? "better" : "same", px[1], px[0], seen[1], seen[0],
-            w[1] ? "WORSE" : b[1] ? "better" : "same", more[1], more[0], far[1], far[0], keys);
+            w[1] ? "WORSE" : b[1] ? "better" : "same", more[1], more[0], far[1], far[0], keys,
+            w[2] ? "WORSE" : b[2] ? "better" : "same", e.torn[TORN], e.ref[TORN], e.most[TORN], e.x, e.y, e.healed[TORN],
+            e.torn[SLID], e.ref[SLID], e.most[SLID]);
 }
 
 int main(int argc, char **argv) {
@@ -192,8 +295,10 @@ int main(int argc, char **argv) {
         keep(&g[i], &p[i]);
   }
   printf("%ld pictures; by pixels wrong %ld, was %ld, better %ld, worse %ld; by polygons wrong %ld, was %ld, better %ld, "
-         "worse %ld; at most %d keys with no entry\n",
+         "worse %ld; at most %d keys with no entry; edges newly torn %ld (%ld in the reference too) in %ld pictures, by %.1f px "
+         "at most, healed %ld, worse %ld; newly slid %ld (%ld) in %ld pictures, by %.1f px at most, healed %ld\n",
          s_pictures, s_bad[0][1], s_bad[0][0], s_better[0], s_worse[0], s_bad[1][1], s_bad[1][0], s_better[1], s_worse[1],
-         s_keys);
-  return !s_pictures ? 2 : s_worse[0] || s_worse[1];
+         s_keys, s_torn[TORN][0], s_torn[TORN][1], s_torn[TORN][2], s_most[TORN], s_torn[TORN][3], s_worse[2], s_torn[SLID][0],
+         s_torn[SLID][1], s_torn[SLID][2], s_most[SLID], s_torn[SLID][3]);
+  return !s_pictures ? 2 : s_worse[0] || s_worse[1] || s_worse[2];
 }
