@@ -6,8 +6,8 @@
  *     refill, sectors that move (terrain_gpu=1, #358: what the renderer gets,
  *     and that nothing it still reads is written over), near faces (#359:
  *     which, their pieces, their textures' places, and what happens without
- *     room for either), and malformed sectors, with a page that can't be read
- *     right after the data.
+ *     room for either), the parts terrain_check=1 draws in (#388), and
+ *     malformed sectors, with a page that can't be read right after the data.
  *   test_terrain levels WAD.WAD
  *     every level of the user's disc: the counts of section 2 of the design
  *     (docs/terrain-gpu.md) and the buffers' own rules. Exit 77 without the
@@ -1578,6 +1578,34 @@ static int levels(const char *path) {
   return 0;
 }
 
+/* terrain_check=1's draws (vita/terrain_gl.c check, #388): every vertex once
+ * and no draw longer than vitaGL's list of indices */
+static void check_check_parts(void) {
+  static const uint32_t n[] = {0, 1, 16383, 16384, 16385, 20137, 32768, 65536};
+  static uint8_t seen[65536 + 2];
+  unsigned i;
+  for (i = 0; i < sizeof n / sizeof *n; i++) {
+    uint32_t first = 0, count = 0, parts = 0, most = 0, past = 0, none = 0, twice = 0, j;
+    memset(seen, 0, sizeof seen);
+    while (parts < 100 && terrain_check_part(n[i], &first, &count)) {
+      parts++;
+      if (count > most)
+        most = count;
+      for (j = first; j < first + count; j++)
+        if (j < n[i])
+          twice += seen[j]++ != 0;
+        else
+          past++;
+    }
+    for (j = 0; j < n[i]; j++)
+      none += !seen[j];
+    CHECK(most * 3 <= 49152, "check's parts: %u vertices: a draw of %u, three times each", n[i], most);
+    CHECK(!none && !twice && !past, "check's parts: %u vertices: %u in no part, %u in two, %u past the end", n[i], none,
+          twice, past);
+    CHECK(parts == (n[i] + 16383) / 16384, "check's parts: %u vertices: %u parts", n[i], parts);
+  }
+}
+
 int main(int argc, char **argv) {
   int r = 0;
   if (argc > 3 && strcmp(argv[2], "-m") == 0)
@@ -1593,6 +1621,7 @@ int main(int argc, char **argv) {
     check_room();
     check_parts();
     check_lp_near();
+    check_check_parts();
     check_malformed();
   } else if (argc > 2 && strcmp(argv[1], "levels") == 0) {
     r = levels(argv[2]);
