@@ -6223,11 +6223,11 @@ int psx_vcache_polys;
  * whether this polygon's corner is that point or one really projected there. The order does: a grid's
  * points are projected one after another, and its pieces are always written t, t + 1, t + w, t + w + 1
  * (Subdiv2x2Quad, Subdiv4x4Quad; w 3 or 5, by the name's place back: 4 is the 3x3's centre, 6, 8, 16
- * and 18 the 5x5's), here the walk's corners 0 1 3 2. So each other corner's place in the order is
- * known. Two of the three must have been projected there, and the third not be another point of the
- * same grid: two corners on one pixel are the moved point and its neighbour, and only one fits. A
- * piece has one moved point at most. The triangles along a grid's edge have none (D_8006CF98,
- * D_8006CFC8: points of its rim only).
+ * and 18 the 5x5's; NameMoved passes no other, and Sp's five bits of it hold them all), here the
+ * walk's corners 0 1 3 2. So each other corner's place in the order is known. Two of the three must
+ * have been projected there, and the third not be another point of the same grid: two corners on one
+ * pixel are the moved point and its neighbour, and only one fits. A piece has one moved point at
+ * most. The triangles along a grid's edge have none (D_8006CF98, D_8006CFC8: points of its rim only).
  *
  * The pieces round a moved point must all find it, or it tears there. They do, each of the three
  * being where the order says: also one the full table had no entry for (level 51: up to 2,109 keys a
