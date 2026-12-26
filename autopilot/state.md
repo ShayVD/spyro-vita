@@ -21,7 +21,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/psx_vcache.h",
         "tests/vcache/"
       ],
-      "started_at": "2026-12-25T09:15+0100"
+      "started_at": "2026-12-25T09:15+0100",
+      "reported": true
     },
     {
       "issue": 386,
@@ -1199,3 +1200,4 @@ continue.
 - 2026-12-26T15:46+0100 #382 MERGED as D344 (bdb7ebec, develop 4824dd1e pushed); it stays open and blocked for its Vita runs. Worktree and branch gone. #383's worker measures its walks with handover 4: 51 at 4x has 0 wrong pictures left there, the other level-scales follow.
 - 2026-12-26T15:50+0100 #383 measured with handover 4 in base, new and reference (ck20.out, 24,937 pictures): 0 wrong pictures left in the eight telling level-scales, against 671 with 0 (#383's first form would leave 445). So the second form isn't run: #383 waits for the hand-over's Vita verdict, like #391. The worker still runs the other 22 level-scales. #386 started (brief-386.md, variant N, second reference).
 - 2026-12-26T15:52+0100 #381 step 1 started (worker a1b60b7769ba0cf2c, look only, at most 2 heavy processes, no source changes): is the portal horizon's kink still there after D343, and can it be seen in motion?
+- 2026-12-26T16:16+0100 handover=4 is right where today's default is wrong: of 674 land polygons placed 4 px or more apart the terrain's C stage has 650 at 4's place, 0 at 0's (hoc.out, hojt/). Main looked at view/ho-land-1.png and ho-land-2.png: 52 at 2x vb 8238 is a visible slit in the grass with handover 0, whole with 4. ck21: 794 and 158 become 1 and 0. #383's text posted, labelled blocked (waits for the hand-over's Vita verdict). #386's main question is now whether the renderer's name in every frame cures this with handover 0.
