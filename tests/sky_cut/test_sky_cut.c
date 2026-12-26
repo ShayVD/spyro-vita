@@ -210,10 +210,16 @@ static void tri_at(SkyCut *s, uint32_t tag, uint32_t i, uint32_t xy[3]) {
     psx_sky_cut_vertex(s, (uint32_t)k, m1, m2, (long long)Z * 4096, (uint32_t)Z, 0, xy[k]);
   }
 }
+/* the context keeps where a draw's id is, as the game's cursor holds it: each thread's own */
+static const uint32_t *now(uint32_t id) {
+  static _Thread_local uint32_t s_now;
+  s_now = id;
+  return &s_now;
+}
 /* polygons from..to of a portal */
 static void portal(SkyCut *s, uint32_t id, uint32_t tag, uint32_t from, uint32_t to) {
   uint32_t i, xy[3];
-  psx_sky_cut_begin(s, id, prim(from), 256 << 16, 120 << 16, 341);
+  psx_sky_cut_begin(s, now(id), prim(from), 256 << 16, 120 << 16, 341);
   for (i = from; i < to; i++) {
     tri_at(s, tag, i, xy);
     psx_sky_cut_tri(s, 0, 1, 2);
@@ -308,7 +314,7 @@ static void corners(void) {
   uint32_t xy[5], tri[3], i;
   int k;
   static const uint8_t k_tri[3][3] = {{0, 1, 2}, {0, 2, 3}, {4, 0, 3}};
-  psx_sky_cut_begin(s, id, prim(0), 256 << 16, 120 << 16, 341);
+  psx_sky_cut_begin(s, now(id), prim(0), 256 << 16, 120 << 16, 341);
   for (i = 0; i < 5; i++) {
     const long long m1 = 123457LL * (int)(i + 1), m2 = -98765LL * (int)i, m3 = i == 4 ? -4096 : 1234567;
     xy[i] = word((int)floor(256 + (double)m1 * 341 / 1234567), (int)floor(120 + (double)m2 * 341 / 1234567));
@@ -591,7 +597,7 @@ int main(int argc, char **argv) {
   psx_sky_cut_set(1);
   if (!g_sky_cut || !g_pres_sky_cut || g_pres_sky_cut->list[0] != g_pres_sky_cut->list[1])
     return printf("sky cut FAIL: no contexts\n"), 1;
-  psx_sky_cut_line(g_sky_cut, line, sizeof line);
+  psx_sky_cut_line(&g_sky_cut->made, &g_sky_cut->read, line, sizeof line);
   CHECK(!*line, "a line with nothing drawn: %s", line);
   shared();
   places();
@@ -600,7 +606,7 @@ int main(int argc, char **argv) {
   corners();
   lists();
   threads();
-  psx_sky_cut_line(g_sky_cut, line, sizeof line);
+  psx_sky_cut_line(&g_sky_cut->made, &g_sky_cut->read, line, sizeof line);
   puts(line);
   CHECK(!g_sky_cut->made.odd, "%u polygons' corners weren't the primitive's", g_sky_cut->made.odd);
   printf("a list: %u bytes; a context without them: %u; all three lists and both contexts: %u\n",

@@ -13,8 +13,8 @@
  * the vertex table, are the same with 0 and 1. The default is 0: nothing is
  * kept, worked out or allocated.
  *
- * Part A of #381: nothing reads the lists yet. The walk's look-up
- * (psx_vcache_poly) and the sky_cut= key come with part B.
+ * The walk's look-up (vcache.c psx_vcache_poly) asks the list first, and answers a
+ * polygon it finds there from it. Any other goes the old way.
  *
  * One corner, one place. Polygons that share a corner must draw it at the same
  * place, to the last bit, or a line of what is behind shows between them:
@@ -105,6 +105,7 @@ typedef struct SkyCutRead { /* the reader's */
 typedef struct SkyCut {
   SkyCutList *list[SKY_CUT_SETS]; /* (the presenter's: one, twice) */
   SkyCutList *l;      /* the one being written */
+  const uint32_t *id; /* where the draw's id is (NdCursor id); NULL until the first portal */
   uint32_t first;     /* where the portal being drawn starts in it */
   int out;            /* no room: this portal isn't kept */
   double ox, oy, h;   /* the portal's projection */
@@ -123,9 +124,10 @@ void psx_sky_cut_set(int mode); /* before the game draws. Without memory it stay
 
 /* ---- the clipper's (sky_clip_hand.c), in the order it calls them ---- */
 
-/* A portal's sky begins in the list `id`: prim is its first primitive's first
+/* A portal's sky begins in the list *id (the draw's own NdCursor's, which is kept:
+ * the walk's side asks what it is by then): prim is its first primitive's first
  * x/y; the projection's offset and distance. Returns s */
-SkyCut *psx_sky_cut_begin(SkyCut *s, uint32_t id, const void *prim, int ofx, int ofy, int h);
+SkyCut *psx_sky_cut_begin(SkyCut *s, const uint32_t *id, const void *prim, int ofx, int ofy, int h);
 /* the sector's vertex i as it is projected (NgteRtp's m1-3, sz3, flag, sxy) */
 static inline void psx_sky_cut_vertex(SkyCut *s, uint32_t i, long long m1, long long m2, long long m3, uint32_t sz3,
                                       uint32_t flag, uint32_t sxy) {
@@ -158,7 +160,7 @@ void psx_sky_cut_end(SkyCut *s);
 int psx_sky_cut_side(SkyCorner *o, const SkyCorner *from, const SkyCorner *to, uint32_t e0, uint32_t e1, int t,
                      uint32_t key);
 
-/* ---- the walk's (part B) ---- */
+/* ---- the walk's (vcache.c) ---- */
 
 /* The id of the list linked last, given the id of the one after it (g_nd.id once
  * nd_list_linked has run): what DrawOTag is given. Taken on the game thread */
@@ -183,8 +185,11 @@ static inline uint32_t psx_sky_cut_mark(uint32_t xy0, uint32_t xy1, uint32_t xy2
  * table as before (counted: no portal in the list, or absent from it) */
 const SkyCutPoly *psx_sky_cut_find(SkyCut *s, uint32_t id, uint32_t at, uint32_t mark);
 
-/* its counts since the start, for a log ("" with none) */
-void psx_sky_cut_line(const SkyCut *s, char *out, size_t len);
+/* its counts, for a log ("" without a portal) */
+void psx_sky_cut_line(const SkyCutMade *m, const SkyCutRead *r, char *out, size_t len);
+/* ... since the start, or since *m0 and *r0, which are then brought up to date.
+ * Another thread may be counting meanwhile: nothing is written back */
+void psx_sky_cut_counts(const SkyCut *s, SkyCutMade *m, SkyCutRead *r, SkyCutMade *m0, SkyCutRead *r0);
 
 #ifdef __cplusplus
 }

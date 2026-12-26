@@ -149,6 +149,29 @@ foreach(m 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 33 34 35 36)
   spyro_mutant_test(vcache_hand_mutant${m} "test_vcache_hand: FAILED")
 endforeach()
 
+# #381: a portal's sky from the lists its clipper keeps (psx_sky_cut.h): walked in
+# place, later out of the walk's copy, and by the presenter on its own thread; and
+# what isn't in the list as without them. The mutants: 66 a walk on its own thread asks
+# for the list linked last by then, not its own; 67 the copy's addresses taken for the
+# memory's; 68 perspective with a corner behind the eye; 69 a clamped corner's depth left
+# negative; 70 the presenter's thread's answers put with the game's; 71 the presenter's
+# polygons looked for in the game's lists; 72 a quad asked for too.
+add_executable(test_vcache_sky test_vcache_sky.c
+  "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
+  "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
+target_link_libraries(test_vcache_sky PRIVATE spyro_platform_common m pthread)
+target_include_directories(test_vcache_sky PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_vcache_sky PRIVATE VH_TEST=1)
+target_compile_options(test_vcache_sky PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_vcache_sky PRIVATE -m32 -no-pie)
+add_test(NAME vcache_sky COMMAND test_vcache_sky)
+foreach(m 66 67 68 69 70 71 72)
+  add_test(NAME vcache_sky_mutant${m} COMMAND test_vcache_sky)
+  set_tests_properties(vcache_sky_mutant${m} PROPERTIES ENVIRONMENT VC_SKY_MUTANT=${m})
+  spyro_mutant_test(vcache_sky_mutant${m} "test_vcache_sky: FAILED")
+endforeach()
+
 # #378, #379: the table out of room: a corner the grid moved in a frame whose
 # order log is full (and one on a pixel with many points there, left alone), and
 # a vertex whose record's probe found no free slot. The mutants: 27 the order

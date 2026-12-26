@@ -1,6 +1,6 @@
 # A portal's sky, its corners at their own places (#381, src/platform/common/
-# psx_sky_cut.h, sky_cut.c). Part A: the lists the clipper keeps them in; nothing
-# in the game reads them yet.
+# psx_sky_cut.h, sky_cut.c): the lists the clipper keeps them in. The walk's side is
+# tests/vcache's test_vcache_sky.
 #  - sky_cut: the rules alone: one place for a corner whichever triangle asks, the
 #    8 pixels, a side parallel to the line, a corner on it, the clipper's six
 #    cases, a side nearly along the line from both of its triangles, a full list,

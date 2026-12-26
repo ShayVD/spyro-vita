@@ -405,7 +405,7 @@ int main(int argc, char **argv) {
     nd_list_linked();
   }
   s_left = cut->made.full;
-  psx_sky_cut_line(cut, line, sizeof line);
+  psx_sky_cut_line(&cut->made, &cut->read, line, sizeof line);
   puts(line);
   printf("%u draws, %u polygons, %u sides, %u of them on the outline, at most %.4f pixels off it; in draws with a corner "
          "by the clipper's own pixel %u, at most %.4f inside and %.4f outside; depths at most %.6f apart, %.6f in those draws; %u "

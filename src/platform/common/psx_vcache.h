@@ -392,6 +392,12 @@ extern VcGridStats g_vc_grid_stats[2];
 extern int g_vc_grid; /* grid_corner= (default 0) */
 void psx_vcache_set_grid_corner(int on); /* before the cache records */
 
+/* #381: with 1, a portal's sky is drawn with the corners the clipper worked out
+ * itself (psx_sky_cut.h), not with what is found on their pixels: the horizon
+ * behind a portal tilts there and the portal's edge has notches. Default 0 */
+void psx_vcache_set_sky_cut(int mode); /* sky_cut=, before the cache records */
+int psx_vcache_sky_cut(void);          /* on (0 without memory for its lists) */
+
 /* ---- a renderer's own corners, handed to the walk (#375) ----
  *
  * A renderer that has just projected a vertex knows its exact place, which
@@ -788,6 +794,7 @@ int psx_vcache_get(uint32_t ref, VCacheVert *out);
 typedef struct {
   const void *tab;
   uint32_t gen;
+  uint32_t sky; /* #381: the draw's id in the clipper's lists (psx_sky_cut.h) */
 } PsxVcacheFrame;
 int psx_vcache_double(void); /* 0 = ok */
 void psx_vcache_frame_take(PsxVcacheFrame *f);

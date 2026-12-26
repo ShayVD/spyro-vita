@@ -578,7 +578,7 @@ static void PortalSky(u32 sky, u32 view, u32 proj, int fog, u32 ra1, u32 ra2) {
   ChainBegin(&o.ch);
   /* (only while the vertex cache records, as its own hand-overs) */
   o.cut = g_sky_cut && g_psyxRtpDeriveHook
-              ? psx_sky_cut_begin(g_sky_cut, g_nd.id, FirstXy(&o.ch), P.ofx, P.ofy, P.h)
+              ? psx_sky_cut_begin(g_sky_cut, &g_nd.id, FirstXy(&o.ch), P.ofx, P.ofy, P.h)
               : NULL;
   b.top = box[0], b.bottom = box[1], b.right = box[2], b.left = box[3];
   o.box.a2 = b.left, o.box.a3 = b.top, o.bottom = b.bottom;

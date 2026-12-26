@@ -46,18 +46,10 @@ void psx_sky_cut_set(int mode) {
   g_pres_sky_cut = mode ? pres : NULL;
 }
 
-#ifndef __vita__
-/* VC_SKY_CUT=1 (host builds), read here until part B has the sky_cut= key */
-__attribute__((constructor)) static void from_env(void) {
-  const char *const v = getenv("VC_SKY_CUT");
-  if (v && *v)
-    psx_sky_cut_set(atoi(v));
-}
-#endif
-
 /* ---- the clipper's ---- */
 
-SkyCut *psx_sky_cut_begin(SkyCut *s, uint32_t id, const void *prim, int ofx, int ofy, int h) {
+SkyCut *psx_sky_cut_begin(SkyCut *s, const uint32_t *now, const void *prim, int ofx, int ofy, int h) {
+  const uint32_t id = *now;
   SkyCutList *const l = s->list[MUTANT(12) ? 0 : SKY_CUT_SET(id)];
   const uint32_t at = psx_sky_cut_at((uintptr_t)prim, 0);
   if (l->id != id || MUTANT(10)) {
@@ -73,6 +65,7 @@ SkyCut *psx_sky_cut_begin(SkyCut *s, uint32_t id, const void *prim, int ofx, int
     l->n--;
   l->hint = 0;
   s->l = l;
+  s->id = now;
   s->first = l->n;
   s->out = 0;
   s->ox = ofx * (1.0 / 65536), s->oy = ofy * (1.0 / 65536), s->h = h;
@@ -332,9 +325,7 @@ const SkyCutPoly *psx_sky_cut_find(SkyCut *s, uint32_t id, uint32_t at, uint32_t
   return &l->p[i];
 }
 
-void psx_sky_cut_line(const SkyCut *s, char *out, size_t len) {
-  const SkyCutMade *const m = &s->made;
-  const SkyCutRead *const r = &s->read;
+void psx_sky_cut_line(const SkyCutMade *m, const SkyCutRead *r, char *out, size_t len) {
   *out = 0;
   if (m->portals)
     snprintf(out, len,
@@ -343,4 +334,20 @@ void psx_sky_cut_line(const SkyCut *s, char *out, size_t len) {
              "clipper's own pixel; the walk: %u lists, %u with none; %u polygons answered, %u absent",
              m->lists, m->portals, m->polys, m->peak, m->full, m->odd, m->verts, m->cuts, m->own_t, r->lists,
              r->none, r->found, r->absent);
+}
+
+static void since(const volatile uint32_t *c, uint32_t *out, uint32_t *base, size_t n) {
+  size_t i;
+  for (i = 0; i < n; i++) {
+    const uint32_t v = c[i];
+    out[i] = base ? v - base[i] : v;
+    if (base)
+      base[i] = v;
+  }
+}
+
+void psx_sky_cut_counts(const SkyCut *s, SkyCutMade *m, SkyCutRead *r, SkyCutMade *m0, SkyCutRead *r0) {
+  since((const volatile uint32_t *)&s->made, (uint32_t *)m, (uint32_t *)m0, sizeof *m / sizeof(uint32_t));
+  since((const volatile uint32_t *)&s->read, (uint32_t *)r, (uint32_t *)r0, sizeof *r / sizeof(uint32_t));
+  m->peak = s->made.peak; /* (the run's) */
 }
