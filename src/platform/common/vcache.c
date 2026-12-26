@@ -608,7 +608,8 @@ typedef struct {
   /* #378: how many of the frame's projections have no entry (LOG_NONE), and a bit
    * for the key of each, by a hash (VC_DROP bits, made the first time the table has
    * one; NULL: none yet, or no memory): a corner on one has no entry because of
-   * that, not because its grid moved it (derive_place) */
+   * that, not because its grid moved it (derive_place). And for the key such a
+   * point was moved to (own_self): nothing says where it belongs */
   unsigned ndrop;
   uint32_t *drop;
   /* The answer of each projection a key with different points (or one
@@ -3827,6 +3828,10 @@ static void own_self(int kind, const Sink *k, uint32_t key, uint32_t anchor, int
         moved = 1;
       }
     }
+    /* #378: a moved corner's own projection has no entry: its key names no single
+     * place, whatever else was moved onto it (moved_place) */
+    if (!moved && anchor == VCD_MOVED && __builtin_expect(tb->ndrop != 0, 0) && !VH_MUTANT(50))
+      drop_note(tb, key);
     k->st->own_nosrc += (unsigned)!moved;
   }
   k->cost[VCC_REC_LINES] += t.n;
@@ -5038,6 +5043,44 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
  * it is (*slot, entry + 1, 0: none). The key's place for the frame's other
  * polygons goes to *dr when it should be kept there: at once with commit,
  * else the caller keeps it (der_keep) once the polygon is drawn so. */
+static int sp_point(const Table *tb, uint32_t gen, uint32_t key, uint32_t anchor, float *dx,
+                    float *dy, Cand *c, unsigned *nc, int *ent, unsigned *probes, Touch *t);
+/* #378: where a world polygon's corner with no entry goes in a frame with dropped
+ * keys: by its key alone, so every polygon drawn with it agrees. There a neighbour
+ * may have lost another corner, so that derive never asks for this one (it takes a
+ * quad's one missing corner) and leaves it on its pixel: beside a quad that found it
+ * the edge tore, up to 5.7 pixels of 960x544 (level 51 at 4x). The renderer names
+ * each corner its grid moved under its key before any polygon is drawn (#229,
+ * VCD_MOVED; dead when two were moved onto one pixel, and drop_has when one of them
+ * has no projection to name), and it is taken as derive_place takes the order's: only
+ * from an entry of a single point. 1, its place in at[] and its
+ * projection's entry in *ent (-1: none); else 0, on its pixel. */
+static __attribute__((noinline)) int moved_place(const Table *tab, uint32_t gen, uint32_t key,
+                                                 float at[2], int *ent, const Sink *lk,
+                                                 unsigned *cost) {
+  Cand c[VC_CANDS];
+  Touch t = TOUCH0;
+  unsigned nc;
+  int r = 0;
+  at[0] = at[1] = 0;
+  *ent = -1;
+  if (!drop_has(tab, key)) {
+    r = sp_point(tab, gen, key, VCD_MOVED, &at[0], &at[1], c, &nc, ent, &cost[VCC_LOOK_PROBES],
+                 &t) == 1;
+    cost[VCC_LOOK_LINES] += t.n;
+    if (r && *ent >= 0) {
+      uint32_t tag;
+      lz_need(tab, lk, *ent); /* #193 */
+      tag = tab->s[*ent].tag;
+      r = (T_STATE(tag) == E_VALID && T_N(tag) && !(tag & T_MULTI)) || VH_MUTANT(51); /* (mutant 51: of several points too) */
+    }
+    if (!r) {
+      at[0] = at[1] = 0;
+      *ent = -1;
+    }
+  }
+  return r;
+}
 static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint32_t *slotf, int m,
                          const Sink *lk, unsigned *cost, VCacheVert *out, uint32_t *slot_out,
                          Der **dr_out, int commit, unsigned *named, unsigned *nnamed) {
@@ -5049,6 +5092,7 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
   float x, y;
   uint32_t slot = 0, h, p;
   Der *dr = NULL, *hd = NULL;
+  int bykey = 0; /* #378: a world polygon in a frame with dropped keys (moved_place) */
   for (i = 0; i < 4; i++)
     if (i != m && i != o)
       ab[nab++] = i;
@@ -5057,9 +5101,12 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
   *dr_out = NULL;
   if (nnamed)
     *nnamed = 0;
-  if (__builtin_expect(tab->ndrop != 0, 0) && drop_has(tab, key)) { /* #378: projected, with no entry: at its key, not where a grid's point is */
-    *slot_out = 0;
-    return;
+  if (__builtin_expect(tab->ndrop != 0, 0)) {
+    if (drop_has(tab, key)) { /* #378: projected, with no entry: at its key, not where a grid's point is */
+      *slot_out = 0;
+      return;
+    }
+    bykey = cx_find(tab, gen, xy[0]) == VCX_ENV && !VH_MUTANT(49); /* (mutant 49: where the order names it) */
   }
   /* the key's place this frame, if a polygon gave it one */
   h = hash(key) & (VC_DER - 1);
@@ -5124,7 +5171,15 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
         out->dy = (short)(tab->s[k2].key >> 16) + 0.5f + y - ky;
       }
     }
-    if (!slot && have) { /* not found: the place another polygon found */
+    if (bykey) { /* #378: (the projection's own depth only if it is the one the order names) */
+      float at[2];
+      int ent;
+      (void)moved_place(tab, gen, key, at, &ent, lk, cost);
+      out->dx = at[0];
+      out->dy = at[1];
+      if (ent < 0 || slot != (uint32_t)ent + 1)
+        slot = 0;
+    } else if (!slot && have) { /* not found: the place another polygon found */
       out->dx = hd->dx;
       out->dy = hd->dy;
       slot = hd->slot;
@@ -6152,6 +6207,8 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
   int noent[4] = {0, 0, 0, 0}, ow[4] = {0, 0, 0, 0}, nnp = 0, npv[4] = {0, 0, 0, 0};
   float owp[4][2];
   Cand oc[4][VC_CANDS];
+  unsigned mk = 0; /* #378: (a bit each) left with none, drawn where its key says (moved_place) */
+  float mkp[4][2];
   int spown = 0; /* #336: a moby sprite's, found at its own points */
   /* Whose polygon: the presenter's inline (s_pres), the presenter's on its
    * own thread (a vertex outside the game's walk's buffer while one of its
@@ -6977,6 +7034,15 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
             nnp++;
             st->np_poly++;
           }
+      /* #378 (mutant 48: on its pixel, as before). Not beside a corner behind the eye:
+       * #266's stays at its key (mutant 52: there too) */
+      if (__builtin_expect(ptab->ndrop != 0, 0) && (!nnp || VH_MUTANT(52)) && !VH_MUTANT(48))
+        for (i = 0; i < n; i++)
+          if (noent[i] && !e[i] && !hk[i]) {
+            const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+            int ent;
+            mk |= (unsigned)moved_place(ptab, gen, key, mkp[i], &ent, &lk, cost) << i;
+          }
     }
     /* #211: whose polygon; #216: a glow's or shadow's point with no projection, exempt */
     st->ne[cx] += (unsigned)(nnone - nnp);
@@ -7000,7 +7066,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     if (et[i] & T_MULTI)
       r |= VREF_NOPOS;
     /* (#189: moved by its renderer; #192: a clamped point the order named) */
-    if ((et[i] & T_CLAMP) || (i == none && der_moved) || hk[i] || rx[i] || ow[i]) /* (#216) */
+    if ((et[i] & T_CLAMP) || (i == none && der_moved) || hk[i] || rx[i] || ow[i] || mk >> i & 1) /* (#216, #378) */
       r |= VREF_CLAMP;
     memcpy(&vertex[i].tcx, &r, sizeof r);
   }
@@ -7050,6 +7116,9 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         c[i].dy = dv.dy;
         if (der)
           zd[i] = c[i].w = dv.w;
+      } else if (mk >> i & 1) { /* #378: a place only */
+        c[i].dx = mkp[i][0];
+        c[i].dy = mkp[i][1];
       }
     }
     if (!sprite) { /* #336 */
