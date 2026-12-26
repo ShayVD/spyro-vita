@@ -450,7 +450,9 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
   glBufferData(GL_ARRAY_BUFFER, CW * CH * 6 * sizeof *at, at, GL_STATIC_DRAW);
   for (kind = 0; kind < PROGS; kind++) {
     const int lp = kind == P_LP;
-    const uint32_t n = lp ? l->n.lp_verts : l->n.hp_verts;
+    const char *const kind_name = kind == P_HP ? "HP" : lp ? "LP" : "HP, flat";
+    const uint32_t all = lp ? l->n.lp_verts : l->n.hp_verts;
+    const uint32_t n = all < CW * CH ? all : CW * CH; /* a pixel each */
     const size_t each = lp ? sizeof *l->m.lp : sizeof *l->m.hp;
     const uint8_t *const from = lp ? (const uint8_t *)l->m.lp : (const uint8_t *)l->m.hp;
     const GLuint own = s_vbo[lp];
@@ -469,6 +471,9 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
       glDeleteProgram(q.prog);
       continue;
     }
+    if (n < all)
+      vita_log("terrain check: %s: NOT ALL CHECKED: %u vertices, a pixel for %u: the last %u are left out", kind_name,
+               (unsigned)all, (unsigned)n, (unsigned)(all - n));
     for (t = 0; t < n * 3; t++)
       memcpy(thrice + t * each, from + t / 3 * each, each);
     glGenBuffers(1, &s_vbo[lp]);
@@ -479,7 +484,7 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
     use(&q, &v[lp], lp);
     for (k = 0; k < (kind == P_HP ? 12 : 7); k++) {
       float w[3][4] = {{0}}, worst = 0, scale, limit;
-      uint32_t bad = 0, lost = 0, drawn = 0, j;
+      uint32_t bad = 0, lost = 0, drawn = 0, first = 0, count = 0, j;
       if (k < 4)
         w[0][k] = 1;
       else
@@ -498,10 +503,11 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
       glBindBuffer(GL_ARRAY_BUFFER, places);
       glEnableVertexAttribArray(6);
       glVertexAttribPointer(6, 2, GL_FLOAT, GL_FALSE, 0, NULL);
-      glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(n < CW * CH ? n : CW * CH) * 3);
+      while (terrain_check_part(n, &first, &count))
+        glDrawArrays(GL_TRIANGLES, (GLint)first * 3, (GLsizei)count * 3);
       glFinish(); /* glReadPixels reads the memory as it is */
       glReadPixels(0, 0, CW, CH, GL_RGBA, GL_UNSIGNED_BYTE, px);
-      for (j = 0; j < n && j < CW * CH; j++) {
+      for (j = 0; j < n; j++) {
         const uint8_t *const g = px + j * 4;
         const float got = (((float)g[0] * 65536 + (float)g[1] * 256 + (float)g[2] + 0.5f) / 16777216.0f - 0.5f) / scale;
         TerrainVsOut o;
@@ -534,7 +540,7 @@ static void check(const TerrainPacket *p, const TerrainView v[2]) {
                    (double)got, (double)want);
       }
       vita_log("terrain check: %s, %s: %u vertices (%u drawn), %u differ by over %g, worst %.6f; %u without a pixel",
-               kind == P_HP ? "HP" : lp ? "LP" : "HP, flat", name[k], (unsigned)n, (unsigned)drawn, (unsigned)bad,
+               kind_name, name[k], (unsigned)n, (unsigned)drawn, (unsigned)bad,
                (double)limit, (double)worst, (unsigned)lost);
     }
     glDeleteProgram(q.prog);

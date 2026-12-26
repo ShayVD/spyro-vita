@@ -503,6 +503,7 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
         points included, leaves such a polygon unfound.
   - `vcache order past the log:` (#237, D253) `<ord_x> projections of frames whose order log was
     full (8192) placed past it, for the own points' names only; <ord_lost> with no place`.
+    (Since #378 a moved corner is looked up past the log as well, not only the own points' names.)
     - **How it works:** each table logs the frame's projections in order, `VC_LOG` (8,192) places.
       The first time a table's log fills, it mallocs an `Xlog` store (84 KB: a `log[8192]` of its
       own and its answers, `lc[8192]` and `lfar[512]`). The frame's later projections (not the
