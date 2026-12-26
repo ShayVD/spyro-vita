@@ -5,18 +5,24 @@
  * projection found no free slot in its probe is found in the overflow, whatever
  * its renderer, instead of being guessed from the frame's order. And every
  * projection keeps its place in that order, one in the overflow and one with no
- * entry at all too: the places behind it stay where the grids expect them.
+ * entry at all too: the places behind it stay where the grids expect them. And in a
+ * frame with such keys two of the world's polygons draw a corner they share at one
+ * place, whatever else each of them finds.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27|28|31|32|43-47 (vcache.c VH_MUTANT; the test must fail): 27 the
+ * VC_FULL_MUTANT=27|28|31|32|43-52 (vcache.c VH_MUTANT; the test must fail): 27 the
  * order read to the log's end only; 28 the overflow read for SkyDraw's polygons
  * only; 31 an entry whose projections all lie past the log's end keeps the place
  * it had in an earlier frame; 32 the order not read again when the frame has
  * grown since; 44 a projection in the overflow takes no place in the order; 45 one
  * with no entry takes none; 46 that one's place names another's entry; 47 a corner on that
  * one's key is derived; 43 with no memory to note such keys, corners are derived in
- * their frame all the same. (30 and 42, no mutant: no memory for the places past the log, which the
- * test sets itself.) */
+ * their frame all the same; 48 a polygon that can't derive such a corner leaves it on
+ * its pixel; 49 one that can takes the order's word for it, not its key's; 50 a corner
+ * moved onto its pixel too, with no entry of its own, is forgotten; 51 a corner is
+ * moved to a projection whose pixel has other points; 52 one beside a corner behind
+ * the eye is moved too (#266). (30 and 42, no mutant: no memory for the places past
+ * the log, which the test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -133,6 +139,13 @@ static void fill(int n) {
 /* the grid's centre is drawn 9 pixels off its own (GridCorrect), so nothing
  * was projected under its key */
 static uint32_t moved(uint32_t key) { return (key & 0xFFFF0000u) | ((key + 9) & 0xFFFFu); }
+
+static PsxVcacheDeriveHook s_pres_hook; /* psx_vcache_pres_begin sets it */
+/* the world's renderer names the projection made p back as the moved corner key's own
+ * (env_hand.c NameMoved, #229), as it does for every corner its grid moves */
+static void name_moved(uint32_t key, int p) {
+  (s_presenter ? s_pres_hook : g_psyxRtpDeriveHook)(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_SELF, key, key, VCD_MOVED, p, 0);
+}
 
 /* #378: the grid projected after `before` others */
 static void log_full(const char *what, int before, int found) {
@@ -391,21 +404,127 @@ static void place_kept(const char *what, int before, int miss, int none) {
   psx_vcache_stats_sum(&s1);
   CHECK(none ? s1.full - s0.full == 1 : s1.ov_kept - s0.ov_kept == 1, "%s %d: %u in the overflow, %u without an entry",
         what, miss, s1.ov_kept - s0.ov_kept, s1.full - s0.full);
-  for (i = 0; i < 4; i++)
-    q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
-  draw("EnvDraw", q, 4, a);
-  if ((miss == 4 || s_nomem) && none)
-    on_pixel(what, before, &a[2]);
-  else
-    at(what, before, &a[2], q[2], g[4]);
-  if (miss != 4) { /* a quad whose last corner is on that point's pixel, though the order names the centre */
-    q[2] = key[miss];
-    draw("EnvDraw", q, 4, a);
-    if (none)
-      on_pixel(what, -before, &a[2]);
+  name_moved(moved(key[4]), 8 - 4);
+  for (j = 0; j < 2; j++) { /* (the world's by its key, another's by the order) */
+    const char *const who = j ? "MobyDraw" : "EnvDraw";
+    for (i = 0; i < 4; i++)
+      q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+    draw(who, q, 4, a);
+    if ((miss == 4 || s_nomem) && none)
+      on_pixel(what, before, &a[2]);
     else
-      at(what, -before, &a[2], q[2], g[miss]);
+      at(what, before, &a[2], q[2], g[4]);
+    if (miss != 4) { /* a quad whose last corner is on that point's pixel, though the order names the centre */
+      q[2] = key[miss];
+      draw(who, q, 4, a);
+      if (none)
+        on_pixel(what, -before, &a[2]);
+      else
+        at(what, -before, &a[2], q[2], g[miss]);
+    }
   }
+  frame_end();
+}
+
+/* the table at its limit of entries: the grid's points have one but for miss, whose
+ * projection finds no room (as table_full's) */
+static void no_room(const Pt3 g[9], int miss) {
+  VCacheStats s0, s1;
+  uint32_t r = 1;
+  int i, x, y, n = 0;
+  for (i = 0; i < 9; i++)
+    if (i != miss) {
+      rtps(g[i]);
+      fill(20);
+    }
+  psx_vcache_stats_sum(&s0);
+  for (s1 = s0; s1.full == s0.full && n < 2 * MAX; n++) {
+    r = r * 1103515245u + 12345u;
+    x = (int)(r >> 8) % 1200 - 350, y = (int)(r >> 20) % 700 - 230;
+    if (fabs(x - px(g[miss])) > 4 || fabs(y - py(g[miss])) > 4)
+      rtps((Pt3){(int)floor((x + 0.5 - OFX) * 3 + 0.5), (int)floor((y + 0.5 - OFY) * 3 + 0.5), 3 * H});
+    psx_vcache_stats_sum(&s1);
+  }
+}
+
+/* #266 in such a frame: a triangle of the world with a split point whose end is behind
+ * the eye is drawn affine at its keys, its other corners too, though its grid moved one
+ * of them there, off pixels from its own projection, and the renderer named that */
+static void behind_eye(int before, int off) {
+  Pt3 g[9];
+  uint32_t key[9], q[3], eye, split;
+  VCacheVert a[3];
+  VCacheStats s0, s1;
+  int i;
+  grid(g, -200, 700);
+  frame_begin();
+  eye = rtps((Pt3){g[0].x, g[0].y, -300});
+  no_room(g, 2);
+  fill(before);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  q[1] = (key[4] & 0xFFFF0000u) | ((key[4] + (uint32_t)off) & 0xFFFFu);
+  name_moved(q[1], 8 - 4);
+  split = (key[8] & 0xFFFF0000u) | ((key[8] + 11) & 0xFFFFu);
+  (s_presenter ? s_pres_hook : g_psyxRtpDeriveHook)(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_OWN | VCD_ENDS(0, 1), split, eye,
+                                                   key[5], 2048, (int)split);
+  q[0] = split, q[2] = key[5];
+  psx_vcache_stats_sum(&s0);
+  draw("EnvDraw", q, 3, a);
+  psx_vcache_stats_sum(&s1);
+  CHECK(s1.np_poly - s0.np_poly == 1, "behind the eye %d %d: not such a polygon", before, off);
+  on_pixel("behind the eye, its split point", off, &a[0]);
+  on_pixel("behind the eye, a moved corner beside it", off, &a[1]);
+  frame_end();
+}
+
+/* #378's torn edge: two quads side by side (points 0 1 4 3 and 1 2 5 4) in a frame at
+ * the table's limit, where point miss, a corner of the second alone, finds no room.
+ * The first finds the centre in the order, the second, with two corners missing,
+ * can't: both draw it at one place, whichever comes first. two: another point was
+ * moved onto its pixel as well (2: miss, which has no projection to name), so the key
+ * names none: on the pixel in both. 3: another point's projection is on the pixel of
+ * the centre's own, which the order doesn't take either: on the pixel in both */
+static void edge_whole(int before, int miss, int second_first, int two) {
+  static const int k_next[4] = {1, 2, 5, 4};
+  const char *const what = two == 3 ? "one edge, its corner's own pixel with two points"
+                           : two    ? "one edge, its corner on two points' pixel"
+                                    : "one edge";
+  Pt3 g[9];
+  uint32_t q[2][4], key[9];
+  VCacheVert a[2][4];
+  VCacheStats s0, s1;
+  int i, k;
+  grid(g, -200, 700);
+  frame_begin();
+  no_room(g, miss);
+  if (two == 3) {
+    const int z = g[4].z * 3 / 2;
+    const Pt3 v = {(int)floor((floor(px(g[4])) + 0.8 - OFX) * z / H + 0.5), (int)floor((floor(py(g[4])) + 0.8 - OFY) * z / H + 0.5), z};
+    CHECK(rtps(v) == rtps(g[4]), "%s: not the centre's pixel", what);
+  }
+  fill(before);
+  psx_vcache_stats_sum(&s0);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  psx_vcache_stats_sum(&s1);
+  CHECK(s1.full - s0.full == 1, "%s %d %d: %u without an entry", what, before, miss, s1.full - s0.full);
+  name_moved(moved(key[4]), 8 - 4);
+  if (two == 1 || two == 2)
+    name_moved(moved(key[4]), 8 - (two == 2 ? miss : 7));
+  for (i = 0; i < 4; i++) {
+    q[0][i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
+    q[1][i] = i == 3 ? moved(key[4]) : key[k_next[i]];
+  }
+  for (k = 0; k < 2; k++)
+    draw("EnvDraw", q[k ^ second_first], 4, a[k ^ second_first]);
+  CHECK(a[0][2].dx == a[1][3].dx && a[0][2].dy == a[1][3].dy, "%s %d %d: torn, %.2f %.2f and %.2f %.2f", what, before, miss,
+        a[0][2].dx, a[0][2].dy, a[1][3].dx, a[1][3].dy);
+  if (two)
+    on_pixel(what, before, &a[0][2]);
+  else
+    at(what, before, &a[0][2], q[0][2], g[4]);
+  on_pixel(what, -before, &a[1][k_next[1] == miss ? 1 : 2]);
   frame_end();
 }
 
@@ -443,6 +562,7 @@ static void table_full(int before, int miss) {
     key[i] = rtps(g[i]);
   psx_vcache_stats_sum(&s1);
   CHECK(s1.full - s0.full == 1, "table full %d %d: %u without an entry", before, miss, s1.full - s0.full);
+  name_moved(moved(key[4]), 8 - 4);
   for (i = 0; i < 4; i++)
     q[i] = i == 2 ? moved(key[4]) : key[k_quad[i]];
   draw("EnvDraw", q, 4, a);
@@ -456,7 +576,6 @@ static void table_full(int before, int miss) {
 /* the world's renderer names the projection made p back as a moved corner's own
  * (VCD_SELF, #229), whatever is at that place: one with no entry gives none, one
  * in the overflow its point */
-static PsxVcacheDeriveHook s_pres_hook; /* psx_vcache_pres_begin sets it */
 static void named_back(int before, int none) {
   Pt3 g[9], v;
   uint32_t key[9];
@@ -484,8 +603,7 @@ static void named_back(int before, int none) {
   for (i = 0; i < 9; i++)
     rtps(g[i]);
   psx_vcache_stats_sum(&s0);
-  (s_presenter ? s_pres_hook : g_psyxRtpDeriveHook)(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_SELF, moved(key[4]),
-                                                    moved(key[4]), VCD_MOVED, 4, 0);
+  name_moved(moved(key[4]), 4);
   psx_vcache_stats_sum(&s1);
   CHECK(s1.sp_moved - s0.sp_moved == (unsigned)!none, "named back %d, %s: %u kept", before,
         none ? "no entry" : "in the overflow", s1.sp_moved - s0.sp_moved);
@@ -567,6 +685,10 @@ int main(void) {
       table_full(0, i);
       table_full(LOG, i);
     }
+    for (i = 0; i < 4; i++)
+      behind_eye(i & 1 ? LOG : 0, i & 2 ? 900 : 9);
+    for (i = 0; i < 32; i++) /* (point 2 before the centre in the order, 5 behind it) */
+      edge_whole(i & 1 ? LOG : 0, i & 2 ? 5 : 2, i >> 2 & 1, i >> 3);
     for (i = 0; i < 4; i++)
       named_back(i & 1 ? LOG + 40 : 0, i >> 1);
   }

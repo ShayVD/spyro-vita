@@ -157,7 +157,11 @@ endforeach()
 # order not read again when the frame has grown since; 44 a projection in the
 # overflow takes no place in the order; 45 one with no entry takes none; 46 that
 # one's place names another's entry; 47 a corner on that one's key is derived;
-# 43 so are all in its frame when there is no memory to note it.
+# 43 so are all in its frame when there is no memory to note it; 48 a world polygon
+# that can't derive its corner leaves it on its pixel, 49 one that can asks the
+# order and not the corner's key: the edge between the two tears; 50 a corner with no
+# entry moved onto the same pixel is forgotten; 51 a projection whose pixel has other
+# points is taken for a corner's own; 52 a corner beside one behind the eye is moved (#266).
 add_executable(test_vcache_full test_vcache_full.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
@@ -168,7 +172,7 @@ target_compile_definitions(test_vcache_full PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_full PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_full PRIVATE -m32 -no-pie)
 add_test(NAME vcache_full COMMAND test_vcache_full)
-foreach(m 27 28 31 32 43 44 45 46 47)
+foreach(m 27 28 31 32 43 44 45 46 47 48 49 50 51 52)
   add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
   set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT VC_FULL_MUTANT=${m})
   spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")

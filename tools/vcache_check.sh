@@ -10,7 +10,7 @@
 # walk with the three. Exit 0 passed, 1 a picture is worse than the base's, 2 a build or
 # a run failed.
 #
-# Two measures, each of a picture of 960x544 against the reference's:
+# Three measures, each of a picture of 960x544, the first two against the reference's:
 #  - pixels: the polygons painted in their order; the pixels whose texture lies 4
 #    pixels or more from where the reference has it. Worse: over 100 more than the
 #    base's. What a player can see.
@@ -19,6 +19,13 @@
 #    on the screen. Worse: over 100 pixels of them. A corner at another point's place
 #    is a fault behind a wall too: one step to the side shows it. A draft of #378's fix
 #    had such ones (level 51, 750 pixels off) that no pixel showed.
+#  - edges: two polygons that share an edge (the same two pixel keys) and draw one of
+#    its ends 1 pixel or more apart, where the base's meet. Worse: one such edge that is
+#    whole in the reference. The two above judge every polygon alone, so they pass a
+#    picture where one moved to its right place and its neighbour didn't: #378's rule had
+#    57 of them in level 51 at 4x, #383's a torn glow in 43. Hidden edges count as well.
+#    An edge whose ends meet but whose texture slides along it (another perspective) by a
+#    pixel is counted apart, in the last figures, and fails nothing.
 # 4 pixels are about two of the game's own (512x240): less is the wobble the fix leaves
 # anyway and hard to see. 100 pixels are a 10x10 spot, 1/5000 of the picture: a few far
 # polygons' worth, too small to find in a moving picture.
@@ -34,12 +41,13 @@
 #
 # Every call makes a new folder (its path is printed first and last) and this script
 # removes nothing, there or elsewhere: clear old ones by hand (three builds take 400 MB,
-# a walk under 1 MB). In it, LEVEL-SCALE.txt lists the pictures that differ.
+# a walk under 1 MB). In it, LEVEL-SCALE.txt lists the pictures that differ, and those
+# as wrong as the base's.
 #
 # Environment: OUT (build/vcache-check: where the new folder is made), DISC
 # (disc/files), NEW_BIN and STRICT_BIN (instead of building the working tree), HOST_ARGS (cmake's for
 # this host; on a Mac set here, docs/host-build.md has the others'), BASE_ENV and
-# NEW_ENV (VC_CHECK_MUTANT=44: does it still catch one?). A base older than this check
+# NEW_ENV (VC_CHECK_MUTANT=44: does it still catch one? 48: by the edges alone). A base older than this check
 # has no VC_CHECK: give it as a spyro with it put in.
 set -u
 cd "$(dirname "$0")/.." || exit 2
