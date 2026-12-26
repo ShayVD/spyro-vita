@@ -7,7 +7,9 @@
  *                        working memory and what it hands to the vertex table
  *   all kept             every polygon drawn is in the list, by its address
  *   no open side         a side of a polygon lies on the outline, or another
- *                        polygon has the same two corners, to the last bit
+ *                        polygon has the same two corners, to the last bit. (A
+ *                        corner at the clipper's own fraction needn't be on the
+ *                        outline: draws with one are counted apart)
  *   depth                a corner's is the net's at its place
  *
  *   test_sky_cut_env [-m MUTANT] */
@@ -27,7 +29,8 @@ int g_sky_cut_mutant;
 extern char g_WorldOT[], D_8006FCF4[], D_800757B0[], D_80075780[], D_80075798[], D_80077EA0[], D_8007AA00[];
 extern char D_8007575C[], D_800757D4[], D_80075934[];
 extern int g_fast_render;
-extern P32F(uint32_t *) s1_scratch_relocs[];
+typedef P32F(uint32_t *) ScratchWord;
+extern ScratchWord s1_scratch_relocs[];
 void SetGeomOffset(int ofx, int ofy);
 void SetGeomScreen(int h);
 u32 func_8004F4BC(u32, u32, u32, u32, u32, u32, u32, u32);
@@ -37,6 +40,7 @@ u32 func_80050240(u32, u32, u32, u32, u32, u32, u32, u32);
 #define ADDR(p) ((u32)(uintptr_t)P32_ENC(p))
 /* overlay space, all of it free here */
 enum { AT_SKY = 0x80090000u, AT_PRIMS = 0x80190000u, AT_OT = 0x801F0000u, PRIMS = 0x50000, OT = 0x4000 };
+enum { WORK = 12704 }; /* D_8006FCF4, the clipper's working memory: its size on the disc */
 enum { COLS = 14, ROWS = 11, SECTORS = 2 }; /* a sector's net; the second lies beside the first */
 
 /* port.c's start, as far as the clipper needs it (tests/terrain/test_terrain_env.c) */
@@ -49,7 +53,7 @@ typedef struct {
 extern const PsxImage s1_psx_image[];
 #endif
 static void start(void) {
-  P32F(uint32_t *) *r;
+  ScratchWord *r;
   psx_arena_init();
 #if SPYRO_PSX_LAYOUT
   for (const PsxImage *p = s1_psx_image; p->psx_addr; p++)
@@ -78,7 +82,6 @@ static int rnd(int n) {
 
 typedef struct {
   double x, y, iw; /* on screen, 1 / depth */
-  uint32_t key;
 } Vert;
 static Vert s_v[SECTORS][ROWS * COLS];
 static int s_tri[SECTORS][(ROWS - 1) * (COLS - 1) * 2][3], s_ntri;
@@ -92,7 +95,7 @@ static void make_sky(void) {
   for (i = 0; i < ROWS; i++)
     for (j = 0; j < COLS * SECTORS - 1; j++) {
       const double sx = -420 + j * 52 + rnd(24), sy = -90 + i * 42 + rnd(20);
-      z[i][j] = 700 + rnd(900);
+      z[i][j] = 250 + rnd(250); /* (a sector's offsets have 11, 11 and 10 bits) */
       x[i][j] = (int)((sx - 256) * z[i][j] / 341), y[i][j] = (int)((sy - 120) * z[i][j] / 341);
     }
   sky[0] = SECTORS;
@@ -100,9 +103,13 @@ static void make_sky(void) {
   s_ntri = 0;
   for (s = 0; s < SECTORS; s++) {
     /* the two share a column: the same points, each sector's own */
-    const int j0 = s * (COLS - 1), ox = s ? 1900 : 300, oy = 500, oz = 600, n = ROWS * COLS;
+    const int j0 = s * (COLS - 1), n = ROWS * COLS;
     u32 *const sec = p;
-    int nt = 0;
+    int nt = 0, ox = -9999, oy = -9999, oz = 9999;
+    for (i = 0; i < n; i++) {
+      const int r = i / COLS, c = j0 + i % COLS;
+      ox = x[r][c] > ox ? x[r][c] : ox, oy = y[r][c] > oy ? y[r][c] : oy, oz = z[r][c] < oz ? z[r][c] : oz;
+    }
     sky[2 + s] = ADDR(sec);
     sec[0] = 0, sec[1] = 16u | 1000u << 16;                  /* its sphere: in front */
     sec[2] = (u32)(ox & 0xFFFF) | (u32)oy << 16, sec[3] = (u32)n | (u32)oz << 16;
@@ -115,7 +122,8 @@ static void make_sky(void) {
         exit(1);
       }
       *p++ = (u32)dz << 21 | (u32)dx << 10 | (u32)dy;
-      s_v[s][i] = (Vert){256 + X * 341.0 / Z, 120 + Y * 341.0 / Z, 1.0 / Z, 0};
+      /* the game puts x + (y << 16) together (ProjectVertex), so an x below 0 takes one from y */
+      s_v[s][i] = (Vert){256 + X * 341.0 / Z, 120 + (Y - (X < 0)) * 341.0 / Z, 1.0 / Z};
     }
     for (i = 0; i < 16; i++) /* colours */
       *p++ = 0x30000000u | (u32)rnd(1 << 24);
@@ -199,11 +207,12 @@ typedef struct {
   u32 from, to; /* its primitives */
 } Portal;
 
-static unsigned s_polys, s_left, s_lost, s_open, s_sides, s_edge, s_depth, s_far, s_own, s_draws, s_changed, s_most;
-static double s_worst_edge, s_worst_depth;
+static unsigned s_polys, s_left, s_lost, s_open, s_sides, s_edge, s_depth, s_far, s_draws, s_changed, s_most;
+static unsigned s_own_edge, s_own_off; /* in draws with a corner at the clipper's own fraction */
+static double s_worst_edge, s_worst_own, s_worst_depth;
 
 /* memory as a draw left it */
-static uint8_t s_mem[2][PRIMS + OT + 0x4000];
+static uint8_t s_mem[2][PRIMS + OT + WORK];
 static uint32_t s_hands[2][1 << 16], s_nhands[2];
 
 static void draw(Portal *p, int n, int slot) {
@@ -213,7 +222,7 @@ static void draw(Portal *p, int n, int slot) {
   memcpy(m, view, sizeof view);
   memset(PSX_ARENA(AT_PRIMS), 0, PRIMS);
   memset(PSX_ARENA(AT_OT), 0, OT);
-  memset(D_8006FCF4, 0, 0x4000);
+  memset(D_8006FCF4, 0, WORK);
   W(g_WorldOT, 0) = ADDR(PSX_ARENA(AT_OT));
   W(D_800757B0, 0) = ADDR(PSX_ARENA(AT_PRIMS));
   W(D_80075780, 0) = ADDR(PSX_ARENA(AT_PRIMS + PRIMS));
@@ -234,7 +243,7 @@ static void draw(Portal *p, int n, int slot) {
   }
   memcpy(s_mem[slot], PSX_ARENA(AT_PRIMS), PRIMS);
   memcpy(s_mem[slot] + PRIMS, PSX_ARENA(AT_OT), OT);
-  memcpy(s_mem[slot] + PRIMS + OT, D_8006FCF4, 0x4000);
+  memcpy(s_mem[slot] + PRIMS + OT, D_8006FCF4, WORK);
   memcpy(s_hands[slot], s_hand, sizeof s_hand);
   s_nhands[slot] = s_nhand;
 }
@@ -267,7 +276,7 @@ static double net(double x, double y, double *room) {
   return iw;
 }
 
-static void check(const Portal *p, uint32_t id) {
+static void check(const Portal *p, uint32_t id, int own) {
   uint32_t at = p->from + 4; /* (a word before the first: ChainBegin) */
   unsigned ns = 0, i, k, run;
   while (at < p->to) {
@@ -296,7 +305,7 @@ static void check(const Portal *p, uint32_t id) {
         const double x = (short)c[0].key + .5 + c[0].v.dx, y = (short)(c[0].key >> 16) + .5 + c[0].v.dy;
         double room;
         const double iw = net(x, y, &room), err = fabs(iw * c[0].v.w - 1);
-        /* (its place is cut to 1/256 pixel, and depth moves by less than 1% a pixel) */
+        /* (its place is cut to 1/256 pixel, and depth moves by some 2% a pixel at most) */
         s_depth += !(err < 2e-3);
         if (err > s_worst_depth)
           s_worst_depth = err;
@@ -318,11 +327,13 @@ static void check(const Portal *p, uint32_t id) {
       const double a[2] = {(short)c[0].key + .5 + c[0].v.dx, (short)(c[0].key >> 16) + .5 + c[0].v.dy};
       const double b[2] = {(short)c[1].key + .5 + c[1].v.dx, (short)(c[1].key >> 16) + .5 + c[1].v.dy};
       const double d = off_outline(&p->o, a, b);
-      s_edge++;
-      if (d > s_worst_edge)
-        s_worst_edge = d;
-      s_open += d > 1.5;
-      s_own += d > 1. / 128 + 1e-6 && d <= 1.5;
+      double *const worst = own ? &s_worst_own : &s_worst_edge;
+      if (d > *worst)
+        *worst = d;
+      if (own)
+        s_own_edge++, s_own_off += d > 2;
+      else
+        s_edge++, s_open += d > 1. / 128; /* (its place is cut to 1/256 pixel each way) */
     }
   }
 }
@@ -341,6 +352,7 @@ int main(int argc, char **argv) {
     return printf("sky cut env FAIL: no context\n"), 1;
   for (i = 0; i < (g_sky_cut_mutant ? 40 : 400); i++) {
     const int n = 1 + (i & 1);
+    const unsigned own = cut->made.own_t;
     Portal p[2];
     int k;
     if (i % 20 == 0)
@@ -358,16 +370,17 @@ int main(int argc, char **argv) {
     if (s_nhand > s_most)
       s_most = s_nhand;
     for (k = 0; k < n; k++)
-      check(&p[k], g_nd.id);
+      check(&p[k], g_nd.id, cut->made.own_t != own);
     s_draws++;
     nd_list_linked();
   }
   s_left = cut->made.full;
   psx_sky_cut_line(cut, line, sizeof line);
   puts(line);
-  printf("%u draws, %u polygons, %u sides (%u on the outline, at most %.4f pixels off it, %u of them past 1/128); "
-         "depths at most %.6f apart; %u corners more than 3 pixels from their own\n",
-         s_draws, s_polys, s_sides, s_edge, s_worst_edge, s_own, s_worst_depth, s_far);
+  printf("%u draws, %u polygons, %u sides, %u of them on the outline, at most %.4f pixels off it; in draws with a corner "
+         "at the clipper's own fraction %u, at most %.4f, %u of them over 2; depths at most %.6f apart; %u corners more "
+         "than 3 pixels from their pixel\n",
+         s_draws, s_polys, s_sides, s_edge, s_worst_edge, s_own_edge, s_worst_own, s_own_off, s_worst_depth, s_far);
 #define CHECK(ok, ...)                                                         \
   do {                                                                         \
     if (!(ok)) {                                                               \
@@ -382,7 +395,9 @@ int main(int argc, char **argv) {
   CHECK(!s_changed, "%u draws' memory or hand-overs aren't as with 0", s_changed);
   CHECK(!s_left && !cut->made.odd, "%u polygons left out, %u of them not the clipper's", s_left, cut->made.odd);
   CHECK(!s_lost, "%u polygons not in the list", s_lost);
+  CHECK(s_edge > (g_sky_cut_mutant ? 100u : 5000u), "only %u sides on the outline", s_edge);
   CHECK(!s_open, "%u sides without a neighbour or the outline", s_open);
+  CHECK(s_own_off * 200 <= s_own_edge, "%u of %u sides over 2 pixels off the outline", s_own_off, s_own_edge);
   CHECK(!s_depth, "%u corners at another depth than the sky's there", s_depth);
   printf("sky cut env: %s\n", bad ? "FAILED" : "ok");
   return bad;

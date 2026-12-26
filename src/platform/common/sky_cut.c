@@ -65,7 +65,9 @@ SkyCut *psx_sky_cut_begin(SkyCut *s, uint32_t id, const void *prim, int ofx, int
     s->made.lists++;
   }
   /* A list's primitives lie one after the other. One drawn from here a second
-   * time (--fast-render-check) is written over */
+   * time (--fast-render-check) is written over. So is what is left of a list whose
+   * id has come round again (it has 11 bits of count); of that, polygons at lower
+   * addresses stay, and their marks keep them from being an answer */
   while (l->n && (int32_t)(at - l->p[l->n - 1].at) <= 0 && !MUTANT(15))
     l->n--;
   l->hint = 0;
@@ -154,9 +156,11 @@ INL int after(const SkyCorner *a, const SkyCorner *b) {
  * Further apart, or with the crossing past an end, the side runs nearly along the
  * line and a fraction of a pixel decides where they cross, if they do. There the
  * place at the clipper's own fraction is taken, which is still on the exact side.
- * It is within about a pixel of the line, and the outline was pushed 2 pixels out
- * behind the portal's frame (cyclorama_hand.c). 8 is also where the vertex
- * table gives up a cut (vcache.c derive_hand).
+ * That is seldom far from the line, but it can be, where an end is a cut itself
+ * and its place is some pixels along from its pixel. Of 5,107 on two routes 77
+ * were over 2 pixels off, which is what the outline was pushed out behind the
+ * portal's frame (cyclorama_hand.c), 47 of them inside, by 7.3 at most. 8 is also
+ * where the vertex table gives up a cut (vcache.c derive_hand).
  *
  * Never inlined: the host's x87 keeps more bits of a value than it stores, and
  * two copies of this code could keep different ones. */
@@ -309,8 +313,8 @@ void psx_sky_cut_line(const SkyCut *s, char *out, size_t len) {
   if (m->portals)
     snprintf(out, len,
              "sky cut: %u lists with a portal, %u portals, %u polygons kept (at most %u in a list), %u left out for "
-             "want of room, %u of them not the clipper's; %u vertices worked out, %u cuts, %u of them at the clipper's own fraction; the walk: %u "
-             "lists, %u with none; %u polygons answered, %u absent",
-             m->lists, m->portals, m->polys, m->peak, m->full, m->odd, m->verts, m->cuts, m->own_t, r->lists, r->none, r->found,
-             r->absent);
+             "want of room, %u of them not the clipper's; %u vertices worked out, %u cuts, %u of them at the "
+             "clipper's own fraction; the walk: %u lists, %u with none; %u polygons answered, %u absent",
+             m->lists, m->portals, m->polys, m->peak, m->full, m->odd, m->verts, m->cuts, m->own_t, r->lists,
+             r->none, r->found, r->absent);
 }

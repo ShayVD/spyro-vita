@@ -56,8 +56,9 @@ extern "C" {
 /* The room. The most polygons a picture had was 1,212 (six home worlds and a
  * flight, #381), so a list has room for 69% more. A sector's triangles name its
  * vertices with 8 bits. The clipper's stack has 292 places (0x2000 bytes of 0x1C)
- * before the fog's colours start. A list is 90,124 bytes; the three lists and the
- * two contexts are 355,524 bytes, allocated when the switch is turned on. */
+ * before the fog's colours start. On the Vita a list is 90,124 bytes, and the
+ * three lists and the two contexts are 355,508, allocated when the switch is
+ * turned on. */
 enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SETS = 2 };
 #define SKY_CUT_SET(id) ((id) >> 11 & 1u) /* native_draw.h: the pool in a list's id */
 #define SKY_CUT_NO_T INT_MIN              /* the clipper's cut has no fraction (its divisor was 0) */
