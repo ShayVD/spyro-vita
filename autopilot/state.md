@@ -22,6 +22,23 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/vcache/"
       ],
       "started_at": "2026-12-25T09:15+0100"
+    },
+    {
+      "issue": 386,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "feat/386-wobble-fix-polygons-that-share-a-moved",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-386",
+      "files": [
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "tests/vcache/",
+        "tools/vcache_check.sh",
+        "tools/vcache_check.c",
+        "docs/host-build.md"
+      ],
+      "started_at": "2026-12-26T15:50+0100",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1167,3 +1184,4 @@ continue.
 - 2026-12-26T15:22+0100 #382's walks (ck12.out): handover 0: seven lists equal 3aefcbf4's byte for byte. Handover 4, new against develop's code with 4: 0 worse by pixels or polygons; 354 edges newly apart by 1.0 to 1.5 px (under one PS1 pixel), 5,416 closed. The script's reference runs with handover 0, so its columns say nothing about the hand-over. Asked before the merge: one edge traced, the widths of the closed ones, 21 sheets. Found: 51-4 has 449 wrong pictures with 0 and 12 with 4, no key without an entry: noted in #391; #383's telling walks also with handover 4, to see whether #383 is still worth it then.
 - 2026-12-26T15:44+0100 #382: the 354 edges traced by the worker: none is a common edge of two faces (the check pairs corners by pixel; hk382.out: both ends the same point 0, one 65, none 289); of the 5,416 closed 1,831 are real. Main looked at the sheets of the widest three in 14-4, 52-2, 43-4, 62-2, 50-4 and at the largest other differences (51-4's and 62-4's crops have no differing pixel, by the worker's count): nothing to be seen. Merging 02751fac.
 - 2026-12-26T15:46+0100 #382 MERGED as D344 (bdb7ebec, develop 4824dd1e pushed); it stays open and blocked for its Vita runs. Worktree and branch gone. #383's worker measures its walks with handover 4: 51 at 4x has 0 wrong pictures left there, the other level-scales follow.
+- 2026-12-26T15:50+0100 #383 measured with handover 4 in base, new and reference (ck20.out, 24,937 pictures): 0 wrong pictures left in the eight telling level-scales, against 671 with 0 (#383's first form would leave 445). So the second form isn't run: #383 waits for the hand-over's Vita verdict, like #391. The worker still runs the other 22 level-scales. #386 started (brief-386.md, variant N, second reference).
