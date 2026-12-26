@@ -25,7 +25,9 @@
 #    picture where one moved to its right place and its neighbour didn't: #378's rule had
 #    57 of them in level 51 at 4x, #383's a torn glow in 43. Hidden edges count as well.
 #    An edge whose ends meet but whose texture slides along it (another perspective) by a
-#    pixel is counted apart, in the last figures, and fails nothing.
+#    pixel is counted apart and fails nothing. So are the shared ones: two different points
+#    can lie on one pixel, and of two polygons with the same two keys only those with the same
+#    depths at both ends have an edge in common (#386: none of #383's 354 newly torn ones was).
 # 4 pixels are about two of the game's own (512x240): less is the wobble the fix leaves
 # anyway and hard to see. 100 pixels are a 10x10 spot, 1/5000 of the picture: a few far
 # polygons' worth, too small to find in a moving picture.
@@ -33,6 +35,13 @@
 # The reference stops (abort, "the reference has no room") where it would drop a
 # projection or put one in the overflow itself: then it is none. Not seen here: colours,
 # holes a transparent texel makes, polygons the wobble fix isn't asked for.
+#
+# A second reference beside it (#386): STRICT_ENV="VC_GRID_CORNER=1" plays each walk a fourth
+# time, the reference's build with those settings, for a change that finds a point the reference
+# has at another place (a corner the grid moved lies on a model's pixel: today's reference takes
+# the model's point). Then a picture fails when it is worse against both (by pixels, by
+# polygons, or by an edge that is shared), and LEVEL-SCALE-judge.txt lists each polygon that moved
+# 4 pixels or more farther from one of them, for something that knows the right place.
 #
 # The walks: a level's number and the draw distance (4 also runs the 60 Hz logic with
 # the whole level drawn). Default 51-4 (the table full, keys with no entry), 62-2 and
@@ -50,7 +59,7 @@
 # Environment: OUT (build/vcache-check: where the new folder is made), DISC
 # (disc/files), NEW_BIN and STRICT_BIN (instead of building the working tree), HOST_ARGS (cmake's for
 # this host; on a Mac set here, docs/host-build.md has the others'), BASE_ENV and
-# NEW_ENV (VC_CHECK_MUTANT=44: does it still catch one? 48: by the edges alone). A base older than this check
+# NEW_ENV (VC_CHECK_MUTANT=44: does it still catch one? 48: by the edges alone), STRICT_ENV (above). A base older than this check
 # has no VC_CHECK: give it as a spyro with it put in.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -136,12 +145,23 @@ for t in "$@"; do
   # shellcheck disable=SC2086
   run "$dir" new "$new_bin" VC_CHECK_RUN=1 ${NEW_ENV:-} &
   run "$dir" strict "$strict_bin" VC_CHECK_RUN=1 &
+  runs="base new strict"
+  if [ -n "${STRICT_ENV:-}" ]; then
+    mkfifo "$dir/second.0" "$dir/second.1" || exit 2
+    # shellcheck disable=SC2086
+    run "$dir" second "$strict_bin" VC_CHECK_RUN=1 $STRICT_ENV &
+    runs="$runs second"
+  fi
   for k in 0 1; do
-    { "$out/vcache_check" "$dir/base.$k" "$dir/new.$k" "$dir/strict.$k" "$level" "$dir/list.$k" > "$dir/sum.$k"
+    { set --
+      [ -n "${STRICT_ENV:-}" ] && set -- "$dir/second.$k" "$dir/judge.$k"
+      "$out/vcache_check" "$dir/base.$k" "$dir/new.$k" "$dir/strict.$k" "$level" "$dir/list.$k" "$@" > "$dir/sum.$k"
       echo $? > "$dir/exit.$k"; } &
   done
   wait
   { sed 's/^/logic /' "$dir/list.0"; sed 's/^/in-between /' "$dir/list.1"; } > "$out/$t.txt"
+  [ -z "${STRICT_ENV:-}" ] ||
+    { sed 's/^/logic /' "$dir/judge.0"; sed 's/^/in-between /' "$dir/judge.1"; } > "$out/$t-judge.txt"
   for k in 0 1; do
     e=$(cat "$dir/exit.$k")
     echo "$t $([ $k = 0 ] && echo logic || echo in-between): $(tail -1 "$dir/sum.$k")"
@@ -151,8 +171,9 @@ for t in "$@"; do
       fail=2
     fi
   done
-  grep WORSE "$out/$t.txt" | head -5
-  for r in base new strict; do
+  # (with a second reference, worse against one alone fails nothing)
+  grep "$([ -n "${STRICT_ENV:-}" ] && echo FAILS || echo WORSE)" "$out/$t.txt" | head -5
+  for r in $runs; do
     if [ "$(cat "$dir/$r.exit")" != 0 ]; then
       echo "$t: the $r run failed ($dir/$r.txt) $(grep -a "vcache_check:" "$dir/$r.txt" | head -1)"
       fail=2
