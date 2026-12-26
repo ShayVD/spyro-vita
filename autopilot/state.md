@@ -22,7 +22,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/vcache/",
         "tools/vcache_check.sh",
         "tools/vcache_check.c",
-        "docs/host-build.md"
+        "docs/host-build.md",
+        "src/platform/vita/main.c"
       ],
       "started_at": "2026-12-26T15:50+0100",
       "reported": false
@@ -1189,3 +1190,4 @@ continue.
 - 2026-12-26T16:16+0100 handover=4 is right where today's default is wrong: of 674 land polygons placed 4 px or more apart the terrain's C stage has 650 at 4's place, 0 at 0's (hoc.out, hojt/). Main looked at view/ho-land-1.png and ho-land-2.png: 52 at 2x vb 8238 is a visible slit in the grass with handover 0, whole with 4. ck21: 794 and 158 become 1 and 0. #383's text posted, labelled blocked (waits for the hand-over's Vita verdict). #386's main question is now whether the renderer's name in every frame cures this with handover 0.
 - 2026-12-26T16:33+0100 #391 labelled blocked with #383 (both wait for the hand-over's Vita verdict); #383's worker entry removed, its branch 42ceabb7 and worktree kept. #386's worker runs the terrain stage's 674 polygons and 22-4, 53-4 on variant N; #381's looks at the other home worlds' portals. For the Vita a new VPK is needed after #386: spyro-vita-382-1.vpk has #378's second version.
 - 2026-12-26T16:41+0100 #386, decided by main: the worker's "grid rule" (a corner takes the renderer's named place, also over a lone entry on its pixel, when two of the polygon's other corners prove by the frame's order that it is a piece of that grid) instead of variant N: of the 650 land polygons with a verdict it puts 650 at the stage's place with handover 0 (develop 1, N in every frame 333); over five walks 13,370 right, 9 wrong, 1,631 fit both, 110 without a face. It changes 7 to 31% of ordinary pictures and costs a lookup for land quads, so: behind a switch, default 0, until a Vita run of all four (handover 0 and 4, rule 0 and 1). Asked before the long run: slits at T-junctions counted in the picture, the 9 and the 8 left over explained, chance matches, lookup counts.
+- 2026-12-26T17:20+0100 #386's worker has the grid rule and its switch uncommitted in its worktree (src/platform/vita/main.c added to its files and to the issue) and counts slits (hol3); #381's still looks at the home worlds' portals. No reports yet; nothing else could start without crowding the Mac (load 17 to 26, other projects).
