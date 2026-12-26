@@ -11,17 +11,40 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 383,
+      "issue": 386,
       "attempt": 1,
       "agent": "a2a92bd15a71edc4b",
-      "branch": "feat/383-perspective-is-lost-on-ambiguous-corners",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-383",
+      "branch": "feat/386-wobble-fix-polygons-that-share-a-moved",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-386",
       "files": [
         "src/platform/common/vcache.c",
         "src/platform/common/psx_vcache.h",
-        "tests/vcache/"
+        "tests/vcache/",
+        "tools/vcache_check.sh",
+        "tools/vcache_check.c",
+        "docs/host-build.md",
+        "src/platform/vita/main.c"
       ],
-      "started_at": "2026-12-25T09:15+0100"
+      "started_at": "2026-12-26T15:50+0100",
+      "reported": false
+    },
+    {
+      "issue": 381,
+      "attempt": 1,
+      "agent": "a1b60b7769ba0cf2c",
+      "branch": "fix/381-portal-sky-a-cut-corner-takes-another",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-381",
+      "files": [
+        "src/game/sky_clip_hand.c",
+        "src/platform/common/",
+        "tests/",
+        "CMakeLists.txt",
+        "src/platform/vita/main.c",
+        "docs/host-build.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-26T15:52+0100",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1167,3 +1190,22 @@ continue.
 - 2026-12-26T15:22+0100 #382's walks (ck12.out): handover 0: seven lists equal 3aefcbf4's byte for byte. Handover 4, new against develop's code with 4: 0 worse by pixels or polygons; 354 edges newly apart by 1.0 to 1.5 px (under one PS1 pixel), 5,416 closed. The script's reference runs with handover 0, so its columns say nothing about the hand-over. Asked before the merge: one edge traced, the widths of the closed ones, 21 sheets. Found: 51-4 has 449 wrong pictures with 0 and 12 with 4, no key without an entry: noted in #391; #383's telling walks also with handover 4, to see whether #383 is still worth it then.
 - 2026-12-26T15:44+0100 #382: the 354 edges traced by the worker: none is a common edge of two faces (the check pairs corners by pixel; hk382.out: both ends the same point 0, one 65, none 289); of the 5,416 closed 1,831 are real. Main looked at the sheets of the widest three in 14-4, 52-2, 43-4, 62-2, 50-4 and at the largest other differences (51-4's and 62-4's crops have no differing pixel, by the worker's count): nothing to be seen. Merging 02751fac.
 - 2026-12-26T15:46+0100 #382 MERGED as D344 (bdb7ebec, develop 4824dd1e pushed); it stays open and blocked for its Vita runs. Worktree and branch gone. #383's worker measures its walks with handover 4: 51 at 4x has 0 wrong pictures left there, the other level-scales follow.
+- 2026-12-26T15:50+0100 #383 measured with handover 4 in base, new and reference (ck20.out, 24,937 pictures): 0 wrong pictures left in the eight telling level-scales, against 671 with 0 (#383's first form would leave 445). So the second form isn't run: #383 waits for the hand-over's Vita verdict, like #391. The worker still runs the other 22 level-scales. #386 started (brief-386.md, variant N, second reference).
+- 2026-12-26T15:52+0100 #381 step 1 started (worker a1b60b7769ba0cf2c, look only, at most 2 heavy processes, no source changes): is the portal horizon's kink still there after D343, and can it be seen in motion?
+- 2026-12-26T16:16+0100 handover=4 is right where today's default is wrong: of 674 land polygons placed 4 px or more apart the terrain's C stage has 650 at 4's place, 0 at 0's (hoc.out, hojt/). Main looked at view/ho-land-1.png and ho-land-2.png: 52 at 2x vb 8238 is a visible slit in the grass with handover 0, whole with 4. ck21: 794 and 158 become 1 and 0. #383's text posted, labelled blocked (waits for the hand-over's Vita verdict). #386's main question is now whether the renderer's name in every frame cures this with handover 0.
+- 2026-12-26T16:33+0100 #391 labelled blocked with #383 (both wait for the hand-over's Vita verdict); #383's worker entry removed, its branch 42ceabb7 and worktree kept. #386's worker runs the terrain stage's 674 polygons and 22-4, 53-4 on variant N; #381's looks at the other home worlds' portals. For the Vita a new VPK is needed after #386: spyro-vita-382-1.vpk has #378's second version.
+- 2026-12-26T16:41+0100 #386, decided by main: the worker's "grid rule" (a corner takes the renderer's named place, also over a lone entry on its pixel, when two of the polygon's other corners prove by the frame's order that it is a piece of that grid) instead of variant N: of the 650 land polygons with a verdict it puts 650 at the stage's place with handover 0 (develop 1, N in every frame 333); over five walks 13,370 right, 9 wrong, 1,631 fit both, 110 without a face. It changes 7 to 31% of ordinary pictures and costs a lookup for land quads, so: behind a switch, default 0, until a Vita run of all four (handover 0 and 4, rule 0 and 1). Asked before the long run: slits at T-junctions counted in the picture, the 9 and the 8 left over explained, chance matches, lookup counts.
+- 2026-12-26T17:20+0100 #386's worker has the grid rule and its switch uncommitted in its worktree (src/platform/vita/main.c added to its files and to the issue) and counts slits (hol3); #381's still looks at the home worlds' portals. No reports yet; nothing else could start without crowding the Mac (load 17 to 26, other projects).
+- 2026-12-26T18:02+0100 #386: grid_corner= (VC_GRID_CORNER, default 0) written, uncommitted. Main looked at view/cases-1, cases-2, open-1: the rule closes 52-2 vb 8238's slit, straightens 43-4 vb 9269 and 62-4 vb 8856 (#389's case; handover 4 alone doesn't), closes 23-2 vb 7540's hole. handover=4 ALONE opens visible slits at 23-4 vb 6890 and 63-4 vb 9440, both closed with the rule on too: 4 should not become the default without it. The worker found and fixed its own hole in 51-4 (1,489 px opened, now 0; 677 closed). Asked: opened pixels split by the terrain stage, and how often 4 alone tears.
+- 2026-12-26T18:08+0100 #381 step 1 decided by main from the strips in runs/vita/issue-381-1/pics: the fault shows in motion. Stone Hill portal, fl-6708-6713: the horizon rises toward the pillar at 6708, 6710, 6711 and is straight at 6709, 6712, 6713, with handover 0 and 4 alike; the portal's edge also has notches (6710, i10-6539, off-h50), so a cut corner takes another point's place as well as its depth. Step 2 is to be planned (cause, smallest change, cost) before any source change, in sky_clip_hand.c and cyclorama_hand.c if possible: vcache.c stays #386's until its merge. #386's worker counts on (load 15, disk 52 GB).
+- 2026-12-26T18:09+0100 #386: open-1's five spots by the terrain stage: of 912 opened px 518 were today's spill, 178 the stage has land (123 of them one row of an edge-on strip's outline, 11 a slit), 216 neither. 12-2 vb 8894 is cured too, but hidden behind nearer ground. Main has seen open-1 to open-4; asked for the stage's answer on open-2 rows 3 to 6 (a wall loses a band there) before the commit, and slits opened against closed per level-scale.
+- 2026-12-26T18:15+0100 #386 form settled (main saw view/open2-stage.png and slit-1.png): the wall band at 22-4 vb 7127 is today's spill (moved corner 0.00 px from the stage's with the rule, 89.2 px today). Corrected count over the eleven largest opened spots: 2,661 px opened, 2,464 a spill gone, 197 land in front (outline), 0 slits; the 11 slit px of the note before came from a fault in the count. The worker commits now; the 35-level run carries the slit count, telling walks first.
+- 2026-12-26T18:17+0100 #381 step 1 reported and accepted (comment on the issue, body updated): the fault shows in motion, handover 0 and 4 alike: horizon up to 6 rows off at Stone Hill vb 6710/6711 and exact in the pictures round them; 712 of 8,136 frames over 1,000 px off, 374 with handover 4. Decided: a list of the sky clipper's own corners, read by one test in psx_vcache_poly, behind a switch, default 0 until a Vita run. Worker a1b60b7769ba0cf2c resumed for part A (the list, no file of #386's; brief-381-2.md); part B after #386's merge.
+- 2026-12-26T18:54+0100 #386 committed on its branch (b24005f6), its level run is going; main read the diff: no fault found, two questions sent (quads taken with only unknown corners in a full table; the range of the name's place back). #381 part A: a first commit (9223a420) and its tests in work. Load 40, mostly other projects; 49 GB free.
+- 2026-12-26T19:30+0100 #386, 7 of 12 telling walks in, handover 0: the rule moved 5,650 points; the terrain stage has 5,544 at the rule's place, 0 at today's, 3 both, 54 of two minds, 49 open. 0 pictures worse against both references; with the rule off every stream equals develop's (handover 0 and 4). Quads taken with only unknown corners in 51-4's full table: 1,054 moved, 1,053 right, 0 wrong. The name's place back is always 4, 6, 8, 16 or 18. No code change needed. #381's linux32 build held our build lock for 30 minutes while queueing for Docker behind kh1: asked to give it up (part A needs no container).
+- 2026-12-26T19:49+0100 #381 part A reported (d3e9697f): the sky clipper's own corner list behind VC_SKY_CUT, default 0; 22,320 pictures of two scans the same by hash with 0; 312,775 portal-sky polygons all answered with 1; 50 unit checks, 15 + 3 mutants, sanitizers clean; 355 KB on the Vita, only with the switch on; no linux32 run yet. Decided: the fallback place is the clipper's own pixel (at most 1.29 px off the line, the outline is pushed 2 px out), not its own fraction (up to 7.3 px inside, 47 corners could show as notches). Worker resumed for that; part B after #386's merge.
+- 2026-12-26T20:07+0100 #381 part A's second commit 5ad12d11 accepted: fallback corners on the clipper's own pixel, 0 of 5,078 over 2 px off the line (77 before), furthest inside 1.05 px; 58 unit checks, 18 + 5 mutants, sanitizers clean; 22,320 pictures the same by hash with 0. New and not looked at: 1,243 of 312,775 polygons fold over, 94 of them over 1 px thick. The worker makes those pictures and part B's now with a throwaway reader.
+- 2026-12-26T20:33+0100 #386's numbers accepted (b24005f6, 3a467063), 12 telling level-scales, rule 0 and 1 at handover 0 and 4: rule 0 is develop by hash; slits opened 27 pictures/57 px, closed 574/33,577 at handover 0 (27/56 and 428/31,412 at 4); 10,973 points moved, 10,775 at the rule's place by the terrain stage, 0 at today's; 0 worse against both references by pixels, polygons and shared edges. Main has seen the four sheets. handover=4 alone still opens slits and thins Spyro's crest (62 at 4x vb 8931, noted on #385): not a default without grid_corner. Filed #392 (rim corner) and #393 (near pieces, blocked). Left: ThreadSanitizer, drawing check, ctest, 58 level-scales; the gate starts beside the walks. vcache.c is frozen on that branch, so #381 part B can start from it.
+- 2026-12-26T20:44+0100 #381: pictures of part A seen by main (p40-fallback-kink, folds-1-3, w30-worst, on-the-line-rest). The old faults are gone in all six worlds (Stone Hill's horizon at most 0.2 rows from exact, today 6.2); folds only overlap. The pixel fallback of 5ad12d11 bends the portal's edge up to 6 rows (Beast Makers 12108, 12111): replaced by the pixel moved onto the outline's line (3,955 corners, all 0.00 px off in the trial). Pictures that differ from exact over nine routes: today 122 of 278, on the line 23, and in the 14 of those looked at the reference is the crooked one. The worker does that change and then part B, from #386's branch at 3a467063 (vcache.c frozen there).
+- 2026-12-26T21:29+0100 #386: ThreadSanitizer 0 reports in three runs (control 316), the drawing check the same counts with the rule 0 and 1 at both hand-overs. The walk check differs in 22,970 packets with the rule against 492 without: the worker has to show that each is a corner the rule moved before the gate starts. The other level-scales run with all2.sh (four hosts instead of seven, the same comparisons, 51-4's 12 hashes the same); 10-4 took 2,177 s and 11-4 420 s at a load of 30. The gate starts beside them, the merge waits for all 70.
+- 2026-12-26T21:51+0100 #386: report in (reports/386-1.md), branch at b5f0e8c8 (docs only over 3a467063). The walk check's 22,970 are explained and accepted: its reference reads copies of the packets, for which the cache doesn't know the renderer; with the packets' own addresses told the count is 0. 44 corners in 19 of the rule's quads changed without being moved by it: they stay in place and only gain a better depth, accepted. Filed #394 (p3, outside the scope: the checks should pass the addresses). 22 of 70 level-scales in, all clean, about 2.5 hours left. The gate starts now; the merge waits for all 70.
