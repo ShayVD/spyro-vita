@@ -394,6 +394,8 @@ Where nothing is claimed (the title, menus) mode 1 isn't identical to mode 0 eit
 
 **A check that needs hardware:** `terrain_check=1` draws every vertex of a level through the shader and compares it with the C stage. On the PC 0 differ. Vita3K reads back zeros (D35), so there it checks nothing and says so.
 
+The check draws each vertex three times with `glDrawArrays`, and vitaGL's own index list for that holds 49,152 entries (`MAX_IDX_NUMBER`). Until #388 it drew a level in one call, so with over 16,384 near vertices (29 of the 35 levels) it read past the list: in Metalhead 3,753 of 20,137 and 10,031 of 26,415 vertices had no pixel, and up to 2,429 differed. The far shader, under the limit, had 0 differences. It now draws at most 16,384 vertices a call and says so when a level has more than its target's 32,768 pixels (the disc's most is 27,359). The game's terrain uses `glDrawElements` with its own indices and never had this limit. The new check hasn't run on hardware yet; until it has, the near shader there is unproven.
+
 ### 5d. Step 4 as built (#358)
 
 **New on the GPU with `terrain_gpu=1`:** sectors the game moves, recolours or retextures, and the presenter's in-between frame. **Still on the CPU:** the rest of 5c's table, and a sector whose *faces* changed (none in the 35 levels' tour).
