@@ -36,7 +36,9 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-381",
       "files": [
         "src/game/sky_clip_hand.c",
-        "src/game/cyclorama_hand.c"
+        "src/platform/common/",
+        "tests/",
+        "CMakeLists.txt"
       ],
       "started_at": "2026-12-26T15:52+0100",
       "reported": false
@@ -1195,3 +1197,4 @@ continue.
 - 2026-12-26T18:08+0100 #381 step 1 decided by main from the strips in runs/vita/issue-381-1/pics: the fault shows in motion. Stone Hill portal, fl-6708-6713: the horizon rises toward the pillar at 6708, 6710, 6711 and is straight at 6709, 6712, 6713, with handover 0 and 4 alike; the portal's edge also has notches (6710, i10-6539, off-h50), so a cut corner takes another point's place as well as its depth. Step 2 is to be planned (cause, smallest change, cost) before any source change, in sky_clip_hand.c and cyclorama_hand.c if possible: vcache.c stays #386's until its merge. #386's worker counts on (load 15, disk 52 GB).
 - 2026-12-26T18:09+0100 #386: open-1's five spots by the terrain stage: of 912 opened px 518 were today's spill, 178 the stage has land (123 of them one row of an edge-on strip's outline, 11 a slit), 216 neither. 12-2 vb 8894 is cured too, but hidden behind nearer ground. Main has seen open-1 to open-4; asked for the stage's answer on open-2 rows 3 to 6 (a wall loses a band there) before the commit, and slits opened against closed per level-scale.
 - 2026-12-26T18:15+0100 #386 form settled (main saw view/open2-stage.png and slit-1.png): the wall band at 22-4 vb 7127 is today's spill (moved corner 0.00 px from the stage's with the rule, 89.2 px today). Corrected count over the eleven largest opened spots: 2,661 px opened, 2,464 a spill gone, 197 land in front (outline), 0 slits; the 11 slit px of the note before came from a fault in the count. The worker commits now; the 35-level run carries the slit count, telling walks first.
+- 2026-12-26T18:17+0100 #381 step 1 reported and accepted (comment on the issue, body updated): the fault shows in motion, handover 0 and 4 alike: horizon up to 6 rows off at Stone Hill vb 6710/6711 and exact in the pictures round them; 712 of 8,136 frames over 1,000 px off, 374 with handover 4. Decided: a list of the sky clipper's own corners, read by one test in psx_vcache_poly, behind a switch, default 0 until a Vita run. Worker a1b60b7769ba0cf2c resumed for part A (the list, no file of #386's; brief-381-2.md); part B after #386's merge.
