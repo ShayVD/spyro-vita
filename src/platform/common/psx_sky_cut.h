@@ -21,7 +21,7 @@
  *  - a vertex is worked out once and copied to each triangle that has it;
  *  - a cut is worked out from the side's two ends in an order of their own,
  *    whichever way round the triangle has them (psx_sky_cut_side). A corner that
- *    stays on the clipper's pixel is on the same one for both: the clipper always
+ *    goes by the clipper's pixel has the same one for both: the clipper always
  *    cuts from the corner inside the outline to the one outside;
  *  - all of a portal's polygons are answered from the list, or none of them.
  *
@@ -91,7 +91,7 @@ typedef struct SkyCutList {
 typedef struct SkyCutMade { /* the writer's counts */
   uint32_t lists, portals, polys, peak; /* lists with a portal, portals, polygons kept, the most in a list */
   uint32_t verts, cuts; /* vertices worked out (a division each); cuts (two each) */
-  uint32_t own_t;       /* ... of those, left on the clipper's own pixel */
+  uint32_t own_t;       /* ... of those, by the clipper's own pixel */
   uint32_t full;        /* polygons left to the vertex table: their portal had no room */
   uint32_t odd;         /* ... or a corner kept wasn't the primitive's (never) */
 } SkyCutMade;
@@ -153,7 +153,8 @@ void psx_sky_cut_put(SkyCut *s, const void *xy0, const uint32_t *xy);
 void psx_sky_cut_end(SkyCut *s);
 
 /* The place where the side from-to is cut (sky_cut.c says how). Returns whether
- * it is on the line; 0: on the clipper's own pixel (key), or it has none */
+ * it is the crossing; 0: the point of the line by the clipper's own pixel (key), or
+ * it has none */
 int psx_sky_cut_side(SkyCorner *o, const SkyCorner *from, const SkyCorner *to, uint32_t e0, uint32_t e1, int t,
                      uint32_t key);
 

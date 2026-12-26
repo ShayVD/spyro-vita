@@ -13,9 +13,10 @@
  * not compared; 12 one list for both draws; 13 the half that waits has the other
  * half's corners; 14 a primitive written over not noticed; 15 a portal drawn twice
  * is kept twice; 16 a crossing with the depth at the clipper's fraction; 17 no crossing:
- * the place at the clipper's fraction of the exact side, not its pixel; 18 a crossing
+ * the place at the clipper's fraction of the exact side, not by its pixel; 18 a crossing
  * just 8 pixels away not taken; 19 the clipper's pixel from the side's other end, where
- * the triangle has it the other way round. */
+ * the triangle has it the other way round; 20 no crossing: the clipper's pixel itself,
+ * not the line's point by it; 21 the same by a line of no length. */
 #include "clip.h"
 #include "psx_sky_cut.h"
 
@@ -92,7 +93,7 @@ static void shared(void) {
   }
   CHECK(!bad, "shared: %u of 200000 cuts at another place for the triangle that has the side the other way round", bad);
   CHECK(!again, "shared: %u of 200000 cuts of a cut side at another place", again);
-  CHECK(on > 20000 && own > 20000, "shared: %u on the line, %u on the clipper's pixel: one kind hardly tried", on, own);
+  CHECK(on > 20000 && own > 20000, "shared: %u crossings, %u by the clipper's pixel: one kind hardly tried", on, own);
 }
 
 /* ---- where a cut is ---- */
@@ -115,32 +116,32 @@ static void places(void) {
   for (way = 0; way < 2; way++) {
 #define CUT(p, q, t) \
   (way ? psx_sky_cut_side(&c, &(q), &(p), e0, e1, 4096 - (t), key) : psx_sky_cut_side(&c, &(p), &(q), e0, e1, (t), key))
-#define ON_KEY at(&c, 171.5, 51.5)
+#define BY_KEY at(&c, 171.5, 50.5) /* the line's point by it */
     on = CUT(a, b, near_t);
     CHECK(on && at(&c, 150, 50.5), "8 pixels: a crossing 7.5 from the clipper's corner not taken: %.4f %.4f", c.x, c.y);
     CHECK(fabs(c.w - depth(&a, &b, g)) < 1e-6, "8 pixels: the crossing's depth %.3f, not %.3f", c.w, depth(&a, &b, g));
     on = CUT(a, b, far_t);
-    CHECK(!on && ON_KEY, "8 pixels: 8.5 from the clipper's corner, not on the clipper's pixel: %.4f %.4f", c.x, c.y);
+    CHECK(!on && BY_KEY, "8 pixels: 8.5 from the clipper's corner, not by the clipper's pixel: %.4f %.4f", c.x, c.y);
     CHECK(fabs(c.w - depth(&a, &b, far_t / 4096.)) < 1e-6, "8 pixels: the clipper's fraction's depth %.3f", c.w);
     /* the limit itself, on both sides of the crossing, and 1/16 pixel past it */
     on = CUT(a, b256, 1024 + 128) && at(&c, 164, 50.5);
     on += CUT(a, b256, 1024 - 128) && at(&c, 164, 50.5);
     CHECK(on == 2, "the limit: %d of 2 crossings just 8 pixels away taken", on);
-    on = CUT(a, b256, 1024 + 129) || !ON_KEY;
-    on += CUT(a, b256, 1024 - 129) || !ON_KEY;
-    CHECK(!on, "the limit: %d of 2 crossings 8.06 pixels away not left on the clipper's pixel", on);
+    on = CUT(a, b256, 1024 + 129) || !BY_KEY;
+    on += CUT(a, b256, 1024 - 129) || !BY_KEY;
+    CHECK(!on, "the limit: %d of 2 crossings 8.06 pixels away not by the clipper's pixel", on);
     /* the line is past the side's end, by a third of the side, and by next to nothing */
     on = CUT(a, far_b, 2048);
-    CHECK(!on && ON_KEY && fabs(c.w - depth(&a, &far_b, 0.5)) < 1e-6, "past the end: %.4f %.4f, depth %.3f", c.x, c.y,
+    CHECK(!on && BY_KEY && fabs(c.w - depth(&a, &far_b, 0.5)) < 1e-6, "past the end: %.4f %.4f, depth %.3f", c.x, c.y,
           c.w);
     {
       const SkyCorner before = corner(300, 50.4999, 4000);
       on = CUT(a, before, 4090);
-      CHECK(!on && ON_KEY, "past the end: a crossing the side doesn't reach taken: %.4f %.4f", c.x, c.y);
+      CHECK(!on && BY_KEY, "past the end: a crossing the side doesn't reach taken: %.4f %.4f", c.x, c.y);
     }
     on = CUT(a, par, 1024);
-    CHECK(!on && c.ok && ON_KEY && fabs(c.w - depth(&a, &par, 0.25)) < 1e-6,
-          "parallel: a side along the line isn't on the clipper's pixel: ok %d, %.4f %.4f %.3f", c.ok, c.x, c.y, c.w);
+    CHECK(!on && c.ok && BY_KEY && fabs(c.w - depth(&a, &par, 0.25)) < 1e-6,
+          "parallel: a side along the line isn't by the clipper's pixel: ok %d, %.4f %.4f %.3f", c.ok, c.x, c.y, c.w);
     /* a corner on the line is the cut, whatever the clipper's rounding made of it */
     on = CUT(on_a, out, 120);
     CHECK(on && at(&c, 120, 50.5) && fabs(c.w - 700) < 1e-9, "on the line: the corner is at %.4f %.4f, depth %.3f", c.x,
@@ -149,7 +150,31 @@ static void places(void) {
     CHECK(on && at(&c, 120, 50.5) && fabs(c.w - 700) < 1e-9, "on the line: the corner is at %.4f %.4f, depth %.3f", c.x,
           c.y, c.w);
 #undef CUT
-#undef ON_KEY
+#undef BY_KEY
+  }
+  /* the same by a slanting line, 3 down for 4 along, from 100 40 to 140 70, and a side parallel to it: a pixel on the line
+   * keeps its centre, another gets the point straight across. So too at the end of the outline's side and past it, where
+   * the clipper's pixel can be */
+  {
+    const uint32_t s0 = word(100, 40), s1 = word(140, 70);
+    static const struct {
+      int x, y;
+      double px, py;
+    } k_by[] = {{120, 55, 120.5, 55.5}, {121, 54, 120.66, 55.62}, {140, 70, 140.5, 70.5},
+                {139, 71, 140.34, 70.38}, {100, 40, 100.5, 40.5}, {144, 73, 144.5, 73.5}};
+    const SkyCorner p = corner(104.5, 41.5, 1000), q = corner(144.5, 71.5, 4000);
+    unsigned i;
+    for (i = 0; i < sizeof k_by / sizeof *k_by; i++)
+      for (way = 0; way < 2; way++) {
+        const uint32_t k = word(k_by[i].x, k_by[i].y);
+        on = way ? psx_sky_cut_side(&c, &q, &p, s0, s1, 4096 - 1024, k) : psx_sky_cut_side(&c, &p, &q, s0, s1, 1024, k);
+        CHECK(!on && c.ok && at(&c, k_by[i].px, k_by[i].py) && fabs(c.w - depth(&p, &q, .25)) < 1e-6,
+              "by the line: from pixel %d %d a corner at %.4f %.4f, depth %.3f, not at %.4f %.4f", k_by[i].x, k_by[i].y, c.x,
+              c.y, c.w, k_by[i].px, k_by[i].py);
+      }
+    /* an outline's side of no length has no line: the pixel */
+    on = psx_sky_cut_side(&c, &p, &q, s0, s0, 1024, key);
+    CHECK(!on && at(&c, 171.5, 51.5), "no length: the corner is at %.4f %.4f", c.x, c.y);
   }
   /* no fraction (a side parallel to the line on whole pixels), or an end behind the eye: no place */
   psx_sky_cut_side(&c, &a, &b, e0, e1, SKY_CUT_NO_T, 1);
@@ -414,13 +439,13 @@ static int cut_tri(SkyCut *s, const SkyCorner *t, uint32_t e0, uint32_t e1, SkyC
 static void neighbours(void) {
   SkyCut *const s = g_sky_cut;
   unsigned n = 0, turned = 0, own = 0, apart = 0, off = 0, i;
-  double most = 0;
+  double most = 0, moved = 0;
   for (i = 0; i < 200000; i++) {
     /* the line, turned any way; the side's ends' pixels on its two sides, 0 to 3 pixels from it and 20 to 300 apart, and
      * their places up to 5 pixels along from them, as an end that is a cut itself can be */
     const double turn = real(0, 6.283185), cx = cos(turn), cy = sin(turn);
     const uint32_t e0 = word((int)(256 - 200 * cx), (int)(120 - 200 * cy)), e1 = word((int)(256 + 200 * cx), (int)(120 + 200 * cy));
-    SkyCorner end[2], tri[2][3], got[2][6], want, side;
+    SkyCorner end[2], tri[2][3], got[2][6], side;
     int j, k, m[2], f, found[2] = {0, 0}, from;
     uint32_t q;
     for (j = 0; j < 2; j++) {
@@ -445,13 +470,16 @@ static void neighbours(void) {
     if (psx_sky_cut_side(&side, &end[from], &end[!from], e0, e1, f, q))
       continue;
     own++;
-    /* the place: the pixel's centre, which is by the line; the depth: the exact side's at the clipper's fraction */
-    want = corner((short)q + .5, (short)(q >> 16) + .5, depth(&end[from], &end[!from], (f < 0 ? 0 : f > 4096 ? 4096 : f) / 4096.));
-    off += !at(&side, want.x, want.y) || fabs(side.w / want.w - 1) > 1e-9;
+    /* the place: the line's point nearest to the pixel's centre, straight across from it; the depth: the exact side's at
+     * the clipper's fraction */
     {
-      const double nx = (short)(e0 >> 16) - (short)(e1 >> 16), ny = (short)e1 - (short)e0;
-      const double d = fabs(nx * (side.x - (short)e0 - .5) + ny * (side.y - (short)(e0 >> 16) - .5)) / sqrt(nx * nx + ny * ny);
+      const double nx = (short)(e0 >> 16) - (short)(e1 >> 16), ny = (short)e1 - (short)e0, len = sqrt(nx * nx + ny * ny);
+      const double px = (short)q + .5 - side.x, py = (short)(q >> 16) + .5 - side.y;
+      const double d = fabs(nx * (side.x - (short)e0 - .5) + ny * (side.y - (short)(e0 >> 16) - .5)) / len;
+      const double w = depth(&end[from], &end[!from], (f < 0 ? 0 : f > 4096 ? 4096 : f) / 4096.);
       most = d > most ? d : most;
+      moved = hypot(px, py) > moved ? hypot(px, py) : moved;
+      off += fabs(nx * py - ny * px) / len > 1e-9 || fabs(side.w / w - 1) > 1e-9;
     }
     for (j = 0; j < 2; j++)
       for (k = 0; k < m[j]; k++)
@@ -465,12 +493,13 @@ static void neighbours(void) {
     }
     turned += k == 1;
   }
-  CHECK(!apart, "neighbours: %u of %u corners on the clipper's pixel at another place in one of the side's two triangles", apart, own);
-  CHECK(!off, "neighbours: %u of %u not on the clipper's pixel with the depth at its fraction", off, own);
-  CHECK(most < 2, "neighbours: a corner %.4f pixels off the line", most);
-  CHECK(own > 20000 && turned > 5000, "neighbours: %u sides, %u on the clipper's pixel, %u the other way round: hardly tried", n, own, turned);
-  printf("neighbours: %u sides nearly along the line, %u corners on the clipper's pixel (%u with the side the other way round in "
-         "the two triangles), at most %.4f pixels off the line\n", n, own, turned, most);
+  CHECK(!apart, "neighbours: %u of %u corners by the clipper's pixel at another place in one of the side's two triangles", apart, own);
+  CHECK(!off, "neighbours: %u of %u not straight across from the clipper's pixel, with the depth at its fraction", off, own);
+  CHECK(most < 1e-9, "neighbours: a corner %.4f pixels off the line", most);
+  CHECK(moved < 2, "neighbours: a corner %.4f pixels from the clipper's pixel", moved);
+  CHECK(own > 20000 && turned > 5000, "neighbours: %u sides, %u by the clipper's pixel, %u the other way round: hardly tried", n, own, turned);
+  printf("neighbours: %u sides nearly along the line, %u corners by the clipper's pixel (%u with the side the other way round in "
+         "the two triangles), at most %.4f pixels from it and %.1e off the line\n", n, own, turned, moved, most);
 }
 
 /* ---- the threads ----

@@ -8,11 +8,11 @@
  *   all kept             every polygon drawn is in the list, by its address
  *   no open side         a side of a polygon lies on the outline, or another
  *                        polygon has the same two corners, to the last bit. (A
- *                        corner on the clipper's own pixel is by the outline, not
- *                        on it. Draws with one are counted apart: no side is over
- *                        2 pixels inside, a notch the portal's frame wouldn't
- *                        cover; outside, 3, where the pixel is rounded away from
- *                        two of the outline's lines)
+ *                        corner with no crossing to take is on the line by the
+ *                        clipper's own pixel, so level with the pixel along it: by
+ *                        an outline's corner that can be past the other line there.
+ *                        Draws with one are counted apart: no side is over 2 pixels
+ *                        off the outline, inside or outside)
  *   from the inside      every cut starts at the corner inside the line, so a
  *                        side's two triangles have the same pixel for it
  *   depth                a corner's is the net's at its place, in draws where
@@ -216,7 +216,7 @@ typedef struct {
 } Portal;
 
 static unsigned s_polys, s_left, s_lost, s_open, s_sides, s_edge, s_depth, s_far, s_draws, s_changed, s_most;
-static unsigned s_own_edge, s_notch; /* in draws with a corner on the clipper's own pixel */
+static unsigned s_own_edge, s_notch; /* in draws with a corner by the clipper's own pixel */
 static unsigned s_cuts, s_outside, s_model;
 static double s_worst_edge, s_worst_in, s_worst_out, s_worst_depth, s_worst_own_depth;
 
@@ -408,7 +408,7 @@ int main(int argc, char **argv) {
   psx_sky_cut_line(cut, line, sizeof line);
   puts(line);
   printf("%u draws, %u polygons, %u sides, %u of them on the outline, at most %.4f pixels off it; in draws with a corner "
-         "on the clipper's own pixel %u, at most %.4f inside and %.4f outside; depths at most %.6f apart, %.6f in those draws; %u "
+         "by the clipper's own pixel %u, at most %.4f inside and %.4f outside; depths at most %.6f apart, %.6f in those draws; %u "
          "corners more than 3 pixels from their pixel; %u cuts\n",
          s_draws, s_polys, s_sides, s_edge, s_worst_edge, s_own_edge, s_worst_in, s_worst_out, s_worst_depth,
          s_worst_own_depth, s_far, s_cuts);
@@ -428,9 +428,9 @@ int main(int argc, char **argv) {
   CHECK(!s_lost, "%u polygons not in the list", s_lost);
   CHECK(s_edge > (g_sky_cut_mutant ? 100u : 5000u), "only %u sides on the outline", s_edge);
   CHECK(!s_open, "%u sides without a neighbour or the outline", s_open);
-  CHECK(!s_notch, "%u of %u sides over 2 pixels inside the outline, in draws with a corner on the clipper's pixel", s_notch,
+  CHECK(!s_notch, "%u of %u sides over 2 pixels inside the outline, in draws with a corner by the clipper's pixel", s_notch,
         s_own_edge);
-  CHECK(s_worst_out < 3, "a side %.4f pixels outside the outline", s_worst_out);
+  CHECK(s_worst_out < 2, "a side %.4f pixels outside the outline", s_worst_out);
   CHECK(s_cuts == cut->made.cuts && !s_outside, "%u of %u cuts (%u kept) don't start inside the line", s_outside, s_cuts,
         cut->made.cuts);
   CHECK(!s_model, "%u of %u cuts aren't as clip.h has them", s_model, s_cuts);

@@ -156,15 +156,17 @@ INL int after(const SkyCorner *a, const SkyCorner *b) {
  * to 8 pixels apart the two are the same cut, and the crossing is the exact one.
  * Further apart, or with the crossing past an end, the side runs nearly along the
  * line and a fraction of a pixel decides where they cross, if they do. There the
- * corner stays on the clipper's own pixel, with the depth at the clipper's
- * fraction of the side. That pixel is by the line whatever the exact ends do: of
- * 5,078 on two routes the furthest was 1.3 pixels off. The outline was pushed 2
- * pixels out behind the portal's frame, which covers that (cyclorama_hand.c). (The
- * place at that fraction of the exact side was up to 7.3 pixels inside: an end that
- * is a cut itself can be some pixels along from its pixel.) Both triangles of a side
- * have the same pixel, because the clipper cuts from the corner inside to the one
- * outside in all of its cases. 8 is also where the vertex table gives up a cut
- * (vcache.c derive_hand).
+ * corner is the point of the line nearest to the clipper's own pixel, with the
+ * depth at the clipper's fraction of the side. That pixel is by the line whatever
+ * the exact ends do: on three routes the furthest was 1.4 pixels off. Left on the
+ * pixel itself, between neighbours on the line, it bent the portal's edge by up to
+ * 6 of a picture's 1088 rows, where the portal's frame didn't cover it. (The place
+ * at that fraction of the exact side was up to 8 pixels inside: an end that is a
+ * cut itself can be some pixels along from its pixel.) Along the line it stays level
+ * with the pixel, so like the pixel it can be past the end of the outline's side: by
+ * 3.0 pixels at most on three routes. Both triangles of a side have the same pixel,
+ * because the clipper cuts from the corner inside to the one outside in all of its
+ * cases. 8 is also where the vertex table gives up a cut (vcache.c derive_hand).
  *
  * Never inlined: the host's x87 keeps more bits of a value than it stores, and
  * two copies of this code could keep different ones. */
@@ -194,8 +196,14 @@ __attribute__((noinline)) int psx_sky_cut_side(SkyCorner *o, const SkyCorner *fr
         x = gx, y = gy, f = MUTANT(16) ? f : g, on = 1;
     } else if (MUTANT(6))
       o->ok = 0;
-    if (!on && !MUTANT(17))
+    if (!on && !MUTANT(17)) {
+      const double nn = nx * nx + ny * ny; /* (0: an outline's side of no length) */
       x = (short)(key & 0xFFFF) + 0.5, y = (short)(key >> 16) + 0.5;
+      if ((nn > 0 || MUTANT(21)) && !MUTANT(20)) {
+        const double q = (nx * (x - x0) + ny * (y - y0)) / nn;
+        x -= nx * q, y -= ny * q;
+      }
+    }
     o->x = x, o->y = y;
     o->w = a->w * b->w / ((1 - f) * b->w + f * a->w);
   }
@@ -331,7 +339,7 @@ void psx_sky_cut_line(const SkyCut *s, char *out, size_t len) {
   if (m->portals)
     snprintf(out, len,
              "sky cut: %u lists with a portal, %u portals, %u polygons kept (at most %u in a list), %u left out for "
-             "want of room, %u of them not the clipper's; %u vertices worked out, %u cuts, %u of them on the "
+             "want of room, %u of them not the clipper's; %u vertices worked out, %u cuts, %u of them by the "
              "clipper's own pixel; the walk: %u lists, %u with none; %u polygons answered, %u absent",
              m->lists, m->portals, m->polys, m->peak, m->full, m->odd, m->verts, m->cuts, m->own_t, r->lists,
              r->none, r->found, r->absent);
