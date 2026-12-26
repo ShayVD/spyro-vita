@@ -11,22 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 382,
-      "attempt": 1,
-      "agent": "a5e20a41e8a56d917",
-      "branch": "feat/382-the-hand-over-checked-in-all-35-levels",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-382",
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/game/moby_hand.c",
-        "tests/vcache/",
-        "tools/vcache_check.sh"
-      ],
-      "started_at": "2026-12-25T03:32+0100",
-      "reported": true
-    },
-    {
       "issue": 383,
       "attempt": 1,
       "agent": "a2a92bd15a71edc4b",
@@ -1182,3 +1166,4 @@ continue.
 - 2026-12-26T15:08+0100 #386: the count is in and posted there: of the 39 polygons the wider rule was marked worse for, the terrain's own C stage has the wider rule's place in 28 (to 0.01 px), the reference's in 0, and lacks the face in 11 (one spot in level 62). Try variant N first (the renderer's named place in every step), with a second reference. Order: #382's walks (ck12, building on 02751fac), #383's second form, then #386.
 - 2026-12-26T15:22+0100 #382's walks (ck12.out): handover 0: seven lists equal 3aefcbf4's byte for byte. Handover 4, new against develop's code with 4: 0 worse by pixels or polygons; 354 edges newly apart by 1.0 to 1.5 px (under one PS1 pixel), 5,416 closed. The script's reference runs with handover 0, so its columns say nothing about the hand-over. Asked before the merge: one edge traced, the widths of the closed ones, 21 sheets. Found: 51-4 has 449 wrong pictures with 0 and 12 with 4, no key without an entry: noted in #391; #383's telling walks also with handover 4, to see whether #383 is still worth it then.
 - 2026-12-26T15:44+0100 #382: the 354 edges traced by the worker: none is a common edge of two faces (the check pairs corners by pixel; hk382.out: both ends the same point 0, one 65, none 289); of the 5,416 closed 1,831 are real. Main looked at the sheets of the widest three in 14-4, 52-2, 43-4, 62-2, 50-4 and at the largest other differences (51-4's and 62-4's crops have no differing pixel, by the worker's count): nothing to be seen. Merging 02751fac.
+- 2026-12-26T15:46+0100 #382 MERGED as D344 (bdb7ebec, develop 4824dd1e pushed); it stays open and blocked for its Vita runs. Worktree and branch gone. #383's worker measures its walks with handover 4: 51 at 4x has 0 wrong pictures left there, the other level-scales follow.
