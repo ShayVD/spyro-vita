@@ -7489,7 +7489,17 @@ static inline int hand_good(const VcHand *s, int i) {
 static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t bytes, uint32_t *from,
                           uint32_t nverts, uint32_t more, size_t words, uint32_t *first) {
   const uint32_t at = (uint32_t)((uintptr_t)from - (uintptr_t)base);
-  s->base = (uintptr_t)base, s->bytes = bytes;
+  /* Written when a set gets its pool, not each frame: the walk of the other
+   * pool's list looks at every set's (poly_handed) while this one is written.
+   * A set keeps the pool it got: psx_vc_hand_begin gives one with a pool to that
+   * pool alone, and the game's two pools and the presenter's are made once, all of
+   * one size. (The host's --render-ctx-check gives the presenter's set another
+   * pool, on one thread.) A walk that sees a new set half made finds none of its
+   * polygons in it, and it has none there yet. */
+  if (s->base != (uintptr_t)base || s->bytes != bytes) {
+    __atomic_store_n(&s->bytes, bytes, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->base, (uintptr_t)base, __ATOMIC_RELAXED);
+  }
   /* the ranges of the pool's last list go, and one written over from here (--native-draw-check) */
   while (s->nr && (s->r[s->nr - 1].hi > at || !hand_good(s, (int)s->nr - 1)))
     s->nr--;
@@ -7510,6 +7520,9 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
   s->nverts = nverts;
   s->faces = s->models = s->full = s->tests = s->pins = 0;
   s->pin = g_vc_hand_pins;
+  s->first = *first, s->mverts = nverts;
+  s->npin = s->twins = s->crowded = 0;
+  s->twin = g_vc_handover >= 2;
 #ifdef VH_TEST
   s_hand_gen = s_rec[VC_LOGIC].gen;
 #endif
@@ -7517,6 +7530,8 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
 }
 
 static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
+  if (s->npin)
+    psx_vc_hand_twins(s);
   s->r[s->nr - 1].hi = (uint32_t)((uintptr_t)to - s->base);
   st->draws++;
   st->verts += s->nverts;
@@ -7525,6 +7540,8 @@ static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
   st->full += s->full;
   st->tests += s->tests;
   st->pins += s->pins;
+  st->twins += s->twins;
+  st->crowded += s->crowded;
 }
 
 VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
@@ -7573,9 +7590,11 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
   uint32_t at, id[4], persp = VREF_PERSP;
   VCacheVert c[4];
   int i;
-  for (; s != end; s++)
-    if (s->base && (uintptr_t)xy[0] - s->base < s->bytes)
+  for (; s != end; s++) { /* (hand_begin's stores) */
+    const uintptr_t base = __atomic_load_n(&s->base, __ATOMIC_RELAXED);
+    if (base && (uintptr_t)xy[0] - base < __atomic_load_n(&s->bytes, __ATOMIC_RELAXED))
       break;
+  }
   if (s == end)
     return 0;
   at = (uint32_t)((uintptr_t)xy[0] - s->base);
@@ -7651,9 +7670,10 @@ static void hand_lines(int window) {
     }
     if (s.draws | s.full | s.walked | s.lost | s.stale)
       PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
-               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376)",
+               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376), "
+               "%u vertices pinned as another's twin, %u models too large for that (#382)",
                k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
-               s.lost, s.stale, s.models, s.tests, s.pins);
+               s.lost, s.stale, s.models, s.tests, s.pins, s.twins, s.crowded);
   }
 }
 

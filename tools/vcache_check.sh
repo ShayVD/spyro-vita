@@ -38,6 +38,9 @@
 # the whole level drawn). Default 51-4 (the table full, keys with no entry), 62-2 and
 # 52-2 (the overflow, the log full): the three where #378's first version bent corners
 # that its unit tests passed. All 35 levels: tools/vcache_check.sh develop all.
+# A 4x walk has few in-between pictures: with 30 Hz logic the game draws at most 2x
+# whatever --draw-distance asks (lod.c scale_top), so 2x is where the presenter's own
+# table is fullest.
 #
 # Every call makes a new folder (its path is printed first and last) and this script
 # removes nothing, there or elsewhere: clear old ones by hand (three builds take 400 MB,

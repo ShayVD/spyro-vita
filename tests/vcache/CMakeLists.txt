@@ -129,7 +129,10 @@ spyro_mutant_test(vcache_seam_mutant6 "test_vcache_seam: FAILED")
 # taken back;
 # #380's lit mobys: 24 their record whose set was written over not counted;
 # 25 a model's own screen offset ignored; 26 a dropped quad's second half
-# pinned as if it faced the other way.
+# pinned as if it faced the other way;
+# #382's twins of a pinned vertex: 33 only the named one pinned; 34 its pixel
+# not compared; 35 its place and depth not compared; 36 the twins of the draw's
+# last model only.
 add_executable(test_vcache_hand test_vcache_hand.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
@@ -140,7 +143,7 @@ target_compile_definitions(test_vcache_hand PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_hand PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_hand PRIVATE -m32 -no-pie)
 add_test(NAME vcache_hand COMMAND test_vcache_hand)
-foreach(m 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26)
+foreach(m 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 33 34 35 36)
   add_test(NAME vcache_hand_mutant${m} COMMAND test_vcache_hand)
   set_tests_properties(vcache_hand_mutant${m} PROPERTIES ENVIRONMENT VC_HAND_MUTANT=${m})
   spyro_mutant_test(vcache_hand_mutant${m} "test_vcache_hand: FAILED")

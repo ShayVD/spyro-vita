@@ -7,7 +7,7 @@
  * shadows and glows, as shadows_hand.c and particles_hand.c do, and #380's lit
  * mobys (moby_hand.c's LitMoby).
  *
- * VC_HAND_MUTANT=7..26 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * VC_HAND_MUTANT=7..26, 33..36 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -648,6 +648,113 @@ int main(void) {
             s->v[id[i]].dx, s->v[id[i]].dy);
     }
     psx_vc_hand_end(s, s_pool[0] + 40, 0);
+  }
+  { /* #382: the twins of a pinned vertex go with it: draws of two models, the second a HUD model with a screen
+     * offset of its own, their vertices projected. 0 and 1 share a pixel with an area between them that faces the
+     * camera (1 0 2: dropped, pinned); 3 is 0 again and 6 is 1 again (twins, not the entry beside it); 4 is on
+     * their pixel elsewhere; 5 is 0's place counted from another pixel, at the same depth; 7 has 0's place at
+     * another depth */
+    static const int tv[8][3] = {{-19, 11, 4 * H}, {-18, 9, 4 * H}, {-100, -200, 4 * H}, {-19, 11, 4 * H},
+                                 {-17, 11, 4 * H}, {-59, 51, 4 * H}, {-18, 9, 4 * H},    {-38, 22, 8 * H}};
+    static const int off[2][2] = {{OFX, OFY}, {OFX - 90, OFY + 35}};
+    const int mode0 = g_vc_handover;
+    int mode, pins;
+    for (mode = 1; mode < 5; mode++)
+      for (pins = 0; pins < 2; pins++) {
+        const uint32_t twins = st->twins, crowded = st->crowded;
+        uint32_t *wp = s_pool[0], at[2] = {0, 0};
+        VCacheVert was[2][8];
+        VcHand *s;
+        int m;
+        psx_vcache_set_handover(mode);
+        g_vc_hand_pins = pins;
+        psx_vcache_ot_done();
+        s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &at[0]);
+        if (!s) {
+          CHECK(0, "no set for the twins");
+          break;
+        }
+        wp += VC_HAND_HEAD;
+        for (m = 0; m < 2; m++) {
+          NgteProj pr = proj();
+          uint32_t kv[8];
+          pr.ofx = off[m][0] << 16, pr.ofy = off[m][1] << 16;
+          ngte_proj_regen(&pr);
+          CHECK(psx_vc_hand_model(s, wp, 8, 0, 16, &at[m]), "no room for the twins' model %d", m);
+          psx_vc_hand_proj(s, pr.ofx, pr.ofy, pr.h);
+          for (i = 0; i < 8; i++) {
+            const NgteRtp q = rtp(&pr, tv[i], 0);
+            psx_vc_hand_vert(s, at[m] + (uint32_t)i, q.m1, q.m2, q.m3, q.sz3, q.flag, q.sxy, NULL);
+            kv[i] = q.sxy;
+          }
+          memcpy(was[m], &s->v[at[m]], sizeof was[m]);
+          CHECK(kv[0] == kv[1] && kv[0] == kv[4] && kv[0] != kv[5] && kv[0] == kv[7] && was[m][0].dx == was[m][5].dx &&
+                    was[m][0].dy == was[m][5].dy && was[m][0].w == was[m][5].w && was[m][0].dx == was[m][7].dx &&
+                    was[m][0].dy == was[m][7].dy && was[m][0].dx != was[m][4].dx,
+                "the twins' model %d isn't what it should be", m);
+          psx_vc_hand_pin(s, at[m] + 1, at[m], at[m] + 2, kv[1], kv[0], kv[2], 0);
+          wp += 16;
+        }
+        psx_vc_hand_end(s, wp, 16);
+        for (m = 0; m < 2; m++)
+          for (i = 0; i < 8; i++) {
+            const VCacheVert *const o = &s->v[at[m] + (uint32_t)i], *const w = &was[m][i];
+            const int there = pins && (i < 2 || (mode >= 2 && (i == 3 || i == 6)));
+            CHECK(o->dx == (there ? 0 : w->dx) && o->dy == (there ? 0 : w->dy) && o->w == w->w,
+                  "mode %d, pins %d, model %d: vertex %d at %g %g", mode, pins, m, i, o->dx, o->dy);
+          }
+        CHECK(st->twins == twins + (pins && mode >= 2 ? 4 : 0) && st->crowded == crowded,
+              "mode %d, pins %d: %u twins counted", mode, pins, st->twins - twins);
+      }
+    g_vc_hand_pins = 1;
+    psx_vcache_set_handover(4);
+    for (k = 0; k < 2; k++) { /* a model as large as there is room for, all of it pinned, and one larger: its twins
+                               * past the room stay, and it is counted; nothing else of it is touched */
+      const uint32_t n = VC_HAND_MODEL + (k ? 40 : 0), crowded = st->crowded, p = 100 | 50u << 16;
+      uint32_t *wp = s_pool[0], first = 0, j, wrong = 0;
+      VcHand *s;
+      psx_vcache_ot_done();
+      s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &first);
+      CHECK(s && psx_vc_hand_model(s, wp + VC_HAND_HEAD, n, 1, 16, &first), "no room for the large model");
+      if (!s)
+        break;
+      for (j = 0; j < n; j++) { /* pairs of neighbours that differ; from n / 2 on the first half again */
+        const uint32_t e = j % (n / 2);
+        s->v[first + j] = (VCacheVert){(e & 1 ? 0.3f : -0.3f) + (float)e * (1.0f / 4096), 0.1f, 900};
+        if (j < VC_HAND_MODEL)
+          s->key[j] = p;
+      }
+      s->v[s->n++] = (VCacheVert){0, 0, 900}; /* the corner off their pixel */
+      for (j = 0; j < (k ? n / 2 : n); j += 2) /* c above them, so it faces the camera with b left of a */
+        psx_vc_hand_pin(s, first + j + 1, first + j, first + n, p, p, 100 | 20u << 16, 0);
+      CHECK(s->npin == (k ? n / 2 : n), "%u of the large model's vertices noted", s->npin);
+      psx_vc_hand_end(s, wp + 40, 0);
+      for (j = 0; j < n; j++)
+        wrong += (s->v[first + j].dx == 0 && s->v[first + j].dy == 0) != (j < VC_HAND_MODEL);
+      CHECK(!wrong && st->crowded == crowded + (uint32_t)k, "a model of %u: %u vertices wrong, counted %u", n, wrong,
+            st->crowded - crowded);
+    }
+    { /* the pinned one's place and depth on 253 other pixels (some fall in with it in the hash): none is its twin */
+      const uint32_t p = 100 | 50u << 16, twins = st->twins;
+      uint32_t *wp = s_pool[0], first = 0, j, wrong = 0;
+      VcHand *s;
+      psx_vcache_ot_done();
+      s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &first);
+      CHECK(s && psx_vc_hand_model(s, wp + VC_HAND_HEAD, VC_HAND_MODEL, 0, 16, &first), "no room for the pixels' model");
+      if (s) {
+        for (j = 0; j < VC_HAND_MODEL; j++) {
+          s->v[first + j] = (VCacheVert){j == 1 ? 0.3f : -0.3f, 0.1f, 900};
+          s->key[j] = j < 2 ? p : p + j % 16 + (j / 16 << 16);
+        }
+        psx_vc_hand_pin(s, first + 1, first, first + 2, p, p, 100 | 20u << 16, 0);
+        psx_vc_hand_model(s, wp + VC_HAND_HEAD, 1, 0, 16, &j); /* (the next one ends it: here the mutants are in) */
+        psx_vc_hand_end(s, wp + 40, 0);
+        for (j = 0; j < VC_HAND_MODEL; j++)
+          wrong += (s->v[first + j].dx == 0) != (j < 2 || s->key[j] == p);
+        CHECK(!wrong && st->twins == twins, "%u of the pixels' model wrong, %u twins counted", wrong, st->twins - twins);
+      }
+    }
+    psx_vcache_set_handover(mode0);
   }
   { /* a pool written past its last record's start has no room */
     const size_t bytes = 1024 * 4;
