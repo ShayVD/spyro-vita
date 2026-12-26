@@ -11,24 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 378,
-      "attempt": 2,
-      "agent": "a2a92bd15a71edc4b",
-      "branch": "fix/378-the-wobble-fix-s-order-log-fills-up-in",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-378",
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "tests/vcache/",
-        "tools/vcache_check.sh",
-        "tools/vcache_check.c",
-        "tools/oracle/pads/walk_level.txt",
-        "docs/host-build.md"
-      ],
-      "started_at": "2026-12-24T23:58+0100",
-      "reported": true
-    },
-    {
       "issue": 382,
       "attempt": 1,
       "agent": "a5e20a41e8a56d917",
@@ -38,7 +20,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/vcache.c",
         "src/platform/common/psx_vcache.h",
         "src/game/moby_hand.c",
-        "tests/vcache/"
+        "tests/vcache/",
+        "tools/vcache_check.sh"
       ],
       "started_at": "2026-12-25T03:32+0100",
       "reported": true
@@ -1194,3 +1177,4 @@ continue.
 - 2026-12-26T14:36+0100 nd-378: develop in the same container differs in 217 of 7,043 (handover 0 and 4) against #378's 219, the same +2 as on the Mac (1,138 and 1,140); walk check exit 0. Its 62-2 route needed #378's walk script (develop has none): base62.sh runs it. Rest run: 24 of 53 level-scales, 0 worse by pixels or polygons. Merge script ready (tmp/merge-378.sh, stops while a TODO is left; totals from tmp/tot-378.py), the full vertex table's issue text in tmp/issue-fulltable.md. #386: the worker's draft (runs/vita/issue-383-1/issue-386.txt) shows with the terrain's C stage that the wider rule's places are right in 53-4 and the reference's are not.
 - 2026-12-26T14:44+0100 nd-378 done: develop in the container 844 of 20,576 on 62 at 2x, #378 884 (func_800258F0 509 to 598, func_8004EBA8 49 to 0; the Mac went 4,531 to 4,633 the same way), walk check 492 of 751,099 in both, all exit 0: this part of the merge bar is met. Rest run at 37 of 53, 0 worse by pixels or polygons, no new torn pictures.
 - 2026-12-26T14:51+0100 #378's checks are through (totals recounted by main from ck9, ck10-3aefcbf4 and ck19): 35 levels at 4x and 2x and four at 1x, 246,240 pictures, 0 worse by pixels or polygons (wrong 7,251 to 794, 2,514 to 158, 69 to 2); 6 torn edges in 5 pictures, all seen by main, vcache_check exits 1 for them alone; ThreadSanitizer 62-2 to vb 8870: 0 reports with 623 dropped projections, control 874. Merging.
+- 2026-12-26T14:53+0100 #378 and #379 MERGED and closed (D343, f40d764a, develop 68f81f58 pushed; the merged source equals the gated head's). Filed #391 (level 51 at 4x: the vertex table is full). Figures corrected in #383, #384, #389. #378's worktree and branch are gone; its drawing-check logs are in runs/linux32/nd-378/{head,develop}. Next #382: its gate now, the telling walks (ck12.sh) after it.
