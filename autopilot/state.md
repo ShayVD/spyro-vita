@@ -11,20 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 383,
-      "attempt": 1,
-      "agent": "a2a92bd15a71edc4b",
-      "branch": "feat/383-perspective-is-lost-on-ambiguous-corners",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-383",
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "tests/vcache/"
-      ],
-      "started_at": "2026-12-25T09:15+0100",
-      "reported": true
-    },
-    {
       "issue": 386,
       "attempt": 1,
       "agent": "a2a92bd15a71edc4b",
@@ -1201,3 +1187,4 @@ continue.
 - 2026-12-26T15:50+0100 #383 measured with handover 4 in base, new and reference (ck20.out, 24,937 pictures): 0 wrong pictures left in the eight telling level-scales, against 671 with 0 (#383's first form would leave 445). So the second form isn't run: #383 waits for the hand-over's Vita verdict, like #391. The worker still runs the other 22 level-scales. #386 started (brief-386.md, variant N, second reference).
 - 2026-12-26T15:52+0100 #381 step 1 started (worker a1b60b7769ba0cf2c, look only, at most 2 heavy processes, no source changes): is the portal horizon's kink still there after D343, and can it be seen in motion?
 - 2026-12-26T16:16+0100 handover=4 is right where today's default is wrong: of 674 land polygons placed 4 px or more apart the terrain's C stage has 650 at 4's place, 0 at 0's (hoc.out, hojt/). Main looked at view/ho-land-1.png and ho-land-2.png: 52 at 2x vb 8238 is a visible slit in the grass with handover 0, whole with 4. ck21: 794 and 158 become 1 and 0. #383's text posted, labelled blocked (waits for the hand-over's Vita verdict). #386's main question is now whether the renderer's name in every frame cures this with handover 0.
+- 2026-12-26T16:33+0100 #391 labelled blocked with #383 (both wait for the hand-over's Vita verdict); #383's worker entry removed, its branch 42ceabb7 and worktree kept. #386's worker runs the terrain stage's 674 polygons and 22-4, 53-4 on variant N; #381's looks at the other home worlds' portals. For the Vita a new VPK is needed after #386: spyro-vita-382-1.vpk has #378's second version.
