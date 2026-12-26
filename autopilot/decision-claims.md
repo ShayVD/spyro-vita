@@ -80,3 +80,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D340 #376 handover=2, regular and specular mobys (2026-12-24T17:00:16Z)
 - D341 #329 #348 handover=3 (2026-12-24T19:42:27Z)
 - D342 #380 #347 handover=4 (2026-12-24T22:57:27Z)
+- D343 #378 and #379: every projection has a place in the wobble fix order (2026-12-26T13:52:10Z)
