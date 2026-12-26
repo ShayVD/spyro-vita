@@ -39,6 +39,19 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-26T15:50+0100",
       "reported": false
+    },
+    {
+      "issue": 381,
+      "attempt": 1,
+      "agent": "a1b60b7769ba0cf2c",
+      "branch": "fix/381-portal-sky-a-cut-corner-takes-another",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-381",
+      "files": [
+        "src/game/sky_clip_hand.c",
+        "src/game/cyclorama_hand.c"
+      ],
+      "started_at": "2026-12-26T15:52+0100",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1185,3 +1198,4 @@ continue.
 - 2026-12-26T15:44+0100 #382: the 354 edges traced by the worker: none is a common edge of two faces (the check pairs corners by pixel; hk382.out: both ends the same point 0, one 65, none 289); of the 5,416 closed 1,831 are real. Main looked at the sheets of the widest three in 14-4, 52-2, 43-4, 62-2, 50-4 and at the largest other differences (51-4's and 62-4's crops have no differing pixel, by the worker's count): nothing to be seen. Merging 02751fac.
 - 2026-12-26T15:46+0100 #382 MERGED as D344 (bdb7ebec, develop 4824dd1e pushed); it stays open and blocked for its Vita runs. Worktree and branch gone. #383's worker measures its walks with handover 4: 51 at 4x has 0 wrong pictures left there, the other level-scales follow.
 - 2026-12-26T15:50+0100 #383 measured with handover 4 in base, new and reference (ck20.out, 24,937 pictures): 0 wrong pictures left in the eight telling level-scales, against 671 with 0 (#383's first form would leave 445). So the second form isn't run: #383 waits for the hand-over's Vita verdict, like #391. The worker still runs the other 22 level-scales. #386 started (brief-386.md, variant N, second reference).
+- 2026-12-26T15:52+0100 #381 step 1 started (worker a1b60b7769ba0cf2c, look only, at most 2 heavy processes, no source changes): is the portal horizon's kink still there after D343, and can it be seen in motion?
