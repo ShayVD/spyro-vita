@@ -38,7 +38,10 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/game/sky_clip_hand.c",
         "src/platform/common/",
         "tests/",
-        "CMakeLists.txt"
+        "CMakeLists.txt",
+        "src/platform/vita/main.c",
+        "docs/host-build.md",
+        "docs/translation-log.md"
       ],
       "started_at": "2026-12-26T15:52+0100",
       "reported": false
@@ -1203,3 +1206,4 @@ continue.
 - 2026-12-26T19:49+0100 #381 part A reported (d3e9697f): the sky clipper's own corner list behind VC_SKY_CUT, default 0; 22,320 pictures of two scans the same by hash with 0; 312,775 portal-sky polygons all answered with 1; 50 unit checks, 15 + 3 mutants, sanitizers clean; 355 KB on the Vita, only with the switch on; no linux32 run yet. Decided: the fallback place is the clipper's own pixel (at most 1.29 px off the line, the outline is pushed 2 px out), not its own fraction (up to 7.3 px inside, 47 corners could show as notches). Worker resumed for that; part B after #386's merge.
 - 2026-12-26T20:07+0100 #381 part A's second commit 5ad12d11 accepted: fallback corners on the clipper's own pixel, 0 of 5,078 over 2 px off the line (77 before), furthest inside 1.05 px; 58 unit checks, 18 + 5 mutants, sanitizers clean; 22,320 pictures the same by hash with 0. New and not looked at: 1,243 of 312,775 polygons fold over, 94 of them over 1 px thick. The worker makes those pictures and part B's now with a throwaway reader.
 - 2026-12-26T20:33+0100 #386's numbers accepted (b24005f6, 3a467063), 12 telling level-scales, rule 0 and 1 at handover 0 and 4: rule 0 is develop by hash; slits opened 27 pictures/57 px, closed 574/33,577 at handover 0 (27/56 and 428/31,412 at 4); 10,973 points moved, 10,775 at the rule's place by the terrain stage, 0 at today's; 0 worse against both references by pixels, polygons and shared edges. Main has seen the four sheets. handover=4 alone still opens slits and thins Spyro's crest (62 at 4x vb 8931, noted on #385): not a default without grid_corner. Filed #392 (rim corner) and #393 (near pieces, blocked). Left: ThreadSanitizer, drawing check, ctest, 58 level-scales; the gate starts beside the walks. vcache.c is frozen on that branch, so #381 part B can start from it.
+- 2026-12-26T20:44+0100 #381: pictures of part A seen by main (p40-fallback-kink, folds-1-3, w30-worst, on-the-line-rest). The old faults are gone in all six worlds (Stone Hill's horizon at most 0.2 rows from exact, today 6.2); folds only overlap. The pixel fallback of 5ad12d11 bends the portal's edge up to 6 rows (Beast Makers 12108, 12111): replaced by the pixel moved onto the outline's line (3,955 corners, all 0.00 px off in the trial). Pictures that differ from exact over nine routes: today 122 of 278, on the line 23, and in the 14 of those looked at the reference is the crooked one. The worker does that change and then part B, from #386's branch at 3a467063 (vcache.c frozen there).
