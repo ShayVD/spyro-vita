@@ -55,21 +55,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/vcache/"
       ],
       "started_at": "2026-12-25T09:15+0100"
-    },
-    {
-      "issue": 388,
-      "attempt": 1,
-      "agent": "a35e11f4004d5547e",
-      "branch": "feat/388-terrain-check-1-reads-past-vitagl-s",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-388",
-      "files": [
-        "src/platform/vita/terrain_gl.c",
-        "src/platform/common/psx_terrain.h",
-        "tests/terrain/",
-        "docs/terrain-gpu.md"
-      ],
-      "started_at": "2026-12-25T10:30:19+01:00",
-      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1199,3 +1184,4 @@ continue.
 - 2026-12-26T13:42+0100 OWNER (typed here): "continue loop, vita not available atm". No Vita runs; the queue there (#382 t2 to t6, #359 t2, #388, #368, #360, three picture runs) waits until the owner says it is available. Everything else goes on.
 - 2026-12-26T13:44+0100 #383's second form written by the worker as a patch (runs/vita/issue-383-1/p383/), unit tests pass with mutants 53 to 57, no game run yet; a corner that moves in the second pass stops a VC_CHECK build. The rest of #378's 35 levels starts now beside ThreadSanitizer (nice), the Mac is awake.
 - 2026-12-26T13:46+0100 #388's gate PASSED (13:46:40, 313 s of tests); merging. The issue stays open for its Vita run (go: every line "0 without a pixel").
+- 2026-12-26T13:48+0100 #388 merged (58984635, docs 12cbab45), worktree and branch removed, issue open with label blocked (its Vita run); its follow-up filed as #390 (gpu_gl.c's single draws past 49,152 vertices). Next gate: #378 (tmp/gate-378.sh waits for a load under 9: another project builds too); its merge waits for the rest of the 35 levels (ck10.out) and nd-378.
