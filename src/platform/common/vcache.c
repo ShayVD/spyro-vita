@@ -476,9 +476,15 @@ typedef struct {
   float dx, dy;
   float w[VC_CANDS];
   uint8_t n, dead, placed;
+  uint8_t back; /* #386: ... and how many projections before its grid's last */
   uint16_t r; /* a moved corner's projection, its place in the frame's order (SP_NOR: a split point) */
 } Sp;
 #define SP_NOR 0xFFFFu
+#define GK_BITS 4096u /* (#386: a frame moves up to about 300) */
+static inline unsigned gk_bit(uint32_t key) { return key * 0x9E3779B1u >> 20 & (GK_BITS - 1); }
+int g_vc_grid; /* grid_corner= (psx_vcache.h) */
+VcGridStats g_vc_grid_stats[2];
+#define GS_ADD(c) __atomic_store_n(&(c), (c) + 1, __ATOMIC_RELAXED) /* (one walk writes it, the report reads it) */
 
 /* #310: a saturated projection named by the renderer that made it. A far
  * moby's vertex whose IR1 or IR2 saturated, or a close one's whose SX or SY
@@ -660,6 +666,9 @@ typedef struct {
   Rp rp[VC_SIZE + VC_OV];
   /* #229 (last, as above): the world's points kept as their piece's own */
   Sp sp[VC_SP];
+  /* #386 (last, as above): with grid_corner=1, the keys the grids' moved
+   * corners were named under in frame gk_gen, a bit each by their hash */
+  uint32_t gk_gen, gk[GK_BITS / 32];
   /* #221 (last, as above): the frame whose records last made an overflow
    * entry (the walk looks there only in that frame; 0: none) */
   uint32_t ov_gen;
@@ -1137,6 +1146,7 @@ static void op_take(int window) {
 }
 
 static void hand_lines(int window); /* #375 */
+static void grid_lines(int window); /* #386 */
 static void op_line(void) {
   PsyX_Log("vcache one point: %u vertices left ambiguous on a polygon with every vertex at one "
            "screen point, no area here or on the PS1 (SpyroDraw %u, other %u); left an invalid "
@@ -1169,6 +1179,7 @@ void psx_vcache_stats_sum(VCacheStats *out) {
   nm_line(0); /* #310 */
   op_line();  /* #318 */
   hand_lines(0); /* #375 */
+  grid_lines(0); /* #386 */
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -1196,6 +1207,7 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
   nm_line(1); /* #310 */
   op_line();  /* #318 */
   hand_lines(1); /* #375 */
+  grid_lines(1); /* #386 */
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -3099,7 +3111,7 @@ static Sp *sp_slot(Table *tb, uint32_t gen, uint32_t key, uint32_t anchor, int a
  * depths w): a second, different one leaves neither; the same one adds its
  * depths. #242: pk, Spyro's clip point (counted apart) */
 static void sp_put(Rec *rec, const Sink *k, uint32_t key, uint32_t anchor, float dx, float dy,
-                   const float *w, unsigned n, unsigned r, Touch *t, int pk) {
+                   const float *w, unsigned n, unsigned r, Touch *t, int pk, int back) {
   Sp *const o = sp_slot(rec->tab, rec->gen, key, anchor, 1, &k->cost[VCC_REC_PROBES], t);
   unsigned i, j;
   if (!o) {
@@ -3121,6 +3133,7 @@ static void sp_put(Rec *rec, const Sink *k, uint32_t key, uint32_t anchor, float
     o->dx = dx;
     o->dy = dy;
     o->r = (uint16_t)r;
+    o->back = (uint8_t)back;
     o->placed = 1;
     if (pk)
       k->st->pk_kept++;
@@ -3800,6 +3813,17 @@ static int own_corner(int kind, const Sink *k, uint32_t a, uint32_t anchor, unsi
   return 1;
 }
 
+/* #386: a grid's corner was moved onto key: its bit, for the walk's first look (grid_named) */
+static void gk_note(Table *tb, uint32_t gen, uint32_t key, int kind) {
+  const unsigned b = gk_bit(key);
+  if (tb->gk_gen != gen) {
+    memset(tb->gk, 0, sizeof tb->gk);
+    tb->gk_gen = gen;
+  }
+  tb->gk[b / 32] |= 1u << b % 32;
+  __atomic_fetch_add(&g_vc_grid_stats[kind].named, 1, __ATOMIC_RELAXED);
+}
+
 /* VCD_SELF: key is the projection made p back (0: the last), by its place
  * in the frame's order. #229: world (a world piece's corner) where that
  * projection is not key's (the grid moved the point after it: no entry at
@@ -3823,7 +3847,9 @@ static void own_self(int kind, const Sink *k, uint32_t key, uint32_t anchor, int
       dx = flt(x - ((short)(key & 0xFFFF) + 0.5f));
       dy = flt(y - ((short)(key >> 16) + 0.5f));
       if (n > 0 && dx < 1024 && dx > -1024 && dy < 1024 && dy > -1024) {
-        sp_put(rec, k, key, anchor, dx, dy, w, (unsigned)n, no - 1u - (unsigned)p, &t, 0);
+        sp_put(rec, k, key, anchor, dx, dy, w, (unsigned)n, no - 1u - (unsigned)p, &t, 0, p & 31);
+        if (__builtin_expect(g_vc_grid, 0) && anchor == VCD_MOVED)
+          gk_note(tb, rec->gen, key, kind);
         k->st->sp_moved++;
         moved = 1;
       }
@@ -3874,7 +3900,7 @@ static void own_move(int kind, const Sink *k, uint32_t key, uint32_t anchor, uin
   } else {
     const Sp *const sp = sp_slot(rec->tab, rec->gen, key, old, 0, &k->cost[VCC_REC_PROBES], &t);
     if (sp && sp->placed && !sp->dead)
-      sp_put(rec, k, key, anchor, sp->dx, sp->dy, sp->w, sp->n, sp->r, &t, 0);
+      sp_put(rec, k, key, anchor, sp->dx, sp->dy, sp->w, sp->n, sp->r, &t, 0, 0);
   }
   k->cost[VCC_REC_LINES] += t.n;
 }
@@ -4036,7 +4062,7 @@ static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t
       dx = flt(x - ((short)(key & 0xFFFF) + 0.5f));
       dy = flt(y - ((short)(key >> 16) + 0.5f));
       if (dx < 1024 && dx > -1024 && dy < 1024 && dy > -1024)
-        sp_put(rec, k, key, (uint32_t)q, dx, dy, w, (unsigned)nn, SP_NOR, &t, 1);
+        sp_put(rec, k, key, (uint32_t)q, dx, dy, w, (unsigned)nn, SP_NOR, &t, 1, 0);
     }
     cost[VCC_REC_LINES] += t.n;
     return;
@@ -4069,9 +4095,9 @@ static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t
     float kw[VC_CANDS], kdx, kdy;
     unsigned kn = 0;
     if (placed && n)
-      sp_put(rec, k, key, (uint32_t)q, dx, dy, w, n, SP_NOR, &t, 1);
+      sp_put(rec, k, key, (uint32_t)q, dx, dy, w, n, SP_NOR, &t, 1, 0);
     else if (pk_place(rec, kind, k, how, key, a, b, p, &kdx, &kdy, kw, &kn, cost, &t) == 0 && kn)
-      sp_put(rec, k, key, (uint32_t)q, kdx, kdy, kw, kn, SP_NOR, &t, 1);
+      sp_put(rec, k, key, (uint32_t)q, kdx, kdy, kw, kn, SP_NOR, &t, 1, 0);
   }
   if (form == VCD_PERSP && (how & VCD_OWN)) {
     /* #229: the world's split point kept as its piece's own too, under the
@@ -4085,14 +4111,14 @@ static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t
     unsigned sn = 0;
     int st2 = 0, wide = 0;
     if (first)
-      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0);
+      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0, 0);
     else if (hk_place(rec, kind, k, how, key, a, b, p, q, &st2, &sdx, &sdy, sw, &sn, cost, &t, 2,
                       &wide) == 0 &&
              sn) {
-      sp_put(rec, k, key, an, sdx, sdy, sw, sn, SP_NOR, &t, 0);
+      sp_put(rec, k, key, an, sdx, sdy, sw, sn, SP_NOR, &t, 0, 0);
       st->sp_wide += (unsigned)wide;
     } else if (placed)
-      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0);
+      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0, 0);
   }
   if (!placed) {
     if (form == VCD_ALIAS || form == VCD_OFFSET) {
@@ -5334,12 +5360,24 @@ static int derive_depth(Table *tab, short *const *xy, const Cand *const *e, cons
   return 1;
 }
 
+/* #386: a quad's corner found as the point its grid moved (grid_corner): which corner (-1: none), its
+ * place (pixels from its pixel centre), its depths, and the entry of the projection that made it */
+typedef struct {
+  int i, ent;
+  float dx, dy;
+  unsigned n;
+  Cand c[VC_CANDS];
+} GridAt;
+
+static const GridAt k_nogrid = {.i = -1};
+
 /* derive (above): its place, then its depth, the others all found.
  * Returns 1, 2 (#202: the depth the projection's own), 3 (#217: no projection
  * taken, the depth a named one's), or 0. */
 static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Cand *const *e,
                   const unsigned *en, int m, const Sink *lk, unsigned *cost, int *pick,
-                  VCacheVert *out, int *moved, int *snapped) {
+                  VCacheVert *out, int *moved, int *snapped, const GridAt *g) {
+  float ov[4][3] = {{0}}; /* (#386) */
   uint32_t slotf[4] = {0, 0, 0, 0}, slot;
   unsigned named[4], nnamed;
   Der *dr;
@@ -5347,11 +5385,17 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
   (void)pres;
   for (i = 0; i < 4; i++)
     if (i != m)
-      slotf[i] = (uint32_t)(((const char *)e[i] - (const char *)tab->s) / sizeof(Entry));
+      slotf[i] = i == g->i ? (uint32_t)g->ent
+                           : (uint32_t)(((const char *)e[i] - (const char *)tab->s) / sizeof(Entry));
+  if (g->i >= 0) {
+    ov[g->i][0] = g->dx;
+    ov[g->i][1] = g->dy;
+    ov[g->i][2] = 1;
+  }
   derive_place(tab, gen, xy, slotf, m, lk, cost, out, &slot, &dr, 1, named, &nnamed);
   *moved = out->dx != 0 || out->dy != 0;
   *snapped = slot != 0;
-  if (derive_depth(tab, xy, e, en, m, slot, NULL, cost, pick, out))
+  if (derive_depth(tab, xy, e, en, m, slot, g->i >= 0 ? (const float(*)[3])ov : NULL, cost, pick, out))
     return 1;
   if (slot) {
     /* #202: at the projection the order named, but the plane through the
@@ -6169,10 +6213,129 @@ static __attribute__((noinline)) int near_model(int pres, const Table *tab, uint
 
 int psx_vcache_polys;
 
+/* #386: with grid_corner=1, a world quad's corner its grid moved is found at its own projection,
+ * whatever has an entry at its pixel. GridCorrect (env_hand.c) moves the centre of a face's 3x3
+ * points, or the four inner ones of its 5x5, on the screen; the entry there, if any, is another
+ * point's: a model's vertex (Spyro's tail tip, with handover=0), a neighbour's corner. Only a corner
+ * with no entry was asked of the order before (derive), so the ground took the model's point and tore.
+ *
+ * The renderer named the moved point under its new key (NameMoved, #229), but a key doesn't say
+ * whether this polygon's corner is that point or one really projected there. The order does: a grid's
+ * points are projected one after another, and its pieces are always written t, t + 1, t + w, t + w + 1
+ * (Subdiv2x2Quad, Subdiv4x4Quad; w 3 or 5, by the name's place back: 4 is the 3x3's centre, 6, 8, 16
+ * and 18 the 5x5's), here the walk's corners 0 1 3 2. So each other corner's place in the order is
+ * known. Two of the three must have been projected there, and the third not be another point of the
+ * same grid: two corners on one pixel are the moved point and its neighbour, and only one fits. A
+ * piece has one moved point at most. The triangles along a grid's edge have none (D_8006CF98,
+ * D_8006CFC8: points of its rim only).
+ *
+ * The pieces round a moved point must all find it, or it tears there. They do, each of the three
+ * being where the order says: also one the full table had no entry for (level 51: up to 2,109 keys a
+ * frame), which counts as in place, since nothing says it isn't. If the new pixel itself is such a
+ * key, some other point without an entry lies there and none is taken (moved_place's rule, #378).
+ *
+ * Two grids' corners moved onto one pixel, each to its own place, leave the name dead: as before. */
+static inline int grid_named(const Table *tb, uint32_t gen, short *const *xy) {
+  int i;
+  if (tb->gk_gen != gen)
+    return 0;
+  for (i = 0; i < 4; i++) {
+    const unsigned b = gk_bit((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16);
+    if (tb->gk[b / 32] >> b % 32 & 1)
+      return 1;
+  }
+  return 0;
+}
+
+static __attribute__((noinline)) int grid_corner(int pres, short *const *xy, const Sink *lk,
+                                                 unsigned *cost, GridAt *g) {
+  static const int k_off[3][4] = {{0, 1, 4, 3}, {0, 1, 6, 5}, {0, 1, 3, 4}};
+  Table *const tb = (Table *)(pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].tab : s_rtab);
+  const uint32_t gen = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen;
+  VcGridStats *const gs = &g_vc_grid_stats[pres];
+  Touch t = TOUCH0;
+  int i, j, ks[4], none[4], asked = 0;
+  if (cx_find(tb, gen, xy[0]) != VCX_ENV)
+    return 0;
+  GS_ADD(gs->quads);
+  for (i = 0; i < 4; i++) {
+    const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+    const unsigned b = gk_bit(key);
+    const Sp *o;
+    const int *off;
+    const uint16_t *prev;
+    unsigned hits = 0;
+    int last, bad = 0;
+    if (!(tb->gk[b / 32] >> b % 32 & 1))
+      continue;
+    if (__builtin_expect(tb->ndrop != 0, 0) && drop_has(tb, key) && !VH_MUTANT(65)) /* (65: taken all the same) */
+      continue;
+    o = sp_slot(tb, gen, key, VCD_MOVED, 0, &cost[VCC_LOOK_PROBES], &t);
+    if (!o || !o->placed || o->dead || !o->n || o->r >= ord_n(tb) || LOG_E(ord_w(tb, o->r)) == LOG_NONE)
+      continue;
+    if (!asked++) { /* the corners' own entries, and the order by entry */
+      const Table *lt;
+      for (j = 0; j < 4; j++) {
+        const uint32_t kj = (uint16_t)xy[j][0] | (uint32_t)(uint16_t)xy[j][1] << 16;
+        ks[j] = look(pres, kj, &cost[VCC_LOOK_PROBES], &t, &lt);
+        if (ks[j] < 0 && s_ov && tb->ov_gen == gen) /* (#221) */
+          ks[j] = ov_find(tb, gen, kj, 0, 0, &cost[VCC_LOOK_PROBES]);
+        none[j] = ks[j] < 0 && tb->ndrop && drop_has(tb, kj) && !VH_MUTANT(64); /* (64: counts as not in place) */
+      }
+      log_index(tb, gen, cost);
+      GS_ADD(gs->asked);
+    }
+    prev = ord_prevs(tb);
+    off = k_off[VH_MUTANT(59) ? 2 : o->back != 4 && !VH_MUTANT(61)]; /* (59: the last two the other way round; 61: always a row of 3) */
+    last = o->back == 4 ? 8 : 24;
+    for (j = 0; j < 4; j++) {
+      const int want = off[j] - off[i], first = (int)o->r + o->back - last; /* (the grid's first place) */
+      int hit = 0, in = 0, m = 0;
+      unsigned q;
+      if (j == i)
+        continue;
+      hits += (unsigned)none[j];
+      if (ks[j] < 0)
+        continue;
+      /* its projections, the last first, down to the grid's: however many models' points or
+       * later faces' lie on that pixel (level 51 has nine; mutant 63 stops after eight). They end: ord_prevs (only mutant 31's go round) */
+      for (q = tb->last[ks[j]]; q != VC_NOSEQ && (int)q >= first && !(VH_MUTANT(63) && m == 8) && !(VH_MUTANT(31) && m == 4096); q = prev[q], m++) {
+        const int d = (int)q - (int)o->r;
+        hit |= d == want;
+        in |= d <= o->back; /* a point of this grid */
+      }
+      hits += (unsigned)hit;
+      bad |= in && !hit;
+    }
+    if (hits < (VH_MUTANT(58) ? 1u : 2u) || (bad && !VH_MUTANT(60))) /* (58: one is enough; 60: whatever else is there) */
+      continue;
+    if (g->i >= 0 && !VH_MUTANT(62)) { /* two: neither (62: the second) */
+      g->i = -1;
+      GS_ADD(gs->twice);
+      break;
+    }
+    g->i = i;
+    g->ent = (int)LOG_E(ord_w(tb, o->r));
+    g->dx = o->dx;
+    g->dy = o->dy;
+    g->n = o->n;
+    for (j = 0; j < (int)o->n; j++) {
+      g->c[j].dx = g->c[j].dy = 0;
+      g->c[j].w = o->w[j];
+    }
+  }
+  cost[VCC_LOOK_LINES] += t.n;
+  if (g->i < 0)
+    return 0;
+  lz_need(tb, lk, g->ent); /* (derive reads its place: #193) */
+  GS_ADD(gs->found);
+  return 1;
+}
+
 /* The whole lookup (psx_vcache_poly's counts of the polygon already made):
  * every polygon until #233; since, those found_fast doesn't take (below) */
 static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy, int n,
-                                                VCacheVert *side) {
+                                                VCacheVert *side, const GridAt *g) {
   static const int k_all[4] = {0, 1, 2, 3};
   GrVertex *const vertex = (GrVertex *)vertex_;
   const Cand *e[4];   /* each vertex's candidates, NULL: not found */
@@ -6209,6 +6372,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
   Cand oc[4][VC_CANDS];
   unsigned mk = 0; /* #378: (a bit each) left with none, drawn where its key says (moved_place) */
   float mkp[4][2];
+  int gflat = 0;
   int spown = 0; /* #336: a moby sprite's, found at its own points */
   /* Whose polygon: the presenter's inline (s_pres), the presenter's on its
    * own thread (a vertex outside the game's walk's buffer while one of its
@@ -6231,8 +6395,18 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
     Touch t = TOUCH0;
     const Table *tab;
-    int k = look(pres, key, &cost[VCC_LOOK_PROBES], &t, &tab);
+    int k;
     uint32_t tag;
+    if (i == g->i) { /* #386: the point its grid moved */
+      ptab = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].tab : s_rtab;
+      e[i] = g->c;
+      en[i] = g->n;
+      et[i] = 0;
+      ref[i] = VREF_POLY | ((uint32_t)g->ent + 1);
+      st->hits++;
+      continue;
+    }
+    k = look(pres, key, &cost[VCC_LOOK_PROBES], &t, &tab);
     if (k < 0 && s_ov &&
         tab->ov_gen == (pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen)) {
       /* #221: a vertex with no entry in the slots: its record's in the
@@ -6294,7 +6468,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     /* a quad with one vertex the renderer moved on screen (#183) */
     const uint32_t gen = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen;
     der = derive(pres, (Table *)ptab, gen, xy, e, en, none, &lk, cost, pick, &dv, &der_moved,
-                 &der_snap);
+                 &der_snap, g);
     if (der) {
       st->der_own += der == 2; /* #202 */
       st->der_named += der == 3; /* #217 */
@@ -6411,6 +6585,11 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         ov[i][0] = amb[i] && rx[i] ? rp[i][0] : 0;
         ov[i][1] = amb[i] && rx[i] ? rp[i][1] : 0;
         ov[i][2] = amb[i] ? 1.0f : 0.0f; /* drawn at its key, or a clamped point's place */
+        if (i == g->i) { /* (#386) */
+          ov[i][0] = g->dx;
+          ov[i][1] = g->dy;
+          ov[i][2] = 1;
+        }
       }
       ok = derive_depth(tab, xy, e2, en2, none, slot, (const float(*)[3])ov, cost, pick, &pv);
     }
@@ -6586,6 +6765,8 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         int r;
         e2[i] = e[i];
         en2[i] = en[i];
+        if (i == g->i)
+          continue; /* #386: its own already */
         if (!e[i] && !noent[i] && !amb[i]) { /* invalid */
           all = 0;
           continue;
@@ -7044,6 +7225,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
             mk |= (unsigned)moved_place(ptab, gen, key, mkp[i], &ent, &lk, cost) << i;
           }
     }
+    gflat = nnp != 0; /* (#386: at its key too, as #266's) */
     /* #211: whose polygon; #216: a glow's or shadow's point with no projection, exempt */
     st->ne[cx] += (unsigned)(nnone - nnp);
     st->ne[VCX_NO_PROJ] += (unsigned)nnp;
@@ -7066,7 +7248,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     if (et[i] & T_MULTI)
       r |= VREF_NOPOS;
     /* (#189: moved by its renderer; #192: a clamped point the order named) */
-    if ((et[i] & T_CLAMP) || (i == none && der_moved) || hk[i] || rx[i] || ow[i] || mk >> i & 1) /* (#216, #378) */
+    if ((et[i] & T_CLAMP) || (i == none && der_moved) || hk[i] || rx[i] || ow[i] || mk >> i & 1 || i == g->i) /* (#216, #378, #386) */
       r |= VREF_CLAMP;
     memcpy(&vertex[i].tcx, &r, sizeof r);
   }
@@ -7098,6 +7280,9 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         if (ow[i]) { /* #216 */
           c[i].dx = owp[i][0];
           c[i].dy = owp[i][1];
+        } else if (i == g->i) { /* #386 */
+          c[i].dx = gflat ? 0 : g->dx;
+          c[i].dy = gflat ? 0 : g->dy;
         } else if (hk[i]) { /* #189 */
           c[i].dx = hk[i]->dx;
           c[i].dy = hk[i]->dy;
@@ -7207,8 +7392,21 @@ static inline __attribute__((always_inline)) void poly_found(void *vertex_, shor
     }
     return;
   }
+  if (__builtin_expect(g_vc_grid, 0) && n == 4) { /* #386 */
+    const Table *const tb = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].tab : s_rtab;
+    if (grid_named(tb, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen, xy)) {
+      const Sink lk = pres ? (Sink){work, cost, st, NULL, &s_pres_lc_line}
+                           : s_rtab ? (Sink)SINK_ACC(1) : (Sink)SINK_ACC(0);
+      GridAt g;
+      g.i = -1;
+      if (grid_corner(pres, xy, &lk, cost, &g)) {
+        poly_full(vertex_, xy, n, side, &g);
+        return;
+      }
+    }
+  }
   if (!s_found_fast) {
-    poly_full(vertex_, xy, n, side);
+    poly_full(vertex_, xy, n, side, &k_nogrid);
     return;
   }
   {
@@ -7239,13 +7437,13 @@ static inline __attribute__((always_inline)) void poly_found(void *vertex_, shor
       const int k = look(pres, key, &probes, &t, &tab);
       uint32_t tag;
       if (k < 0) {
-        poly_full(vertex_, xy, n, side);
+        poly_full(vertex_, xy, n, side, &k_nogrid);
         return;
       }
       lz_need(tab, &lk, k); /* (#193, #179) */
       tag = VC_TAG_LD(&tab->s[k]);
       if (T_STATE(tag) != E_VALID || !T_N(tag)) {
-        poly_full(vertex_, xy, n, side);
+        poly_full(vertex_, xy, n, side, &k_nogrid);
         return;
       }
       touch(&t, (size_t)k * sizeof(Entry) + offsetof(Entry, c), sizeof(Cand) * T_N(tag));
@@ -8207,6 +8405,28 @@ void psx_vcache_frame_use(const PsxVcacheFrame *f) {
   s_rgen = f ? f->gen : 0;
 }
 
+void psx_vcache_set_grid_corner(int on) { g_vc_grid = on != 0; }
+
+/* its counts, for the log (as hand_lines': never written back) */
+static void grid_lines(int window) {
+  static VcGridStats base[2];
+  int k;
+  for (k = 0; k < 2; k++) {
+    const VcGridStats *const c = &g_vc_grid_stats[k];
+    const VcGridStats v = {__atomic_load_n(&c->named, __ATOMIC_RELAXED), __atomic_load_n(&c->quads, __ATOMIC_RELAXED),
+                           __atomic_load_n(&c->asked, __ATOMIC_RELAXED), __atomic_load_n(&c->found, __ATOMIC_RELAXED),
+                           __atomic_load_n(&c->twice, __ATOMIC_RELAXED)};
+    const VcGridStats b = window ? base[k] : (VcGridStats){0};
+    if (window)
+      base[k] = v;
+    if (v.named != b.named || v.quads != b.quads)
+      PsyX_Log("vcache grid corners%s: %u moved corners named; %u of the world's quads with a corner on such a pixel, "
+               "%u asked of the order, %u drawn at their own point, %u with two (#386)",
+               k ? " in-between" : "", v.named - b.named, v.quads - b.quads, v.asked - b.asked, v.found - b.found,
+               v.twice - b.twice);
+  }
+}
+
 int psx_vcache_get(uint32_t ref, VCacheVert *out) {
   uint32_t slot = ref & VREF_SLOT, d = (ref >> VREF_CAND_SHIFT) & 3;
   const Table *t = s_rec[VC_LOGIC].tab;
@@ -8246,6 +8466,11 @@ void psx_vcache_enable(int mode) {
       psx_vcache_set_handover(atoi(o));
     if (getenv("VC_HANDOVER_PINS"))
       g_vc_hand_pins = atoi(getenv("VC_HANDOVER_PINS")) != 0;
+  }
+  { /* #386: VC_GRID_CORNER=0/1, grid_corner= (host builds) */
+    const char *const o = getenv("VC_GRID_CORNER");
+    if (o && *o)
+      psx_vcache_set_grid_corner(atoi(o));
   }
   { /* #272: VC_HELPER=0/1/2 (psx_vcache_set_helper), 1 with its thread here */
     const char *const h = getenv("VC_HELPER");

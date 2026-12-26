@@ -326,6 +326,11 @@
  *                       (#376); 3 the shadows', the glows' and the dragon
  *                       ring's too (#329, #348); 4 the lit mobys' too (#380).
  *                       A vcache handover line with 1 to 4
+ *       grid_corner=1   with persp or subpixel, a corner of the ground that
+ *                       the game moved on the screen close to the camera
+ *                       drawn at its own point, not at a model's on the same
+ *                       pixel (#386; a trial, default 0, not in the options
+ *                       menu). A vcache grid corners line with 1
  *       handover_pins=0 with handover=1 to 4, the triangles dropped without
  *                       area pin no corner and aren't looked at (cracks;
  *                       it measures what that costs, #376); default 1
@@ -506,6 +511,7 @@ static int s_vc_fast_rec = 7;   /* vc_fast_rec= (#259, D281): psx_vcache_set_fas
 static int s_found_fast = 2;    /* found_fast= (#274): psx_vcache_set_found_fast (D226) */
 static int s_vc_helper = 0;     /* vc_helper= (#272, D270): psx_vcache_set_helper */
 static int s_handover = 0;      /* handover= (#375): psx_vcache_set_handover */
+static int s_grid_corner = 0;   /* grid_corner= (#386): psx_vcache_set_grid_corner */
 int vita_vchelp_init(void);     /* pres_thread.c (#272) */
 void nd_init(void (*log)(const char *fmt, ...));
 
@@ -804,6 +810,8 @@ static void read_config(void) {
       const int m = atoi(v);
       s_handover = m < 0 ? 0 : m > 4 ? 4 : m;
     }
+    else if (!strcmp(line, "grid_corner")) /* #386 */
+      s_grid_corner = atoi(v) != 0;
     else if (!strcmp(line, "handover_pins")) /* #376: 0 only measures the pins' cost */
       g_vc_hand_pins = atoi(v) != 0;
     else if (!strcmp(line, "vc_helper")) { /* #272: 0 to 2 */
@@ -1292,6 +1300,9 @@ int main(int argc, char **argv) {
   psx_vcache_set_found_fast(s_found_fast);   /* #233 (D226), #274 */
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
   psx_vcache_set_handover(s_handover);        /* #375 */
+  psx_vcache_set_grid_corner(s_grid_corner);  /* #386 */
+  if (s_grid_corner)
+    vita_log("grid_corner=1: the ground's corners its grids moved are drawn at their own points (#386)");
   if (s_handover)
     vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376, #329, #380)%s", s_handover,
              s_handover > 3   ? ", the mobys', the lit mobys', the shadows', the glows' and the dragon ring's"

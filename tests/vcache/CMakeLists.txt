@@ -162,6 +162,11 @@ endforeach()
 # order and not the corner's key: the edge between the two tears; 50 a corner with no
 # entry moved onto the same pixel is forgotten; 51 a projection whose pixel has other
 # points is taken for a corner's own; 52 a corner beside one behind the eye is moved (#266).
+# #386, a grid's corner on a model's pixel: 58 taken with one other of its piece in place, 59
+# with the corners in the wrong order, 60 with another point of the grid there, 61 with every
+# grid's row 3 long; 62 the second of two that fit;
+# 63 only a corner's last eight projections looked at; 64 one the full table had no entry for
+# counts against it; 65 the moved one taken though its new pixel is such a key.
 add_executable(test_vcache_full test_vcache_full.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
@@ -172,7 +177,7 @@ target_compile_definitions(test_vcache_full PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_full PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_full PRIVATE -m32 -no-pie)
 add_test(NAME vcache_full COMMAND test_vcache_full)
-foreach(m 27 28 31 32 43 44 45 46 47 48 49 50 51 52)
+foreach(m 27 28 31 32 43 44 45 46 47 48 49 50 51 52 58 59 60 61 62 63 64 65)
   add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
   set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT VC_FULL_MUTANT=${m})
   spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")
