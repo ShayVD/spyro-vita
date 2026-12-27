@@ -11,21 +11,37 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 386,
+      "issue": 399,
       "attempt": 1,
       "agent": "a2a92bd15a71edc4b",
-      "branch": "feat/386-wobble-fix-polygons-that-share-a-moved",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-386",
+      "branch": "fix/399-wobble-fix-a-piece-of-near-ground-is",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-399",
+      "files": [
+        "src/game/env_hand.c",
+        "src/game/render_ctx_check.c",
+        "tools/savestate_globals.py",
+        "tests/terrain/",
+        "tests/vcache/",
+        "docs/translation-log.md",
+        "docs/host-build.md"
+      ],
+      "started_at": "2026-12-27T04:52+0100",
+      "reported": false
+    },
+    {
+      "issue": 400,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "fix/400-wobble-fix-smeared-texture-on-a-wall",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-400",
       "files": [
         "src/platform/common/vcache.c",
         "src/platform/common/psx_vcache.h",
         "tests/vcache/",
-        "tools/vcache_check.sh",
-        "tools/vcache_check.c",
-        "docs/host-build.md",
-        "src/platform/vita/main.c"
+        "docs/translation-log.md",
+        "docs/host-build.md"
       ],
-      "started_at": "2026-12-26T15:50+0100",
+      "started_at": "2026-12-27T09:01+0100",
       "reported": false
     }
   ],
@@ -1201,3 +1217,8 @@ continue.
 - 2026-12-27T02:51+0100 #381: gate: PASS at 9930afe1, merged as D346 (sky_cut, default 0), open and blocked for its Vita run; worktree and branch removed, linux32's logs in runs/vita/issue-381-1/lxout. New #399 (p1): with the wobble fix on (the default) pieces of near ground are missing at the picture's edge (SplitLast drops by whole-pixel midpoints; 108 of 2,725 pictures of level 25 at 2x): worker a2a92bd15a71edc4b counts it over the levels and proposes the fix, then gets a worktree of its own. #387: worker a298bea4b9fcd5282, the only one on vcache. #362: new evidence (Vita3K, opening film, vb 1096, 7 of 11 runs). Then: a new VPK from develop for the Vita queue.
 - 2026-12-27T03:35+0100 #387: ready at 102ec07d, diff read by main: the hand-over's log line gains the most entries, ranges and pool words of a set and the refusals by limit; answers develop's at handover 0 and 4; linux32 ctest 222 passed, 8 skipped (the report's "230 of 230" counts the skipped ones); Vita3K shows the line. Level 52 at 4x: 157 refused, all entries. Its gate starts now. #399: the count is still running.
 - 2026-12-27T04:30+0100 #387: gate: PASS at 90ea206d, merged (9ca409a5) and closed: the hand-over's log line shows how full a set got and which limit refused; no decision of its own, a line under D344. #399's count corrected: level 25 at 2x has 103 pictures with a hole (640,274 px), not 108; SplitLast's drop is 411,706 px of it, 161,908 are open without the wobble fix too, the rest is the depth pairing of a split point (vcache.c). 25-4 vb 7225 and 51-4 vb 8914 with handover 4 are the same drop. Running: worker a2a92bd15a71edc4b, the count at 1x and 2x and the proposal; then its own worktree. The new VPK for the Vita queue waits for #399.
+- 2026-12-27T04:48+0100 #399 counted at 1x with the defaults (35 levels, 105,037 pictures, 16:9): 3,455 pictures (3.3 %) have a hole of 100 px or more, 19.5 Mpx; the trial of SplitLast's rule closes 1,611 of them (12.0 Mpx, 1,547 whole), 1,813 are the original's own (6.7 Mpx), about 0.84 Mpx have another cause: new #400 (p2: the depth pairing with near corners left on whole pixels, together, after #399). The rule approved by main (a split point is off a side only when both ends of its edge are): worker a2a92bd15a71edc4b, worktree spyro-vita-issue-399, brief-399.md; its worktree of #386 stays until the trial host isn't needed. The ten hand-over pictures posted on #385: nothing against handover 4 but lines 1 px high.
+- 2026-12-27T05:23+0100 #399: the rule is in env_hand.c (e13bd9cb), diff read by main; unit test over 1.45 million pieces, six mutants caught; with the wobble fix off 88,349 environment draws in 11 runs are develop's, 0 differ. 2x, 35 levels: 3,471 pictures with a hole (3.3 %), the rule closes 12.1 of 19.7 Mpx, 1,550 pictures whole, 6.8 of the 7.6 Mpx left are the original's own. src/game/render_ctx_check.c added to its files (the check only). Now 4x, the sweep, Vita3K.
+- 2026-12-27T06:47+0100 #399: 4x with the final build, 35 levels: 3,097 of 104,967 pictures with a hole, the rule closes 7.5 of 14.7 Mpx, 825 pictures whole; of the 7.1 Mpx left 3.6 are the original's own, 3.4 more in level 61 (#400). A build that drops nothing closes not one pixel more (14 levels at 1x). ThreadSanitizer: no report in the renderer, 3 in the control. linux32: --render-ctx-check 0; full ctest one failure of 237, savestate_globals, which wants the new array named: tools/savestate_globals.py added to its files. Left: Vita3K, terrain_gpu=1, 60 Hz, the sweep. Its gate also waits for the owner's answer about a refused removal of a 24 KB folder (asked 05:36).
+- 2026-12-27T08:59+0100 #399: finished at c70d6c2a, report and decision text read by main: ctest 229 passed, 8 skipped; the sweep 5 of 5; Vita3K 789 of 796 shots the same, the other 7 by the draw distance (the same with it held); window captures of level 61 show the hole gone; the distance shown changes in 0.7 % of the draws of 19 of 70 level-scales. Its gate has NOT run: the report has a refused command (a removal of the worker's own 24 KB folder, nothing ran), which only the owner can settle; asked since 05:36. #400: the same worker, part A (look only), worktree spyro-vita-issue-400 on #399's branch. #386's worktree and branch and #383's build/ removed.
+- 2026-12-27T09:09+0100 #399: the owner settled the refused removal in chat ("Yes, go ahead"): its gate starts now.
