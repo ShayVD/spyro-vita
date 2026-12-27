@@ -1,0 +1,616 @@
+/* A portal's sky, its corners at their own places (#381, sky_cut.c): the rules
+ * that keep one corner in one place, and which list a walk is answered from.
+ * test_sky_cut_env.c runs the clipper itself.
+ *
+ *   test_sky_cut [-m MUTANT]
+ *
+ * The mutants (sky_cut.c MUTANT, each a case's own): 1 a cut's ends in the order
+ * the triangle has them; 2 the clipper's fraction not turned round with them; 3 a
+ * vertex worked out again for each triangle; 4 the crossing however far from the
+ * clipper's corner; 5 ... or past the side's end; 6 a side parallel to the line has
+ * no place; 7 a corner on the line isn't a crossing; 8 a full list keeps the part of
+ * a portal that fitted; 10 the second portal starts the list again; 11 the list's id
+ * not compared; 12 one list for both draws; 13 the half that waits has the other
+ * half's corners; 14 a primitive written over not noticed; 15 a portal drawn twice
+ * is kept twice; 16 a crossing with the depth at the clipper's fraction; 17 no crossing:
+ * the place at the clipper's fraction of the exact side, not by its pixel; 18 a crossing
+ * just 8 pixels away not taken; 19 the clipper's pixel from the side's other end, where
+ * the triangle has it the other way round; 20 no crossing: the clipper's pixel itself,
+ * not the line's point by it; 21 the same by a line of no length. */
+#include "clip.h"
+#include "psx_sky_cut.h"
+
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int g_sky_cut_mutant;
+uintptr_t g_psx_arena_base = 0x10000000u;
+
+static int s_fail, s_checks;
+#define CHECK(c, ...)                                                                              \
+  do {                                                                                             \
+    s_checks++;                                                                                    \
+    if (!(c) && s_fail++ < 20) {                                                                   \
+      printf("sky cut FAIL: ");                                                                    \
+      printf(__VA_ARGS__);                                                                         \
+      putchar('\n');                                                                               \
+    }                                                                                              \
+  } while (0)
+
+static uint32_t s_seed = 381;
+static uint32_t rnd(void) { return (s_seed = s_seed * 1103515245u + 12345u) >> 8; }
+static double real(double lo, double hi) { return lo + (hi - lo) * (rnd() & 0xFFFFF) / 0x100000; }
+
+static uint32_t word(int x, int y) { return (uint32_t)(x & 0xFFFF) | (uint32_t)y << 16; }
+static SkyCorner corner(double x, double y, double w) {
+  SkyCorner c;
+  memset(&c, 0, sizeof c);
+  c.x = x, c.y = y, c.w = w;
+  c.key = word((int)floor(x), (int)floor(y));
+  c.made = c.ok = 1;
+  return c;
+}
+static int same(const SkyCorner *a, const SkyCorner *b) {
+  return !memcmp(&a->x, &b->x, sizeof a->x) && !memcmp(&a->y, &b->y, sizeof a->y) &&
+         !memcmp(&a->w, &b->w, sizeof a->w) && a->key == b->key && a->ok == b->ok && a->clamped == b->clamped;
+}
+
+/* ---- one corner, one place ---- */
+
+static void shared(void) {
+  unsigned on = 0, own = 0, bad = 0, again = 0;
+  int i;
+  for (i = 0; i < 200000; i++) {
+    const int flat = i % 4 == 0; /* a side nearly along the line */
+    const double x0 = real(-200, 700), y0 = real(-100, 350);
+    const SkyCorner a = corner(x0, y0, real(200, 60000));
+    const SkyCorner b = corner(real(-200, 700), flat ? y0 + real(-1, 1) : real(-100, 350), real(200, 60000));
+    const uint32_t e0 = word((int)real(0, 512), flat ? (int)y0 : (int)real(0, 240));
+    const uint32_t e1 = word((int)real(0, 512), flat ? (int)y0 : (int)real(0, 240));
+    /* the clipper's fraction: near the crossing where there is one, else any */
+    const double nx = (short)(e0 >> 16) - (short)(e1 >> 16), ny = (short)e1 - (short)e0;
+    const double da = nx * (a.x - (short)e0 - .5) + ny * (a.y - (short)(e0 >> 16) - .5);
+    const double db = nx * (b.x - (short)e0 - .5) + ny * (b.y - (short)(e0 >> 16) - .5);
+    const int t = da * db < 0 ? (int)(da / (da - db) * 4096) / 32 * 32 : (int)(rnd() % 4097);
+    const uint32_t key = word((int)real(0, 512), (int)real(0, 240));
+    SkyCorner p, q, p2, q2;
+    if (psx_sky_cut_side(&p, &a, &b, e0, e1, t, key))
+      on++;
+    else
+      own++;
+    psx_sky_cut_side(&q, &b, &a, e0, e1, 4096 - t, key);
+    bad += !same(&p, &q);
+    /* what is left of the side, cut again at the outline's next line */
+    {
+      const uint32_t next = word((int)real(0, 512), (int)real(0, 240));
+      psx_sky_cut_side(&p2, &p, &a, e1, next, t / 2, key + 1);
+      psx_sky_cut_side(&q2, &a, &q, e1, next, 4096 - t / 2, key + 1);
+      again += !same(&p2, &q2);
+    }
+  }
+  CHECK(!bad, "shared: %u of 200000 cuts at another place for the triangle that has the side the other way round", bad);
+  CHECK(!again, "shared: %u of 200000 cuts of a cut side at another place", again);
+  CHECK(on > 20000 && own > 20000, "shared: %u crossings, %u by the clipper's pixel: one kind hardly tried", on, own);
+}
+
+/* ---- where a cut is ---- */
+
+static int at(const SkyCorner *c, double x, double y) { return fabs(c->x - x) < 1e-9 && fabs(c->y - y) < 1e-9; }
+static double depth(const SkyCorner *a, const SkyCorner *b, double f) { return 1 / ((1 - f) / a->w + f / b->w); }
+
+static void places(void) {
+  /* the line y = 50.5; a side from .25 above it to .75 below, over 200 pixels: they cross a quarter along, at 150 */
+  const uint32_t e0 = word(0, 50), e1 = word(511, 50);
+  const SkyCorner a = corner(100, 50.25, 1000), b = corner(300, 51.25, 4000), far_b = corner(300, 50.4375, 4000);
+  const SkyCorner on_a = corner(120, 50.5, 700), out = corner(130, 90, 900), par = corner(300, 50.25, 4000);
+  /* the same over 256 pixels, for places without rounding: the crossing is at 164, 4096 / 256 = 16 a pixel */
+  const SkyCorner b256 = corner(356, 51.25, 4000);
+  const uint32_t key = word(171, 51); /* the clipper's pixel, whatever it is */
+  const double g = 0.25;
+  const int near_t = (int)((g + 7.5 / 200) * 4096), far_t = (int)((g + 8.5 / 200) * 4096);
+  SkyCorner c;
+  int on, way;
+  for (way = 0; way < 2; way++) {
+#define CUT(p, q, t) \
+  (way ? psx_sky_cut_side(&c, &(q), &(p), e0, e1, 4096 - (t), key) : psx_sky_cut_side(&c, &(p), &(q), e0, e1, (t), key))
+#define BY_KEY at(&c, 171.5, 50.5) /* the line's point by it */
+    on = CUT(a, b, near_t);
+    CHECK(on && at(&c, 150, 50.5), "8 pixels: a crossing 7.5 from the clipper's corner not taken: %.4f %.4f", c.x, c.y);
+    CHECK(fabs(c.w - depth(&a, &b, g)) < 1e-6, "8 pixels: the crossing's depth %.3f, not %.3f", c.w, depth(&a, &b, g));
+    on = CUT(a, b, far_t);
+    CHECK(!on && BY_KEY, "8 pixels: 8.5 from the clipper's corner, not by the clipper's pixel: %.4f %.4f", c.x, c.y);
+    CHECK(fabs(c.w - depth(&a, &b, far_t / 4096.)) < 1e-6, "8 pixels: the clipper's fraction's depth %.3f", c.w);
+    /* the limit itself, on both sides of the crossing, and 1/16 pixel past it */
+    on = CUT(a, b256, 1024 + 128) && at(&c, 164, 50.5);
+    on += CUT(a, b256, 1024 - 128) && at(&c, 164, 50.5);
+    CHECK(on == 2, "the limit: %d of 2 crossings just 8 pixels away taken", on);
+    on = CUT(a, b256, 1024 + 129) || !BY_KEY;
+    on += CUT(a, b256, 1024 - 129) || !BY_KEY;
+    CHECK(!on, "the limit: %d of 2 crossings 8.06 pixels away not by the clipper's pixel", on);
+    /* the line is past the side's end, by a third of the side, and by next to nothing */
+    on = CUT(a, far_b, 2048);
+    CHECK(!on && BY_KEY && fabs(c.w - depth(&a, &far_b, 0.5)) < 1e-6, "past the end: %.4f %.4f, depth %.3f", c.x, c.y,
+          c.w);
+    {
+      const SkyCorner before = corner(300, 50.4999, 4000);
+      on = CUT(a, before, 4090);
+      CHECK(!on && BY_KEY, "past the end: a crossing the side doesn't reach taken: %.4f %.4f", c.x, c.y);
+    }
+    on = CUT(a, par, 1024);
+    CHECK(!on && c.ok && BY_KEY && fabs(c.w - depth(&a, &par, 0.25)) < 1e-6,
+          "parallel: a side along the line isn't by the clipper's pixel: ok %d, %.4f %.4f %.3f", c.ok, c.x, c.y, c.w);
+    /* a corner on the line is the cut, whatever the clipper's rounding made of it */
+    on = CUT(on_a, out, 120);
+    CHECK(on && at(&c, 120, 50.5) && fabs(c.w - 700) < 1e-9, "on the line: the corner is at %.4f %.4f, depth %.3f", c.x,
+          c.y, c.w);
+    on = CUT(out, on_a, 4096 - 120);
+    CHECK(on && at(&c, 120, 50.5) && fabs(c.w - 700) < 1e-9, "on the line: the corner is at %.4f %.4f, depth %.3f", c.x,
+          c.y, c.w);
+#undef CUT
+#undef BY_KEY
+  }
+  /* the same by a slanting line, 3 down for 4 along, from 100 40 to 140 70, and a side parallel to it: a pixel on the line
+   * keeps its centre, another gets the point straight across. So too at the end of the outline's side and past it, where
+   * the clipper's pixel can be */
+  {
+    const uint32_t s0 = word(100, 40), s1 = word(140, 70);
+    static const struct {
+      int x, y;
+      double px, py;
+    } k_by[] = {{120, 55, 120.5, 55.5}, {121, 54, 120.66, 55.62}, {140, 70, 140.5, 70.5},
+                {139, 71, 140.34, 70.38}, {100, 40, 100.5, 40.5}, {144, 73, 144.5, 73.5}};
+    const SkyCorner p = corner(104.5, 41.5, 1000), q = corner(144.5, 71.5, 4000);
+    unsigned i;
+    for (i = 0; i < sizeof k_by / sizeof *k_by; i++)
+      for (way = 0; way < 2; way++) {
+        const uint32_t k = word(k_by[i].x, k_by[i].y);
+        on = way ? psx_sky_cut_side(&c, &q, &p, s0, s1, 4096 - 1024, k) : psx_sky_cut_side(&c, &p, &q, s0, s1, 1024, k);
+        CHECK(!on && c.ok && at(&c, k_by[i].px, k_by[i].py) && fabs(c.w - depth(&p, &q, .25)) < 1e-6,
+              "by the line: from pixel %d %d a corner at %.4f %.4f, depth %.3f, not at %.4f %.4f", k_by[i].x, k_by[i].y, c.x,
+              c.y, c.w, k_by[i].px, k_by[i].py);
+      }
+    /* an outline's side of no length has no line: the pixel */
+    on = psx_sky_cut_side(&c, &p, &q, s0, s0, 1024, key);
+    CHECK(!on && at(&c, 171.5, 51.5), "no length: the corner is at %.4f %.4f", c.x, c.y);
+  }
+  /* no fraction (a side parallel to the line on whole pixels), or an end behind the eye: no place */
+  psx_sky_cut_side(&c, &a, &b, e0, e1, SKY_CUT_NO_T, 1);
+  CHECK(!c.ok, "no fraction: a place");
+  {
+    SkyCorner eye = a;
+    eye.ok = 0, eye.clamped = 1;
+    psx_sky_cut_side(&c, &b, &eye, e0, e1, 100, 1);
+    CHECK(!c.ok && c.clamped, "an end behind the eye: ok %d, clamped %d", c.ok, c.clamped);
+  }
+}
+
+/* ---- the lists ---- */
+
+enum { STEP = 0x1C, FIRST = 0x20000 }; /* a POLY_G3's bytes */
+static const void *prim(uint32_t i) { return (const void *)(g_psx_arena_base + FIRST + i * STEP); }
+static uint32_t ofs(uint32_t i) { return FIRST + i * STEP; }
+
+/* native_draw.c nd_list_linked's id */
+static uint32_t next_id(uint32_t id) {
+  const uint32_t cur = (id >> 11 & 1) ^ 1;
+  return 0x4E4000u | cur << 11 | (((id & 0x7FFu) + 1) & 0x7FFu);
+}
+
+/* a sector of three vertices, whose places tell which draw and polygon they are from */
+static void tri_at(SkyCut *s, uint32_t tag, uint32_t i, uint32_t xy[3]) {
+  int k;
+  for (k = 0; k < 3; k++) {
+    const int X = (int)((i * 7 + (uint32_t)k * 31) % 400) - 200, Y = (int)((tag * 13 + (uint32_t)k * 17) % 200) - 100;
+    const int Z = 341 * 2;
+    const long long m1 = (long long)X * 2 * 4096 + 2048, m2 = (long long)Y * 2 * 4096 + 1024; /* X + .25, Y + .125 */
+    xy[k] = word(256 + X, 120 + Y);
+    psx_sky_cut_vertex(s, (uint32_t)k, m1, m2, (long long)Z * 4096, (uint32_t)Z, 0, xy[k]);
+  }
+}
+/* the context keeps where a draw's id is, as the game's cursor holds it: each thread's own */
+static const uint32_t *now(uint32_t id) {
+  static _Thread_local uint32_t s_now;
+  s_now = id;
+  return &s_now;
+}
+/* polygons from..to of a portal */
+static void portal(SkyCut *s, uint32_t id, uint32_t tag, uint32_t from, uint32_t to) {
+  uint32_t i, xy[3];
+  psx_sky_cut_begin(s, now(id), prim(from), 256 << 16, 120 << 16, 341);
+  for (i = from; i < to; i++) {
+    tri_at(s, tag, i, xy);
+    psx_sky_cut_tri(s, 0, 1, 2);
+    psx_sky_cut_put(s, prim(i), xy);
+  }
+  psx_sky_cut_end(s);
+}
+/* how many of from..to are answered, each with its own places */
+static uint32_t answered(SkyCut *s, uint32_t id, uint32_t tag, uint32_t from, uint32_t to, uint32_t *wrong) {
+  uint32_t i, n = 0;
+  int k;
+  for (i = from; i < to; i++) {
+    const SkyCutPoly *p;
+    uint32_t xy[3];
+    for (k = 0; k < 3; k++)
+      xy[k] = word(256 + (int)((i * 7 + (uint32_t)k * 31) % 400) - 200, 120 + (int)((tag * 13 + (uint32_t)k * 17) % 200) - 100);
+    if (!(p = psx_sky_cut_find(s, id, ofs(i), psx_sky_cut_mark(xy[0], xy[1], xy[2]))))
+      continue;
+    n++;
+    for (k = 0; k < 3; k++)
+      if (p->v[k].dx != -0.25f || p->v[k].dy != -0.375f || p->v[k].w != 682.f)
+        ++*wrong;
+  }
+  return n;
+}
+
+static void lists(void) {
+  SkyCut *const s = g_sky_cut;
+  uint32_t id = 0x4E4000u, wrong = 0, a, b, c, none, absent, full;
+  /* two portals in one draw, a face between them */
+  portal(s, id, 1, 0, 100);
+  portal(s, id, 1, 110, 150);
+  a = answered(s, id, 1, 0, 100, &wrong), b = answered(s, id, 1, 110, 150, &wrong);
+  CHECK(a == 100 && b == 40 && !wrong, "two portals: %u of 100 and %u of 40 answered, %u corners wrong", a, b, wrong);
+  absent = s->read.absent;
+  a = answered(s, id, 1, 100, 110, &wrong);
+  CHECK(a == 0 && s->read.absent == absent + 10, "not a sky's: %u of 10 answered, %u counted", a, s->read.absent - absent);
+  /* backwards: nothing goes by the order */
+  for (a = 0, b = 150; b-- > 0;)
+    a += answered(s, id, 1, b, b + 1, &wrong);
+  CHECK(a == 140 && !wrong, "any order: %u of 140 answered, %u corners wrong", a, wrong);
+  /* a primitive written over by another */
+  a = answered(s, id, 2, 0, 100, &wrong);
+  CHECK(a == 0, "written over: %u of 100 answered", a);
+  /* drawn a second time from the same place (--fast-render-check) */
+  portal(s, id, 1, 110, 150);
+  a = answered(s, id, 1, 0, 150, &wrong);
+  CHECK(a == 140 && s->list[SKY_CUT_SET(id)]->n == 140 && !wrong, "drawn twice: %u answered, %u kept, %u wrong", a,
+        s->list[SKY_CUT_SET(id)]->n, wrong);
+  /* two draws later, with no portal: the same list and addresses, and none is its */
+  id = next_id(next_id(id));
+  none = s->read.none;
+  a = answered(s, id, 1, 0, 150, &wrong);
+  CHECK(a == 0 && s->read.none == none + 1, "no portal: %u answered, %u draws counted", a, s->read.none - none);
+  /* a full list: the portal that doesn't fit isn't kept at all, a later one that does is */
+  id = next_id(id);
+  full = s->made.full;
+  portal(s, id, 3, 0, SKY_CUT_POLYS - 500);
+  portal(s, id, 3, SKY_CUT_POLYS - 500, SKY_CUT_POLYS + 200);
+  portal(s, id, 3, SKY_CUT_POLYS + 200, SKY_CUT_POLYS + 700);
+  a = answered(s, id, 3, 0, SKY_CUT_POLYS - 500, &wrong);
+  b = answered(s, id, 3, SKY_CUT_POLYS - 500, SKY_CUT_POLYS + 200, &wrong);
+  c = answered(s, id, 3, SKY_CUT_POLYS + 200, SKY_CUT_POLYS + 700, &wrong);
+  CHECK(a == SKY_CUT_POLYS - 500 && b == 0 && c == 500 && s->made.full == full + 700 && !wrong,
+        "full: %u, %u and %u answered, %u left out, %u corners wrong", a, b, c, s->made.full - full, wrong);
+  /* the presenter's own buffer, outside the game's memory */
+  {
+    const uintptr_t was = g_psx_arena_base;
+    g_psx_arena_base = 0x70000000u;
+    CHECK(psx_sky_cut_at(was + 0x1234, 0) == (uint32_t)(was + 0x1234), "address: outside the game's memory");
+    CHECK(psx_sky_cut_at(g_psx_arena_base + 0x1234, 0) == 0x1234 && psx_sky_cut_at(was + 0x1234, was) == 0x1234,
+          "address: in the game's memory, or in the walk's copy");
+    g_psx_arena_base = was;
+  }
+  /* the id DrawOTag is given, from the one after it, all the way round */
+  {
+    uint32_t bad = 0;
+    for (a = 0, id = 0x4E4000u; a < 5000; a++) {
+      b = next_id(id);
+      bad += psx_sky_cut_linked(b) != id || SKY_CUT_SET(b) == SKY_CUT_SET(id);
+      id = b;
+    }
+    CHECK(!bad, "ids: %u of 5000 not the one before", bad);
+  }
+}
+
+/* a vertex three triangles share, a corner the GTE clamped, one behind the eye */
+static void corners(void) {
+  SkyCut *const s = g_sky_cut;
+  const uint32_t id = 0x4E4123u;
+  const SkyCutPoly *p[3];
+  uint32_t xy[5], tri[3], i;
+  int k;
+  static const uint8_t k_tri[3][3] = {{0, 1, 2}, {0, 2, 3}, {4, 0, 3}};
+  psx_sky_cut_begin(s, now(id), prim(0), 256 << 16, 120 << 16, 341);
+  for (i = 0; i < 5; i++) {
+    const long long m1 = 123457LL * (int)(i + 1), m2 = -98765LL * (int)i, m3 = i == 4 ? -4096 : 1234567;
+    xy[i] = word((int)floor(256 + (double)m1 * 341 / 1234567), (int)floor(120 + (double)m2 * 341 / 1234567));
+    psx_sky_cut_vertex(s, i, m1, m2, m3, i == 4 ? 0 : 301, i == 3 ? 1u << 14 : 0, xy[i]);
+  }
+  for (i = 0; i < 3; i++) {
+    psx_sky_cut_tri(s, k_tri[i][0], k_tri[i][1], k_tri[i][2]);
+    for (k = 0; k < 3; k++)
+      tri[k] = xy[k_tri[i][k]];
+    psx_sky_cut_put(s, prim(i), tri);
+  }
+  psx_sky_cut_end(s);
+  for (i = 0; i < 3; i++) {
+    for (k = 0; k < 3; k++)
+      tri[k] = xy[k_tri[i][k]];
+    p[i] = psx_sky_cut_find(s, id, ofs(i), psx_sky_cut_mark(tri[0], tri[1], tri[2]));
+    CHECK(p[i] != NULL, "corners: triangle %u not answered", i);
+    if (!p[i])
+      return;
+  }
+  CHECK(!memcmp(&p[0]->v[0], &p[1]->v[0], 12) && !memcmp(&p[0]->v[0], &p[2]->v[1], 12) &&
+            !memcmp(&p[0]->v[2], &p[1]->v[1], 12),
+        "one vertex, one place: %.6f %.6f, %.6f %.6f, %.6f %.6f", p[0]->v[0].dx, p[0]->v[0].dy, p[1]->v[0].dx,
+        p[1]->v[0].dy, p[2]->v[1].dx, p[2]->v[1].dy);
+  CHECK(p[1]->v[2].w < 0 && p[1]->v[0].w > 0, "clamped: depths %.3f %.3f", p[1]->v[2].w, p[1]->v[0].w);
+  CHECK(p[2]->v[0].w == 0 && p[2]->v[0].dx == 0, "behind the eye: depth %.3f", p[2]->v[0].w);
+}
+
+/* ---- the clipper's six cases ---- */
+
+static double area(const SkyCorner *t) {
+  return (t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y);
+}
+/* what is on the line's inner side (y below 100.5) of a triangle, twice its area */
+static double inside(const SkyCorner *t) {
+  double x[8], y[8], a = 0;
+  int i, n = 0;
+  for (i = 0; i < 3; i++) {
+    const SkyCorner *const p = &t[i], *const q = &t[(i + 1) % 3];
+    if (p->y > 100.5)
+      x[n] = p->x, y[n++] = p->y;
+    if ((p->y > 100.5) != (q->y > 100.5))
+      x[n] = p->x + (q->x - p->x) * (100.5 - p->y) / (q->y - p->y), y[n++] = 100.5;
+  }
+  for (i = 0; i < n; i++)
+    a += x[i] * y[(i + 1) % n] - x[(i + 1) % n] * y[i];
+  return a;
+}
+
+static void split(void) {
+  SkyCut *const s = g_sky_cut;
+  const uint32_t e0 = word(0, 100), e1 = word(511, 100);
+  unsigned tried[8] = {0}, bad = 0;
+  int i, k;
+  for (i = 0; i < 20000; i++) {
+    SkyCorner t[3];
+    double want, got;
+    uint32_t out = 0;
+    int f[3], from, to, q[2][2], m = 0;
+    for (k = 0; k < 3; k++) {
+      t[k] = corner(real(0, 512), k == i % 3 || (k == (i + 1) % 3 && i % 2) ? real(0, 95) : real(106, 240), real(100, 9000));
+      out |= t[k].y < 100.5 ? 8u << k : 0;
+    }
+    if (!out || out == 0x38)
+      continue;
+    tried[out >> 3]++;
+    /* the two sides cut, each from its inner corner: ClipSky's order is the table's to know; the
+     * fraction only has to be near */
+    for (from = 0; from < 3; from++)
+      for (to = 0; to < 3; to++)
+        if (!(out & 8u << from) && (out & 8u << to) && m < 2)
+          q[m][0] = from, q[m++][1] = to;
+    /* (the cases with one inner corner cut to the lower corner first; those with one outer corner
+     * follow the clipper's own order, 1-0 2-0, 2-1 0-1, 0-2 1-2) */
+    if (out == 0x10)
+      q[0][0] = 2, q[0][1] = 1, q[1][0] = 0, q[1][1] = 1;
+    for (k = 0; k < 2; k++) {
+      const SkyCorner *const a = &t[q[k][0]], *const b = &t[q[k][1]];
+      f[k] = (int)((100.5 - a->y) / (b->y - a->y) * 4096);
+    }
+    want = inside(t);
+    s->out = 0;
+    s->l = s->list[0];
+    memcpy(s->t, t, sizeof t);
+    psx_sky_cut_split(s, out, e0, e1, 11, 12, f[0], f[1], 5);
+    got = area(s->t);
+    if (out == 0x08 || out == 0x10 || out == 0x20) {
+      psx_sky_cut_half(s, 5);
+      got += area(s->t);
+      bad += s->t[0].key != 12 || s->t[1].key != 11;
+    }
+    bad += fabs(got - want) > 1e-6 * fabs(want) + 1e-6;
+  }
+  CHECK(!bad, "split: %u triangles' pieces don't make up what is inside", bad);
+  for (k = 1; k < 7; k++)
+    CHECK(tried[k] > 1000, "split: case %d tried %u times", k * 8, tried[k]);
+}
+
+/* ---- a side nearly along the line, from both of its triangles ---- */
+
+/* ClipSky's cuts, by the corners outside: from, to, twice */
+static const int k_cuts[7][4] = {{0}, {1, 0, 2, 0}, {2, 1, 0, 1}, {2, 0, 2, 1}, {0, 2, 1, 2}, {1, 0, 1, 2}, {0, 1, 0, 2}};
+
+/* cuts t as the clipper does; the corners of what is left into c (3, or 6 with the half that waits) */
+static int cut_tri(SkyCut *s, const SkyCorner *t, uint32_t e0, uint32_t e1, SkyCorner *c) {
+  uint32_t out = 0, q[2];
+  const int *k;
+  int i, f[2];
+  for (i = 0; i < 3; i++)
+    out |= sky_cut_test_inner(t[i].key, e0, e1) ? 0 : 8u << i;
+  if (!out || out == 0x38)
+    return 0;
+  k = k_cuts[out >> 3];
+  for (i = 0; i < 2; i++)
+    q[i] = sky_cut_test_clip(t[k[2 * i]].key, t[k[2 * i + 1]].key, e0, e1, &f[i]);
+  s->out = 0;
+  s->l = s->list[0];
+  memcpy(s->t, t, 3 * sizeof *t);
+  psx_sky_cut_split(s, out, e0, e1, q[0], q[1], f[0], f[1], 5);
+  memcpy(c, s->t, 3 * sizeof *c);
+  if (out != 0x08 && out != 0x10 && out != 0x20)
+    return 3;
+  psx_sky_cut_half(s, 5);
+  memcpy(c + 3, s->t, 3 * sizeof *c);
+  return 6;
+}
+
+static void neighbours(void) {
+  SkyCut *const s = g_sky_cut;
+  unsigned n = 0, turned = 0, own = 0, apart = 0, off = 0, i;
+  double most = 0, moved = 0;
+  for (i = 0; i < 200000; i++) {
+    /* the line, turned any way; the side's ends' pixels on its two sides, 0 to 3 pixels from it and 20 to 300 apart, and
+     * their places up to 5 pixels along from them, as an end that is a cut itself can be */
+    const double turn = real(0, 6.283185), cx = cos(turn), cy = sin(turn);
+    const uint32_t e0 = word((int)(256 - 200 * cx), (int)(120 - 200 * cy)), e1 = word((int)(256 + 200 * cx), (int)(120 + 200 * cy));
+    SkyCorner end[2], tri[2][3], got[2][6], side;
+    int j, k, m[2], f, found[2] = {0, 0}, from;
+    uint32_t q;
+    for (j = 0; j < 2; j++) {
+      const double along = j ? real(20, 150) : real(-150, -20), over = j ? real(0, 3) : real(-3, 0), slip = real(-5, 5);
+      const double x = 256.5 + cx * along - cy * over, y = 120.5 + cy * along + cx * over;
+      end[j] = corner(x, y, real(200, 9000));
+      end[j].x += cx * slip, end[j].y += cy * slip;
+    }
+    if (sky_cut_test_inner(end[0].key, e0, e1) == sky_cut_test_inner(end[1].key, e0, e1))
+      continue;
+    /* the two triangles: the side at any two of their corners, the one's the other way round of the other's */
+    for (j = 0; j < 2; j++) {
+      const int at0 = (int)(rnd() % 3), at1 = (at0 + (j ? 2 : 1)) % 3;
+      const double over = (j ? 1 : -1) * real(10, 60);
+      tri[j][at0] = end[0], tri[j][at1] = end[1];
+      tri[j][3 - at0 - at1] = corner(256.5 - cy * over, 120.5 + cx * over, real(200, 9000));
+      m[j] = cut_tri(s, tri[j], e0, e1, got[j]);
+    }
+    from = sky_cut_test_inner(end[1].key, e0, e1);
+    q = sky_cut_test_clip(end[from].key, end[!from].key, e0, e1, &f);
+    n++;
+    if (psx_sky_cut_side(&side, &end[from], &end[!from], e0, e1, f, q))
+      continue;
+    own++;
+    /* the place: the line's point nearest to the pixel's centre, straight across from it; the depth: the exact side's at
+     * the clipper's fraction */
+    {
+      const double nx = (short)(e0 >> 16) - (short)(e1 >> 16), ny = (short)e1 - (short)e0, len = sqrt(nx * nx + ny * ny);
+      const double px = (short)q + .5 - side.x, py = (short)(q >> 16) + .5 - side.y;
+      const double d = fabs(nx * (side.x - (short)e0 - .5) + ny * (side.y - (short)(e0 >> 16) - .5)) / len;
+      const double w = depth(&end[from], &end[!from], (f < 0 ? 0 : f > 4096 ? 4096 : f) / 4096.);
+      most = d > most ? d : most;
+      moved = hypot(px, py) > moved ? hypot(px, py) : moved;
+      off += fabs(nx * py - ny * px) / len > 1e-9 || fabs(side.w / w - 1) > 1e-9;
+    }
+    for (j = 0; j < 2; j++)
+      for (k = 0; k < m[j]; k++)
+        found[j] |= same(&got[j][k], &side);
+    apart += !found[0] || !found[1];
+    for (j = 0, k = 0; j < 2; j++) {
+      int a = 0, b = 0, c;
+      for (c = 0; c < 3; c++)
+        a = same(&tri[j][c], &end[0]) ? c : a, b = same(&tri[j][c], &end[1]) ? c : b;
+      k += a < b;
+    }
+    turned += k == 1;
+  }
+  CHECK(!apart, "neighbours: %u of %u corners by the clipper's pixel at another place in one of the side's two triangles", apart, own);
+  CHECK(!off, "neighbours: %u of %u not straight across from the clipper's pixel, with the depth at its fraction", off, own);
+  CHECK(most < 1e-9, "neighbours: a corner %.4f pixels off the line", most);
+  CHECK(moved < 2, "neighbours: a corner %.4f pixels from the clipper's pixel", moved);
+  CHECK(own > 20000 && turned > 5000, "neighbours: %u sides, %u by the clipper's pixel, %u the other way round: hardly tried", n, own, turned);
+  printf("neighbours: %u sides nearly along the line, %u corners by the clipper's pixel (%u with the side the other way round in "
+         "the two triangles), at most %.4f pixels from it and %.1e off the line\n", n, own, turned, moved, most);
+}
+
+/* ---- the threads ----
+ * As the game has them (psx_sky_cut.h): the game thread draws a list, links it
+ * (its id moves on), waits for the walk before, hands the list over with its id,
+ * and draws the next while the walk's thread reads this one. Some lists have no
+ * portal, and some are walked by the game thread itself. */
+
+static struct {
+  pthread_mutex_t m;
+  pthread_cond_t c;
+  int posted, done, quit;
+  uint32_t id, tag, n;
+  uint32_t found, wrong;
+} s_job = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
+
+static void walk_list(void) {
+  s_job.wrong = 0;
+  s_job.found = answered(g_sky_cut, s_job.id, s_job.tag, 0, 300, &s_job.wrong);
+}
+static void *walker(void *arg) {
+  (void)arg;
+  pthread_mutex_lock(&s_job.m);
+  for (;;) {
+    while (!s_job.posted && !s_job.quit)
+      pthread_cond_wait(&s_job.c, &s_job.m);
+    if (s_job.quit)
+      break;
+    s_job.posted = 0;
+    pthread_mutex_unlock(&s_job.m);
+    walk_list();
+    pthread_mutex_lock(&s_job.m);
+    s_job.done = 1;
+    pthread_cond_broadcast(&s_job.c);
+  }
+  pthread_mutex_unlock(&s_job.m);
+  return NULL;
+}
+
+static void threads(void) {
+  SkyCut *const s = g_sky_cut;
+  uint32_t id = 0x4E4000u, i, lost = 0, wrong = 0, extra = 0;
+  int pending = 0;
+  pthread_t t;
+  pthread_create(&t, NULL, walker, NULL);
+  for (i = 0; i <= 600; i++) {
+    const uint32_t n = i % 5 == 3 ? 0 : 100 + rnd() % 200;
+    if (n)
+      portal(s, id, i, 0, n / 2), portal(s, id, i, n / 2, n);
+    id = next_id(id); /* func_80016784 */
+    if (pending) {    /* DrawOTag: psx_walk_join */
+      pthread_mutex_lock(&s_job.m);
+      while (!s_job.done)
+        pthread_cond_wait(&s_job.c, &s_job.m);
+      pthread_mutex_unlock(&s_job.m);
+    }
+    if (i) {
+      lost += s_job.found < s_job.n ? s_job.n - s_job.found : 0;
+      extra += s_job.found > s_job.n ? s_job.found - s_job.n : 0;
+      wrong += s_job.wrong;
+    }
+    pthread_mutex_lock(&s_job.m);
+    s_job.id = psx_sky_cut_linked(id), s_job.tag = i, s_job.n = n;
+    s_job.done = 0;
+    pending = i % 7 != 5;
+    s_job.posted = pending;
+    pthread_cond_broadcast(&s_job.c);
+    pthread_mutex_unlock(&s_job.m);
+    if (!pending)
+      walk_list();
+  }
+  pthread_mutex_lock(&s_job.m);
+  while (pending && !s_job.done)
+    pthread_cond_wait(&s_job.c, &s_job.m);
+  s_job.quit = 1;
+  pthread_cond_broadcast(&s_job.c);
+  pthread_mutex_unlock(&s_job.m);
+  pthread_join(t, NULL);
+  CHECK(!lost && !wrong && !extra, "threads: %u polygons lost, %u corners of another draw, %u answered that weren't there",
+        lost, wrong, extra);
+}
+
+int main(int argc, char **argv) {
+  char line[600];
+  if (argc > 2 && !strcmp(argv[1], "-m"))
+    g_sky_cut_mutant = atoi(argv[2]);
+  psx_sky_cut_set(0);
+  CHECK(!g_sky_cut && !g_pres_sky_cut, "off: a context");
+  psx_sky_cut_set(1);
+  if (!g_sky_cut || !g_pres_sky_cut || g_pres_sky_cut->list[0] != g_pres_sky_cut->list[1])
+    return printf("sky cut FAIL: no contexts\n"), 1;
+  psx_sky_cut_line(&g_sky_cut->made, &g_sky_cut->read, line, sizeof line);
+  CHECK(!*line, "a line with nothing drawn: %s", line);
+  shared();
+  places();
+  split();
+  neighbours();
+  corners();
+  lists();
+  threads();
+  psx_sky_cut_line(&g_sky_cut->made, &g_sky_cut->read, line, sizeof line);
+  puts(line);
+  CHECK(!g_sky_cut->made.odd, "%u polygons' corners weren't the primitive's", g_sky_cut->made.odd);
+  printf("a list: %u bytes; a context without them: %u; all three lists and both contexts: %u\n",
+         (unsigned)sizeof(SkyCutList), (unsigned)sizeof(SkyCut), (unsigned)(3 * sizeof(SkyCutList) + 2 * sizeof(SkyCut)));
+  printf("sky cut: %d checks, %d failed\n", s_checks, s_fail);
+  return s_fail != 0;
+}

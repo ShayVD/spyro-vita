@@ -212,6 +212,7 @@
 
 #include "psx_arena.h" /* #222: g_psx_arena_base, PSX_MEM_SIZE (cx_ofs) */
 #include "psx_gpu.h"
+#include "psx_sky_cut.h" /* #381 */
 #include "psx/gtereg.h"
 #include "psx/libgpu.h"
 #include "../../game/gte_native.h" /* NgteProj, NgteRtp: the native projections' record (#205) */
@@ -1147,6 +1148,7 @@ static void op_take(int window) {
 
 static void hand_lines(int window); /* #375 */
 static void grid_lines(int window); /* #386 */
+static void sky_lines(int window); /* #381 */
 static void op_line(void) {
   PsyX_Log("vcache one point: %u vertices left ambiguous on a polygon with every vertex at one "
            "screen point, no area here or on the PS1 (SpyroDraw %u, other %u); left an invalid "
@@ -1180,6 +1182,7 @@ void psx_vcache_stats_sum(VCacheStats *out) {
   op_line();  /* #318 */
   hand_lines(0); /* #375 */
   grid_lines(0); /* #386 */
+  sky_lines(0); /* #381 */
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -1208,6 +1211,7 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
   op_line();  /* #318 */
   hand_lines(1); /* #375 */
   grid_lines(1); /* #386 */
+  sky_lines(1); /* #381 */
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -7875,6 +7879,78 @@ static void hand_lines(int window) {
   }
 }
 
+/* ---- #381: a portal's sky, from the clipper's own lists (psx_sky_cut.h) ---- */
+
+/* the id of the list being walked, for psx_vcache_frame_use's walk; the game
+ * thread's walk in place and the presenter's take it from their own cursor */
+static uint32_t s_rsky;
+
+void psx_vcache_set_sky_cut(int mode) { psx_sky_cut_set(mode); }
+int psx_vcache_sky_cut(void) { return g_sky_cut != NULL; }
+
+/* A portal's sky's triangle: answered as poly_handed answers, and 1. Else 0, and
+ * it is looked up. The mark is of the three words the walk reads (out of walk.c's
+ * copy, when it walks one) */
+static __attribute__((noinline)) int poly_sky(GrVertex *vertex, short *const *xy, VCacheVert *side) {
+  const PsxGpuWalk *const g = psx_gpu_game_walk();
+  const GrVertex *const gvb = s_pres ? NULL : g->vb; /* (as poly_found's) */
+  const int async = !s_pres && !(vertex >= gvb && vertex < gvb + MAX_VERTEX_BUFFER_SIZE) && s_pres_async;
+  const int pres = s_pres || async;
+  SkyCut *const s = pres && !VH_MUTANT(71) ? g_pres_sky_cut : g_sky_cut;
+  const SkyCutPoly *p;
+  uint32_t id, k[3], persp = VREF_PERSP;
+  int i;
+  if (!s)
+    return 0;
+  /* (a walk on its own thread doesn't look at s->id, which the game thread writes) */
+  id = !pres && s_rtab && !VH_MUTANT(66) ? s_rsky : !s->id ? 0 : pres ? *s->id : psx_sky_cut_linked(*s->id);
+  if (!id) /* no portal yet */
+    return 0;
+  for (i = 0; i < 3; i++)
+    memcpy(&k[i], xy[i], sizeof k[i]);
+  p = psx_sky_cut_find(s, id, psx_sky_cut_at((uintptr_t)xy[0], pres || VH_MUTANT(67) ? 0 : g->copy),
+                       psx_sky_cut_mark(k[0], k[1], k[2]));
+  if (!p)
+    return 0;
+  for (i = 0; i < 3; i++)
+    if (p->v[i].w == 0 && !VH_MUTANT(68)) /* behind the eye */
+      persp = 0;
+  if (async && !VH_MUTANT(70))
+    side = side && s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+  for (i = 0; i < 3; i++) {
+    const float w = p->v[i].w;
+    const uint32_t r = VREF_POLY | persp | (w < 0 ? VREF_CLAMP : 0);
+    memcpy(&vertex[i].tcx, &r, sizeof r);
+    if (side) {
+      side[i] = p->v[i];
+      side[i].w = !persp ? 1 : w < 0 && !VH_MUTANT(69) ? -w : w;
+    }
+  }
+  if (async && !side)
+    g_vcache_stats[pres].side_lost += 3;
+  return 1;
+}
+
+/* its counts, for the log: the run's or the window's (as hand_lines': never
+ * written back; the most in a list is the run's) */
+static void sky_lines(int window) {
+  static SkyCutMade made[2];
+  static SkyCutRead read[2];
+  char line[640];
+  int k;
+  for (k = 0; k < 2; k++) {
+    const SkyCut *const s = k ? g_pres_sky_cut : g_sky_cut;
+    SkyCutMade m;
+    SkyCutRead r;
+    if (!s)
+      continue;
+    psx_sky_cut_counts(s, &m, &r, window ? &made[k] : NULL, window ? &read[k] : NULL);
+    psx_sky_cut_line(&m, &r, line, sizeof line);
+    if (*line)
+      PsyX_Log("vcache %s%s (#381)", k ? "in-between " : "", line);
+  }
+}
+
 #if VC_CHECK
 /* a polygon's answers to VC_CHECK_OUT.0 (the logic draw's) or .1 (the
  * in-between's), a header where a frame starts: tools/vcache_check.c reads it */
@@ -7934,6 +8010,9 @@ static void poly_all(void *vertex_, short *const *xy, int n, VCacheVert *side) {
 #else
 void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
 #endif
+  if (__builtin_expect(g_sky_cut != NULL, 0) && (n == 3 || VH_MUTANT(72)) && g_psyxRtpHook &&
+      poly_sky((GrVertex *)vertex_, xy, side))
+    return;
   if (__builtin_expect(g_vc_handover, 0) && g_psyxRtpHook && poly_handed((GrVertex *)vertex_, xy, n, side))
     return;
   poly_found(vertex_, xy, n, side);
@@ -8385,6 +8464,7 @@ void psx_vcache_frame_take(PsxVcacheFrame *f) {
   pend_flush(); /* #259 (FR_AHEAD): every record in the table before the walk has it */
   f->tab = s_rec[VC_LOGIC].tab;
   f->gen = s_rec[VC_LOGIC].gen;
+  f->sky = g_sky_cut && g_sky_cut->id ? psx_sky_cut_linked(*g_sky_cut->id) : 0;
 }
 
 void psx_vcache_frame_use(const PsxVcacheFrame *f) {
@@ -8403,6 +8483,7 @@ void psx_vcache_frame_use(const PsxVcacheFrame *f) {
   }
   __atomic_store_n(&s_walk.busy, f != NULL, __ATOMIC_RELAXED); /* #179 */
   s_rgen = f ? f->gen : 0;
+  s_rsky = f ? f->sky : 0;
 }
 
 void psx_vcache_set_grid_corner(int on) { g_vc_grid = on != 0; }
@@ -8471,6 +8552,11 @@ void psx_vcache_enable(int mode) {
     const char *const o = getenv("VC_GRID_CORNER");
     if (o && *o)
       psx_vcache_set_grid_corner(atoi(o));
+  }
+  { /* #381: VC_SKY_CUT=0/1, sky_cut= (host builds) */
+    const char *const o = getenv("VC_SKY_CUT");
+    if (o && *o)
+      psx_vcache_set_sky_cut(atoi(o));
   }
   { /* #272: VC_HELPER=0/1/2 (psx_vcache_set_helper), 1 with its thread here */
     const char *const h = getenv("VC_HELPER");
