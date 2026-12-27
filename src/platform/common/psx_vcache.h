@@ -434,6 +434,8 @@ int psx_vcache_sky_cut(void);          /* on (0 without memory for its lists) */
  * whole ones. */
 enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2,
        VC_HAND_MODEL = 256 };
+/* what a set can run out of (#387): the refusals and the most used are counted by it */
+enum { VCH_ENTRIES, VCH_RANGES, VCH_POOL, VCH_N };
 #define VC_HAND_MAGIC 0x37505950u
 #define VC_HAND_AT(lo) ((lo) / 4 ^ 0x5AA5A5u) /* the second word, for a draw at byte lo */
 typedef struct VcHand {
@@ -443,6 +445,8 @@ typedef struct VcHand {
   uint32_t nverts, faces, models; /* the draw being written: its vertices, its records named, its models
                                      (#376: of a draw of many) */
   uint32_t full;                  /* ... and those without room */
+  uint32_t no[VCH_N];             /* ... by what they had no room in (#387) */
+  uint32_t top;                   /* the most entries it held before a model dropped whole gave its own back */
   uint32_t tests, pins;           /* psx_vc_hand_pin's: triangles with no area, those pinned */
   int pin;                        /* g_vc_hand_pins */
   /* #382: the twins of the pinned (psx_vc_hand_twins), from handover=2 on:
@@ -474,6 +478,13 @@ typedef struct {
   uint32_t models; /* the renderer's (#376): the models of the draws of many (in full: those without room) */
   uint32_t tests, pins; /* triangles dropped with no area, those pinned */
   uint32_t twins, crowded; /* (#382) vertices pinned as another's twin; models too large to find them all */
+  /* #387: full, by what there was no room in (the first of ranges, entries and
+   * pool words that didn't fit; neither, and so in full alone: a model of more
+   * vertices than its renderer hands over, a third pool) */
+  uint32_t no[VCH_N];
+  /* ... and the most a set held in a draw since the last window: entries,
+   * ranges, words of its pool (hand_lines starts them again) */
+  uint32_t top[VCH_N];
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
 extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too, 3 the
@@ -650,8 +661,14 @@ static inline int psx_vc_hand_model(VcHand *s, const uint32_t *wp, uint32_t nver
   if (s->npin && !VC_HAND_MUTANT(36))
     psx_vc_hand_twins(s); /* the model before */
   s->npin = 0;
-  if (nverts + more > VC_HAND_VERTS - s->n || (uintptr_t)wp - s->base + words * 4 > s->bytes)
+  if (nverts + more > VC_HAND_VERTS - s->n) {
+    s->no[VC_HAND_MUTANT(37) ? VCH_POOL : VCH_ENTRIES]++;
     return 0;
+  }
+  if ((uintptr_t)wp - s->base + words * 4 > s->bytes) {
+    s->no[VC_HAND_MUTANT(39) ? VCH_ENTRIES : VCH_POOL]++;
+    return 0;
+  }
   *first = s->first = s->n;
   s->mverts = nverts;
   s->n += nverts;
@@ -661,6 +678,8 @@ static inline int psx_vc_hand_model(VcHand *s, const uint32_t *wp, uint32_t nver
 }
 /* ... and is dropped whole, before any record named its entries */
 static inline void psx_vc_hand_unmodel(VcHand *s, uint32_t first) {
+  if (s->n > s->top && !VC_HAND_MUTANT(41))
+    s->top = s->n;
   s->nverts -= s->n - first;
   s->n = first;
 }
