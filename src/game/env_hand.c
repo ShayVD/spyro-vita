@@ -2425,8 +2425,62 @@ static const u8 k_corner4[9] = {0, VCD_EDGE(0, 1), 1, VCD_EDGE(0, 2), VCD_EDGE(1
                                 VCD_EDGE(1, 3), 2, VCD_EDGE(2, 3), 3};
 static const u8 k_corner3[6] = {0, VCD_EDGE(0, 1), 1, VCD_EDGE(0, 2), VCD_EDGE(1, 2), 2};
 
+/* #399: which sides of the screen a split primitive's grid points are off
+ * (ScreenFlags), with the wobble fix on. The cache draws a split point at its
+ * edge's middle in 3D (#189), which can be on the screen where the middle of
+ * the edge's pixels, the asm's, is off it: dropped by that, a piece in view
+ * was missing. So a split point is off a side only when both ends of its edge
+ * are; a corner's sides are its pixel's, as before.
+ *
+ * No piece in view is dropped then. Off a side, a corner lies beyond the
+ * plane through the eye and that edge of the screen. That holds behind the
+ * camera and close to it too: the GTE's quotient h / z stops just under 2
+ * there, so the pixel is the screen's centre plus twice the point's x or y,
+ * and off a side only when the point itself is out on that side. The middle
+ * of two points beyond a plane is beyond it, and so is all between three.
+ * (The asm counts pixel 0 as off, so a piece can still miss its last pixel at
+ * the left or the top, as in every pass.)
+ *
+ * A GT3 queued again keeps its corners' sides here, by its place in the list:
+ * its keys no longer tell which of them were split points. The list's words
+ * end with D_8006FCF4's space; past that (the asm has no bound) a piece's
+ * corners count as on the screen. Its own memory, nothing the game reads, and
+ * the presenter's build has its own. */
+#define LISTS_SIZE 0x31A0 /* D_8006FCF4's (the original's symbol map) */
+#define LAST_MAX ((LISTS_SIZE - 0x2000) / 4)
+#ifdef SPLIT_TEST /* tests/terrain/test_split_last.c: its deliberate errors, words past the end it looks at */
+extern int g_split_mutant;
+#define SPLIT_MUTANT(n) (g_split_mutant == (n))
+#define SPLIT_GUARD 8
+#else
+#define SPLIT_MUTANT(n) 0
+#define SPLIT_GUARD 0
+#endif
+static u16 s_last_off[LAST_MAX + SPLIT_GUARD]; /* 4 bits a corner */
+
+static void SplitSides(u32 n, u32 at, u32 queued) {
+  static const u8 k_ends4[5][3] = {{1, 0, 2}, {3, 0, 6}, {4, 2, 6}, {5, 2, 8}, {7, 6, 8}};
+  static const u8 k_ends3[3][3] = {{1, 0, 2}, {3, 0, 5}, {4, 2, 5}};
+  const u8(*e)[3] = n == 9 ? k_ends4 : k_ends3;
+  u32 k;
+  if (at >= queued && !SPLIT_MUTANT(4)) { /* SplitLast's own, a GT3 */
+    const u32 off = at < LAST_MAX ? s_last_off[at] : 0;
+    AT8(GRID(0) + 0xF) = (u8)(off & 15);
+    AT8(GRID(2) + 0xF) = (u8)(off >> 4 & 15);
+    AT8(GRID(5) + 0xF) = (u8)(off >> 8 & 15);
+  }
+  for (k = 0; k < (n == 9 ? 5u : 3u); k++) {
+    const u8 a = AT8(GRID(e[k][1]) + 0xF), b = AT8(GRID(e[k][2]) + 0xF);
+    AT8(GRID(e[k][0]) + 0xF) = (u8)(SPLIT_MUTANT(2) ? 0 : SPLIT_MUTANT(3) ? a | b : a & b);
+    if (SPLIT_MUTANT(6) && (GridX(GRID(e[k][1])) + 1023u > 2045u || GridX(GRID(e[k][2])) + 1023u > 2045u))
+      AT8(GRID(e[k][0]) + 0xF) = 15; /* an end at the GTE's limit taken as off every side */
+  }
+}
+
 static u32 SplitLast(u32 fp, u32 ot) {
   u32 list = LIST_LOW, end = AT32(SC(SC_LAST_END));
+  const u32 low = list, queued0 = (end - list) >> 2;
+  const int wobble_fix = __builtin_expect(g_psyxRtpDeriveHook != 0, 0) && !SPLIT_MUTANT(1);
   for (;;) {
     u32 graw, p, t3raw, t4, tbl, tend, clut, tpage, k, n;
     u32 anchor; /* #217: its first vertex's key; #229: its corners' keys and u/v mixed (PieceAnchor) */
@@ -2506,6 +2560,8 @@ static u32 SplitLast(u32 fp, u32 ot) {
     }
     for (k = 0; k < n; k++)
       AT8(GRID(k) + 0xF) = (u8)ScreenFlags(AT32(GRID(k)));
+    if (wobble_fix)
+      SplitSides(n, ((list - low) >> 2) - 1, queued0);
 
     /* GT3s chained after the original (now a 0-length primitive), then
      * whatever followed it */
@@ -2528,6 +2584,9 @@ static u32 SplitLast(u32 fp, u32 ot) {
                     Within(GridY(b), GridY(c), 0x200) && Within(GridX(a), GridX(b), 0x400) &&
                     Within(GridX(a), GridX(c), 0x400) && Within(GridX(b), GridX(c), 0x400);
         if (!small) {
+          if (wobble_fix && ((end - low) >> 2 < LAST_MAX || SPLIT_MUTANT(5)))
+            s_last_off[(end - low) >> 2] =
+                (u16)(AT8(a + 0xF) | AT8(b + 0xF) << 4 | AT8(c + 0xF) << 8);
           AT32(MIPS_KUSEG(end)) = fp;
           end += 4;
           queued = 1;
@@ -2702,3 +2761,14 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
 }
 
 HAND_RENDERER(func_800258F0, EnvDraw)
+
+#ifdef SPLIT_TEST
+u32 split_last_test(u32 fp, u32 ot, u32 n) { /* n primitives on the last list */
+  AT32(SC(SC_LAST_END)) = LIST_LOW + n * 4;
+  return SplitLast(fp, ot);
+}
+u16 *split_last_off(u32 *max) {
+  *max = LAST_MAX;
+  return s_last_off;
+}
+#endif
