@@ -7,7 +7,9 @@
  * shadows and glows, as shadows_hand.c and particles_hand.c do, and #380's lit
  * mobys (moby_hand.c's LitMoby).
  *
- * VC_HAND_MUTANT=7..26, 33..36 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * #387: the log's line, how full a set got and what refused.
+ *
+ * VC_HAND_MUTANT=7..26, 33..41 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -28,7 +30,16 @@ PsxGpuWalk *psx_gpu_game_walk(void) {
   s_gw.vb = s_vb;
   return &s_gw;
 }
-void PsyX_Log(const char *fmt, ...) { (void)fmt; }
+static char s_line[2][1024]; /* the hand-over's, the game's and the presenter's (#387; the logs' lines are as long) */
+void PsyX_Log(const char *fmt, ...) {
+  char buf[sizeof s_line[0]];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof buf, fmt, ap);
+  va_end(ap);
+  if (!strncmp(buf, "vcache handover", 15))
+    strcpy(s_line[!strncmp(buf + 15, " in-between:", 12)], buf);
+}
 int g_vh_test_mutant;
 void vh_test_delay(void) {}
 void vh_test_pause(int where) { (void)where; }
@@ -190,6 +201,40 @@ static void want(const char *what, const Draw *d, const Ans *a) {
     CHECK(fabs(a[i].w - (none ? 1 : H / q)) < 0.01, "%s: corner %d depth %.3f, want %.3f", what, i, a[i].w,
           none ? 1 : H / q);
   }
+}
+
+/* #387: the hand-over's line, the last window's or (whole) the run's, k 1 the presenter's: its figures in order */
+enum { L_DRAWS, L_VERTS, L_FACES, L_FULL, L_MODELS = 9, L_OLD = 14, L_TOP = 14, L_NO = 20, L_N = 23 };
+static void lines(int whole) {
+  VCacheStats win[2], sum;
+  s_line[0][0] = s_line[1][0] = 0;
+  if (whole)
+    psx_vcache_stats_sum(&sum);
+  else
+    psx_vcache_stats_take(win, &sum);
+}
+static int line(int k, unsigned *f) {
+  char head[32];
+  unsigned *const g = f + L_OLD;
+  int n = 0, m = 0;
+  memset(f, 0, L_N * sizeof *f);
+  snprintf(head, sizeof head, "vcache handover%s: ", k ? " in-between" : "");
+  if (strncmp(s_line[k], head, strlen(head)))
+    return 0;
+  /* the figures it had before, by the same names and in the same order: scripts read them */
+  if (sscanf(s_line[k] + strlen(head),
+             "%u draws handed over (%u vertices, %u faces named), %u without room; the walk: %u polygons answered (%u "
+             "corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); "
+             "%u models; %u triangles dropped without area, %u pinned (#376), %u vertices pinned as another's twin, %u "
+             "models too large for that (#382)%n",
+             &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &f[9], &f[10], &f[11], &f[12], &f[13],
+             &n) != L_OLD || !n)
+    return 0;
+  return sscanf(s_line[k] + strlen(head) + n,
+                "; the most in a set: %u of %u entries, %u of %u ranges, %u of %u pool words; refused for lack of "
+                "entries %u, ranges %u, pool words %u (#387)%n",
+                &g[0], &g[1], &g[2], &g[3], &g[4], &g[5], &g[6], &g[7], &g[8], &m) == L_N - L_OLD &&
+         !s_line[k][strlen(head) + (size_t)n + (size_t)m];
 }
 
 static int same(const Ans *a, const Ans *b, int n) {
@@ -760,6 +805,105 @@ int main(void) {
     const size_t bytes = 1024 * 4;
     uint32_t first;
     CHECK(!psx_vc_hand_begin(s_pool[1], bytes, s_pool[1] + 1026, 0, 0, 0, &first), "a draw begun past a full pool");
+  }
+  { /* #387: the log's line says what refused, a limit at a time, for a whole draw and for a model of a draw of many */
+    static const char *const what[] = {"entries", "ranges", "pool words", "ranges, with nothing else left either",
+                                       "entries, with no words either", "a third pool", "nothing"};
+    static const unsigned no[][3] = {{2, 0, 0}, {0, 1, 0}, {0, 0, 2}, {0, 1, 0}, {2, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+    static const unsigned full[] = {2, 1, 2, 1, 2, 1, 0};
+    uint32_t *const pool = s_pool[0];
+    unsigned f[L_N];
+    uint32_t first;
+    lines(0);
+    for (k = 0; k < 7; k++) {
+      uint32_t *wp = pool;
+      VcHand *s = NULL;
+      int j, got = 0;
+      if (k == 1 || k == 3)
+        for (i = 0; i < VC_HAND_RANGES; i++, wp += 4) { /* (a draw's head, and two words) */
+          s = psx_vc_hand_begin(pool, sizeof s_pool[0], wp, 1, 0, 2, &first);
+          CHECK(s != NULL, "no room for draw %d", i);
+          if (s)
+            psx_vc_hand_end(s, wp + 4, 0);
+        }
+      if (k == 5) {
+        got = psx_vc_hand_begin(s_pool[2], sizeof s_pool[2], s_pool[2], 1, 0, 2, &first) != NULL;
+      } else if (k < 6) {
+        const uint32_t many = k == 0 || k > 2 ? VC_HAND_VERTS + 1 : 1;
+        const size_t words = k > 1 ? WORDS + 1 : 2;
+        got = psx_vc_hand_begin(pool, sizeof s_pool[0], wp, many - 1, 1, words, &first) != NULL;
+      }
+      CHECK(!got, "handed over without room: %s", what[k]);
+      if (k == 0 || k == 2 || k == 4 || k == 6) { /* a draw of many: one model with room, one without */
+        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 0, 0, 0, &first);
+        CHECK(s != NULL, "no set: %s", what[k]);
+        for (j = 0; s && j < 2; j++) {
+          const int big = j && k != 6;
+          got = psx_vc_hand_model(s, pool + 2 + 16 * j, big && k != 2 ? VC_HAND_VERTS - 8 : 8, big && k != 2, big && k != 0 ? WORDS : 16, &first);
+          CHECK(got == !big, "model %d: room %d: %s", j, got, what[k]);
+          if (!got)
+            psx_vc_hand_full(s);
+        }
+        if (s)
+          psx_vc_hand_end(s, pool + 40, 0);
+      }
+      lines(0);
+      CHECK(line(0, f), "the line isn't as it should be: %s", s_line[0]);
+      CHECK(f[L_FULL] == full[k] && f[L_NO] == no[k][0] && f[L_NO + 1] == no[k][1] && f[L_NO + 2] == no[k][2],
+            "%s: %u without room, for lack of entries %u, ranges %u, pool words %u", what[k], f[L_FULL], f[L_NO],
+            f[L_NO + 1], f[L_NO + 2]);
+      CHECK(!s_line[1][0], "a line of the presenter's: %s", s_line[1]);
+    }
+  }
+  { /* ... and how full a set got: the most any draw of the window left in it, a model dropped whole in between too;
+     * the run's line the most of all windows; the presenter's its own */
+    static const unsigned want_[4][3] = {{8 + 300, 2, 90}, {5, 1, 20}, {0, 0, 0}, {8 + 300, 2, 90}};
+    uint32_t *const pool = s_pool[0];
+    unsigned f[L_N];
+    uint32_t first;
+    for (k = 0; k < 4; k++) {
+      VcHand *s;
+      if (k == 0) {
+        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 8, 0, 16, &first);
+        if (s)
+          psx_vc_hand_end(s, pool + 30, 0);
+        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool + 30, 0, 0, 0, &first);
+        CHECK(s && psx_vc_hand_model(s, pool + 32, 300, 0, 16, &first), "no room for the large model");
+        if (s) {
+          psx_vc_hand_unmodel(s, first);
+          CHECK(psx_vc_hand_model(s, pool + 32, 20, 0, 16, &first), "no room for the small model");
+          psx_vc_hand_end(s, pool + 90, 0);
+        }
+        s = pres_vc_hand_begin(s_pool[2], sizeof s_pool[2], s_pool[2], 77, 0, 16, &first);
+        CHECK(s != NULL, "no set for the presenter");
+        if (s)
+          pres_vc_hand_end(s, s_pool[2] + 50, 0);
+      } else if (k == 1) { /* the next list, a smaller one */
+        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 5, 0, 16, &first);
+        if (s)
+          psx_vc_hand_end(s, pool + 20, 0);
+      }
+      lines(k == 3);
+      if (k == 2) { /* a window with no draw has no line */
+        CHECK(!s_line[0][0] && !s_line[1][0], "a line without a draw: %s", s_line[0]);
+        continue;
+      }
+      CHECK(line(0, f), "the line isn't as it should be: %s", s_line[0]);
+      if (k == 3) /* (the run's: the cases above filled the ranges and more) */
+        CHECK(f[L_TOP] >= want_[k][0] && f[L_TOP + 2] == VC_HAND_RANGES && f[L_TOP + 4] >= want_[k][2],
+              "the run's most: %u entries, %u ranges, %u pool words", f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
+      else
+        CHECK(f[L_TOP] == want_[k][0] && f[L_TOP + 2] == want_[k][1] && f[L_TOP + 4] == want_[k][2],
+              "window %d: the most %u entries, %u ranges, %u pool words", k, f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
+      CHECK(f[L_TOP + 1] == VC_HAND_VERTS && f[L_TOP + 3] == VC_HAND_RANGES && f[L_TOP + 5] == WORDS,
+            "a set's size: %u entries, %u ranges, %u pool words", f[L_TOP + 1], f[L_TOP + 3], f[L_TOP + 5]);
+      if (k == 0) {
+        CHECK(line(1, f), "the presenter's line isn't as it should be: %s", s_line[1]);
+        CHECK(f[L_DRAWS] == 1 && f[L_VERTS] == 77 && f[L_TOP] == 77 && f[L_TOP + 2] == 1 && f[L_TOP + 4] == 50 && !f[L_FULL],
+              "the presenter's: %u draws, the most %u entries, %u ranges, %u pool words", f[L_DRAWS], f[L_TOP],
+              f[L_TOP + 2], f[L_TOP + 4]);
+      }
+    }
   }
   { /* the presenter's polygons read its own set, the game's the game's */
     const Rec o = emit(&t[0], 0, s_pool[0]);

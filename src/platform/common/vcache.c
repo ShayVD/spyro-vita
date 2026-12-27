@@ -7682,6 +7682,16 @@ _Static_assert(VC_HAND_VERTS <= 1 << 14, "a name is 14 bits");
 static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in only) */
 #endif
 
+/* #387's counts: each has one writer, and hand_lines may read them (and start
+ * the most used again) on another thread meanwhile */
+static inline void hand_add(uint32_t *c, uint32_t n) {
+  __atomic_store_n(c, __atomic_load_n(c, __ATOMIC_RELAXED) + n, __ATOMIC_RELAXED);
+}
+static inline void hand_most(uint32_t *c, uint32_t n) {
+  if (n > __atomic_load_n(c, __ATOMIC_RELAXED))
+    __atomic_store_n(c, n, __ATOMIC_RELAXED);
+}
+
 /* whether range i's head is still in the pool: no later list has reached it */
 static inline int hand_good(const VcHand *s, int i) {
   const uint32_t *const w = (const uint32_t *)(s->base + s->r[i].lo);
@@ -7691,6 +7701,7 @@ static inline int hand_good(const VcHand *s, int i) {
 static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t bytes, uint32_t *from,
                           uint32_t nverts, uint32_t more, size_t words, uint32_t *first) {
   const uint32_t at = (uint32_t)((uintptr_t)from - (uintptr_t)base);
+  int no = VCH_N;
   /* Written when a set gets its pool, not each frame: the walk of the other
    * pool's list looks at every set's (poly_handed) while this one is written.
    * A set keeps the pool it got: psx_vc_hand_begin gives one with a pool to that
@@ -7707,9 +7718,15 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
     s->nr--;
   if (!s->nr)
     s->n = 0;
-  if (s->nr == VC_HAND_RANGES || nverts + more > VC_HAND_VERTS - s->n ||
-      (VH_MUTANT(15) ? (words + VC_HAND_HEAD) * 4 > bytes - at : at + (words + VC_HAND_HEAD) * 4 > bytes)) { /* (at past bytes: a full pool) */
+  if (s->nr == VC_HAND_RANGES)
+    no = VH_MUTANT(38) ? VCH_ENTRIES : VCH_RANGES;
+  else if (nverts + more > VC_HAND_VERTS - s->n)
+    no = VH_MUTANT(37) ? VCH_POOL : VCH_ENTRIES;
+  else if (VH_MUTANT(15) ? (words + VC_HAND_HEAD) * 4 > bytes - at : at + (words + VC_HAND_HEAD) * 4 > bytes) /* (at past bytes: a full pool) */
+    no = VH_MUTANT(39) ? VCH_ENTRIES : VCH_POOL;
+  if (no != VCH_N) {
     st->full++;
+    hand_add(&st->no[no], 1);
     return NULL;
   }
   from[0] = VC_HAND_MAGIC;
@@ -7721,6 +7738,8 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
   s->n += nverts;
   s->nverts = nverts;
   s->faces = s->models = s->full = s->tests = s->pins = 0;
+  memset(s->no, 0, sizeof s->no);
+  s->top = 0;
   s->pin = g_vc_hand_pins;
   s->first = *first, s->mverts = nverts;
   s->npin = s->twins = s->crowded = 0;
@@ -7744,6 +7763,11 @@ static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
   st->pins += s->pins;
   st->twins += s->twins;
   st->crowded += s->crowded;
+  hand_add(&st->no[VCH_ENTRIES], s->no[VCH_ENTRIES]);
+  hand_add(&st->no[VCH_POOL], s->no[VCH_POOL]);
+  hand_most(&st->top[VCH_ENTRIES], s->n > s->top ? s->n : s->top);
+  hand_most(&st->top[VCH_RANGES], s->nr);
+  hand_most(&st->top[VCH_POOL], s->r[s->nr - 1].hi / 4);
 }
 
 VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
@@ -7857,25 +7881,41 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
  * (the counters are never written here: the walk's thread may be adding to
  * them, as psx_vcache_stats_take's, #181) */
 static void hand_lines(int window) {
-  static VcHandStats base[2];
+  static VcHandStats base[2]; /* (top: the most in a window before) */
   int k;
   size_t i;
   for (k = 0; k < 2; k++) {
-    const volatile uint32_t *const c = (const volatile uint32_t *)&g_vc_hand_stats[k];
-    uint32_t *const b = (uint32_t *)&base[k];
+    const uint32_t *const c = (const uint32_t *)&g_vc_hand_stats[k];
+    uint32_t *const b = (uint32_t *)&base[k], *const top = g_vc_hand_stats[k].top;
     VcHandStats s;
-    for (i = 0; i < sizeof s / sizeof(uint32_t); i++) {
-      const uint32_t v = c[i];
+    for (i = 0; i < offsetof(VcHandStats, top) / sizeof(uint32_t); i++) {
+      const uint32_t v = __atomic_load_n(&c[i], __ATOMIC_RELAXED);
       ((uint32_t *)&s)[i] = window ? v - b[i] : v;
       if (window)
         b[i] = v;
     }
+    /* (#387) the most, started again with each window (in one step: a draw's
+     * that ends meanwhile counts in this window or the next); the run's is the
+     * largest of its windows' */
+    for (i = 0; i < VCH_N; i++) {
+      s.top[i] = window && !VH_MUTANT(40) ? __atomic_exchange_n(&top[i], 0, __ATOMIC_RELAXED)
+                                          : __atomic_load_n(&top[i], __ATOMIC_RELAXED);
+      if (base[k].top[i] < s.top[i])
+        base[k].top[i] = s.top[i];
+      if (!window)
+        s.top[i] = base[k].top[i];
+    }
     if (s.draws | s.full | s.walked | s.lost | s.stale)
       PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
                "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376), "
-               "%u vertices pinned as another's twin, %u models too large for that (#382)",
+               "%u vertices pinned as another's twin, %u models too large for that (#382); the most in a set: %u of "
+               "%u entries, %u of %u ranges, %u of %u pool words; refused for lack of entries %u, ranges %u, pool words "
+               "%u (#387)",
                k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
-               s.lost, s.stale, s.models, s.tests, s.pins, s.twins, s.crowded);
+               s.lost, s.stale, s.models, s.tests, s.pins, s.twins, s.crowded, s.top[VCH_ENTRIES],
+               (unsigned)VC_HAND_VERTS, s.top[VCH_RANGES], (unsigned)VC_HAND_RANGES, s.top[VCH_POOL],
+               (unsigned)(__atomic_load_n(&(k ? &s_pres_hand : s_hands)->bytes, __ATOMIC_RELAXED) / 4),
+               s.no[VCH_ENTRIES], s.no[VCH_RANGES], s.no[VCH_POOL]);
   }
 }
 
