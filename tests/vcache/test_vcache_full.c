@@ -7,10 +7,11 @@
  * projection keeps its place in that order, one in the overflow and one with no
  * entry at all too: the places behind it stay where the grids expect them. And in a
  * frame with such keys two of the world's polygons draw a corner they share at one
- * place, whatever else each of them finds.
+ * place, whatever else each of them finds. With grid_corner=1 (#386) a corner the
+ * grid moved finds its own projection when another point has an entry on that pixel.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
- * VC_FULL_MUTANT=27|28|31|32|43-52 (vcache.c VH_MUTANT; the test must fail): 27 the
+ * VC_FULL_MUTANT=27|28|31|32|43-52|58-65 (vcache.c VH_MUTANT; the test must fail): 27 the
  * order read to the log's end only; 28 the overflow read for SkyDraw's polygons
  * only; 31 an entry whose projections all lie past the log's end keeps the place
  * it had in an earlier frame; 32 the order not read again when the frame has
@@ -21,7 +22,12 @@
  * its pixel; 49 one that can takes the order's word for it, not its key's; 50 a corner
  * moved onto its pixel too, with no entry of its own, is forgotten; 51 a corner is
  * moved to a projection whose pixel has other points; 52 one beside a corner behind
- * the eye is moved too (#266). (30 and 42, no mutant: no memory for the places past
+ * the eye is moved too (#266); 58 a grid's corner is taken with one other of its piece's in
+ * place, 59 with the last two corners looked for the other way round, 60 with another
+ * point of the grid on a corner's pixel, 61 with every grid's row 3 long; 62 of two that
+ * fit, the second; 63 only a corner's last eight projections are looked at; 64 a
+ * corner the full table had no entry for counts as not in place, 65 the moved one is taken though its
+ * new pixel is such a key. (30 and 42, no mutant: no memory for the places past
  * the log, which the test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
@@ -610,6 +616,280 @@ static void named_back(int before, int none) {
   frame_end();
 }
 
+/* ---- #386, grid_corner=1 ---- */
+static const int k_piece[2][4] = {{0, 1, 4, 3}, {0, 1, 6, 5}}; /* a piece's points from its first, the walk's order */
+
+/* a face's grid, w points a row (3 or 5), the size on screen the same */
+static void face(Pt3 *g, int w, int x0, int z0) {
+  int i;
+  for (i = 0; i < w * w; i++)
+    g[i] = (Pt3){x0 + 302 / (w - 1) * (i % w) + 3 * (i / w), 203 + 5 * (i % w), z0 + 194 / (w - 1) * (i / w) + 7 * (i % w)};
+}
+/* a point of a model on key's pixel, z deep: projected, and there */
+static Pt3 on(uint32_t key, int z) {
+  const Pt3 v = {(int)floor(((short)key + 0.5 - OFX) * z / H + 0.5), (int)floor(((short)(key >> 16) + 0.5 - OFY) * z / H + 0.5), z};
+  const uint32_t k = rtps(v);
+  CHECK(k == key, "a model's point on %08x is on %08x", key, k);
+  return v;
+}
+
+/* the grid projected after `before` others, its inner corners moved 9 pixels, each onto a
+ * model's point (model 0: none, 1: projected before the grid, 2: after it), the face drawn
+ * twice over with `again`. Every piece round every such corner has it at its own place with
+ * own, else at the model's; the others where they are */
+static void grid_own(const char *what, int w, int before, int model, int again, int own) {
+  static const int k_in[2][4] = {{4}, {6, 8, 16, 18}};
+  const int nin = w == 3 ? 1 : 4, n = w * w;
+  Pt3 g[25], m[4];
+  uint32_t key[25], q[4], to[4];
+  VCacheVert a[4];
+  int i, j, k, c, r;
+  face(g, w, -200, 700);
+  frame_begin();
+  for (i = 0; i < n; i++) /* (the keys, off the frame's order) */
+    key[i] = (uint32_t)((int)floor(px(g[i])) & 0xFFFF) | (uint32_t)(int)floor(py(g[i])) << 16;
+  for (i = 0; i < nin; i++)
+    to[i] = moved(key[k_in[w == 5][i]]);
+  fill(before);
+  for (i = 0; model == 1 && i < nin; i++)
+    m[i] = on(to[i], 1500 + 100 * i);
+  for (r = 0; r <= again; r++) {
+    for (i = 0; i < n; i++) {
+      const uint32_t p = rtps(g[i]);
+      CHECK(p == key[i], "%s: point %d on %08x, not %08x", what, i, p, key[i]);
+    }
+    for (i = 0; i < nin; i++)
+      name_moved(to[i], n - 1 - k_in[w == 5][i]);
+  }
+  for (i = 0; model == 2 && i < nin; i++)
+    m[i] = on(to[i], 1500 + 100 * i);
+  for (i = 0; i < nin; i++)
+    for (j = 0; j < 4; j++) { /* the piece whose corner j it is */
+      const int t = k_in[w == 5][i] - k_piece[w == 5][j];
+      for (k = 0; k < 4; k++)
+        q[k] = k == j ? to[i] : key[t + k_piece[w == 5][k]];
+      draw("EnvDraw", q, 4, a);
+      for (k = 0; k < 4; k++) {
+        c = t + k_piece[w == 5][k];
+        if (k != j)
+          at(what, before, &a[k], q[k], g[c]);
+        else if (own)
+          at(what, before, &a[k], q[k], g[c]);
+        else
+          CHECK(fabs(a[k].dx - (px(m[i]) - (short)to[i] - 0.5)) < 0.01, "%s %d: at %.2f, want the model's place", what, before, a[k].dx);
+      }
+    }
+  frame_end();
+}
+
+/* what isn't the moved point keeps its own: a triangle along the grid's edge and another
+ * face's quad with a corner really projected on that pixel, and a model's quad */
+static void grid_not(int before) {
+  Pt3 g[25], h[4], v;
+  uint32_t key[25], q[4], to;
+  VCacheVert a[4];
+  int i, k;
+  face(g, 3, -200, 700);
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  to = moved(key[4]);
+  name_moved(to, 4);
+  v = on(to, 900);
+  q[0] = key[0], q[1] = to, q[2] = key[1];
+  draw("EnvDraw", q, 3, a);
+  at("an edge's triangle", before, &a[1], to, v);
+  for (i = 0; i < 4; i++) { /* a quad of points in no grid, the moved corner's pixel each of its corners */
+    for (k = 0; k < 4; k++) {
+      h[k] = (Pt3){-300 + 200 * (k == 1 || k == 2) + 20 * i, 300 + 9 * k, 1000 + 150 * (k > 1)};
+      q[k] = k == i ? to : rtps(h[k]);
+    }
+    draw("EnvDraw", q, 4, a);
+    at("another face's quad", i, &a[i], to, v);
+  }
+  for (i = 0; i < 4; i++) /* ... and one that shares a corner with the grid, just where the piece 0 1 4 3 has it */
+    if (i != 2) {
+      for (k = 0; k < 4; k++)
+        q[k] = k == 2 ? to : k == i ? key[k_quad[i]] : rtps((Pt3){-420 + 60 * k, 380 + 9 * k, 1200 + 90 * k});
+      draw("EnvDraw", q, 4, a);
+      at("a neighbour's quad", i, &a[2], to, v);
+      at("a neighbour's quad, the shared corner", i, &a[i], q[i], g[k_quad[i]]);
+    }
+  for (i = 0; i < 4; i++)
+    q[i] = i == 2 ? to : key[k_quad[i]];
+  draw("MobyDraw", q, 4, a);
+  at("a model's quad", before, &a[2], to, v);
+  frame_end();
+}
+
+/* a face seen edge-on: its row 6 7 8 is one pixel, and its centre moved onto its
+ * neighbour's (5). One of the piece 4 5 8 7's two corners there is the centre, the other 5 */
+static void grid_beside(int before, int fit) {
+  Pt3 g[9];
+  uint32_t key[9], q[4];
+  VCacheVert a[4];
+  int i;
+  face(g, 3, -200, 700);
+  for (i = 6; i < 9; i++)
+    g[i] = (Pt3){-30, 900, 3000 + 2 * (i - 6)};
+  if (fit) /* 3 on that pixel too: both of the piece's corners there fit the centre */
+    g[3] = (Pt3){g[5].x, g[5].y, g[5].z};
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  CHECK(key[6] == key[7] && key[7] == key[8] && key[4] != key[5], "edge-on: %08x %08x %08x", key[6], key[7], key[8]);
+  name_moved(key[5], 4);
+  q[0] = q[1] = key[5], q[2] = key[8], q[3] = key[7];
+  draw("EnvDraw", q, 4, a);
+  if (!fit)
+    at("beside itself, the centre", before, &a[0], key[5], g[4]);
+  else
+    at("both fit, neither taken", before, &a[0], key[5], g[5]);
+  at("beside itself, its neighbour", before, &a[1], key[5], g[5]);
+  frame_end();
+}
+
+/* two of a piece's corners where another grid's order has the places a longer row would:
+ * the face above ends with this one's first row (its points 6 7 8 are 0 1 2 here), and the
+ * centre is moved onto 5: the piece 1 2 5 4 */
+static void grid_above(int before) {
+  Pt3 up[9], g[9];
+  uint32_t key[9], q[4];
+  VCacheVert a[4];
+  int i;
+  face(g, 3, -200, 700);
+  face(up, 3, -206, 506);
+  for (i = 0; i < 3; i++)
+    up[6 + i] = g[i];
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 9; i++)
+    (void)rtps(up[i]);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  name_moved(key[5], 4);
+  q[0] = key[1], q[1] = key[2], q[2] = q[3] = key[5];
+  draw("EnvDraw", q, 4, a);
+  at("the face above, the centre", before, &a[3], key[5], g[4]);
+  at("the face above, its neighbour", before, &a[2], key[5], g[5]);
+  frame_end();
+}
+
+/* two faces' centres moved onto one pixel: the name is dead, the corner as before (the
+ * model's point there). And a corner with no entry beside a grid's own: from the order */
+static void grid_two(int before, int two) {
+  Pt3 g[9], g2[9], v;
+  uint32_t key[9], q[4], to;
+  VCacheVert a[4];
+  int i;
+  face(g, 3, -200, 700);
+  face(g2, 3, 300, 1100);
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  to = moved(key[4]);
+  name_moved(to, 4);
+  for (i = 0; i < 9; i++)
+    (void)rtps(g2[i]);
+  if (two)
+    name_moved(to, 4);
+  v = on(to, 1500);
+  for (i = 0; i < 4; i++)
+    q[i] = i == 2 ? to : i == 1 && !two ? moved(key[1]) : key[k_quad[i]];
+  draw("EnvDraw", q, 4, a);
+  at(two ? "two on one pixel" : "beside one with no entry", before, &a[2], to, two ? v : g[4]);
+  if (!two)
+    at("... and that one", before, &a[1], q[1], g[1]);
+  frame_end();
+}
+
+/* a table with no room for some of the grid's points: those of has (a bit each, the centre always)
+ * have an entry, from before it filled, and the model's point on the moved centre's pixel has one or
+ * (late) none. The four pieces find the centre at one place, whatever each other corner has */
+static void grid_full(int before, unsigned has, int late) {
+  Pt3 g[9], v = {0, 0, 0};
+  uint32_t key[9], q[4], to, r = 1;
+  VCacheVert a[4];
+  VCacheStats s0, s1;
+  int i, j, k, x, y, n = 0;
+  face(g, 3, -200, 700);
+  for (i = 0; i < 9; i++)
+    key[i] = (uint32_t)((int)floor(px(g[i])) & 0xFFFF) | (uint32_t)(int)floor(py(g[i])) << 16;
+  to = moved(key[4]);
+  frame_begin();
+  fill(before);
+  if (!late)
+    v = on(to, 1500);
+  for (i = 0; i < 9; i++)
+    if ((has | 16) >> i & 1)
+      (void)rtps(g[i]);
+  psx_vcache_stats_sum(&s0);
+  for (s1 = s0; s1.full == s0.full && n < 2 * MAX; n++) {
+    r = r * 1103515245u + 12345u;
+    x = (int)(r >> 8) % 1200 - 350, y = (int)(r >> 20) % 700 - 230;
+    for (i = 0; i < 9 && (fabs(x - px(g[i])) > 4 || fabs(y - py(g[i])) > 4); i++)
+      ;
+    if (i == 9 && (abs(x - (short)to) > 4 || abs(y - (short)(to >> 16)) > 4))
+      rtps((Pt3){(int)floor((x + 0.5 - OFX) * 3 + 0.5), (int)floor((y + 0.5 - OFY) * 3 + 0.5), 3 * H});
+    psx_vcache_stats_sum(&s1);
+  }
+  s0 = s1;
+  for (i = 0; i < 9; i++)
+    CHECK(rtps(g[i]) == key[i], "full: point %d's pixel", i);
+  psx_vcache_stats_sum(&s1);
+  CHECK(s1.full - s0.full == 9u - (unsigned)__builtin_popcount(has | 16), "full, has %x: %u without an entry", has, s1.full - s0.full);
+  name_moved(to, 4);
+  if (late)
+    v = on(to, 1500);
+  for (j = 0; j < 4; j++) {
+    const int t = 4 - k_piece[0][j];
+    for (k = 0; k < 4; k++)
+      q[k] = k == j ? to : key[t + k_piece[0][k]];
+    draw("EnvDraw", q, 4, a);
+    if (late)
+      on_pixel("full, the new pixel's own point has no entry", (int)has, &a[j]);
+    else
+      CHECK(fabs(a[j].dx - (px(g[4]) - (short)to - 0.5)) < 0.01 && fabs(a[j].dy - (py(g[4]) - (short)(to >> 16) - 0.5)) < 0.01,
+            "full, has %x, piece %d: at %.2f %.2f, the model's is %.2f", has, j, a[j].dx, a[j].dy, px(v) - (short)to - 0.5);
+  }
+  frame_end();
+}
+
+static void grid_corners(void) {
+  static const int k_at[] = {0, 4000, LOG - 30, LOG - 20, LOG - 9, LOG - 4, LOG, LOG + 900};
+  int i, w, m;
+  CHECK(g_vc_grid == 0, "grid_corner is %d by default", g_vc_grid);
+  for (w = 3; w <= 5; w += 2) /* off: the model's */
+    for (m = 1; m < 3; m++)
+      grid_own("off", w, 0, m, 0, 0);
+  psx_vcache_set_grid_corner(1);
+  for (i = 0; i < (int)(sizeof k_at / sizeof k_at[0]); i++) {
+    for (w = 3; w <= 5; w += 2)
+      for (m = 0; m < 3; m++) {
+        grid_own("a grid's corner", w, k_at[i], m, 0, 1);
+        grid_own("a grid drawn twice", w, k_at[i], m, 1, 1);
+        grid_own("a grid drawn 20 times", w, k_at[i], m, 19, 1);
+      }
+    grid_not(k_at[i]);
+    grid_beside(k_at[i], 0);
+    grid_beside(k_at[i], 1);
+    grid_above(k_at[i]);
+    grid_two(k_at[i], 0);
+    grid_two(k_at[i], 1);
+  }
+  for (i = 0; i < 12; i++) { /* none, all, each side, each corner, and some between */
+    static const unsigned k_has[12] = {0, 0x1FF, 0x007, 0x1C0, 0x049, 0x124, 0x001, 0x004, 0x040, 0x100, 0x0AA, 0x02B};
+    grid_full(i & 1 ? LOG - 3000 : 0, k_has[i], 0);
+    grid_full(i & 1 ? 0 : LOG - 3000, k_has[i], 1);
+  }
+  grid_own("the last places", 3, LOG + XLOG - 10, 1, 0, 1);
+  grid_own("both full", 3, LOG + XLOG, 1, 0, 0); /* (no place in the order: as before) */
+  psx_vcache_set_grid_corner(0);
+}
+
 int main(void) {
   static const char *const names[] = {"EnvDraw", "MobyDraw", "ParticlesDraw", "PortalSkyPlain", "SkyDraw"};
   const char *const mu = getenv("VC_FULL_MUTANT");
@@ -691,6 +971,7 @@ int main(void) {
       edge_whole(i & 1 ? LOG : 0, i & 2 ? 5 : 2, i >> 2 & 1, i >> 3);
     for (i = 0; i < 4; i++)
       named_back(i & 1 ? LOG + 40 : 0, i >> 1);
+    grid_corners();
   }
   printf("test_vcache_full: %s (%d checks, %d failed)\n", s_fail ? "FAILED" : "passed", s_checks, s_fail);
   return s_fail != 0;

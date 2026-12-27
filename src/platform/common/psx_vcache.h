@@ -378,6 +378,20 @@ static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
   return f;
 }
 
+/* #386: a world quad's corner its 3x3 or 5x5 grid moved on the screen
+ * (VCD_MOVED) found at its own projection whatever else was projected onto its
+ * new pixel, by the frame's order (vcache.c grid_corner). Off, the ground
+ * takes a model's point there and tears. The counts, the game's and the
+ * in-between frames': */
+typedef struct {
+  uint32_t named; /* moved corners the renderer named */
+  uint32_t quads, asked; /* the walk's: the world's quads with a corner's pixel among them, those asked of the order */
+  uint32_t found, twice; /* ... with a corner found so; with two that fit (neither is taken) */
+} VcGridStats;
+extern VcGridStats g_vc_grid_stats[2];
+extern int g_vc_grid; /* grid_corner= (default 0) */
+void psx_vcache_set_grid_corner(int on); /* before the cache records */
+
 /* ---- a renderer's own corners, handed to the walk (#375) ----
  *
  * A renderer that has just projected a vertex knows its exact place, which
