@@ -27,22 +27,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-26T15:50+0100",
       "reported": false
-    },
-    {
-      "issue": 387,
-      "attempt": 1,
-      "agent": "a298bea4b9fcd5282",
-      "branch": "feat/387-hand-over-log-how-full-a-set-got-and",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-387",
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "tests/vcache/",
-        "docs/vita-testing.md",
-        "docs/translation-log.md"
-      ],
-      "started_at": "2026-12-27T02:53+0100",
-      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1216,3 +1200,4 @@ continue.
 - 2026-12-27T01:37+0100 #381: ready at 0b3c5b0a (develop with #386 merged in; code as at b07679aa). linux32: build, 37 tests, full ctest and the sweep with sky_cut 0 and 1 pass; --render-ctx-check 0. Its gate starts now. Before the merge: the window capture at vblank 1300 that differs with 1 explained, the 8 routes at 2x, Vita3K's other five routes.
 - 2026-12-27T02:51+0100 #381: gate: PASS at 9930afe1, merged as D346 (sky_cut, default 0), open and blocked for its Vita run; worktree and branch removed, linux32's logs in runs/vita/issue-381-1/lxout. New #399 (p1): with the wobble fix on (the default) pieces of near ground are missing at the picture's edge (SplitLast drops by whole-pixel midpoints; 108 of 2,725 pictures of level 25 at 2x): worker a2a92bd15a71edc4b counts it over the levels and proposes the fix, then gets a worktree of its own. #387: worker a298bea4b9fcd5282, the only one on vcache. #362: new evidence (Vita3K, opening film, vb 1096, 7 of 11 runs). Then: a new VPK from develop for the Vita queue.
 - 2026-12-27T03:35+0100 #387: ready at 102ec07d, diff read by main: the hand-over's log line gains the most entries, ranges and pool words of a set and the refusals by limit; answers develop's at handover 0 and 4; linux32 ctest 222 passed, 8 skipped (the report's "230 of 230" counts the skipped ones); Vita3K shows the line. Level 52 at 4x: 157 refused, all entries. Its gate starts now. #399: the count is still running.
+- 2026-12-27T04:30+0100 #387: gate: PASS at 90ea206d, merged (9ca409a5) and closed: the hand-over's log line shows how full a set got and which limit refused; no decision of its own, a line under D344. #399's count corrected: level 25 at 2x has 103 pictures with a hole (640,274 px), not 108; SplitLast's drop is 411,706 px of it, 161,908 are open without the wobble fix too, the rest is the depth pairing of a split point (vcache.c). 25-4 vb 7225 and 51-4 vb 8914 with handover 4 are the same drop. Running: worker a2a92bd15a71edc4b, the count at 1x and 2x and the proposal; then its own worktree. The new VPK for the Vita queue waits for #399.
