@@ -823,3 +823,41 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - In the last 9, in 6 pictures, the moved corner is right and a neighbour stays where it is today.
   - A grid's rim corner that shares its pixel is drawn at the pixel's centre, today as well, so an outline can lie a row lower where a spill hid it before (1,011 px in 97 pictures of the twelve walks, most in 52; #392).
   - The near pieces of the last list (`D_8006D5C8`) aren't a grid's: their named place is only asked for when a corner finds nothing (43 at 4x vb 7607, 52 at 2x vb 8996; #393).
+
+### D346. The sky behind a portal is drawn at its clipper's own corners, behind `sky_cut` (#381)
+
+- **The fault, with today's defaults and with `handover=4`:** the game cuts the sky behind a portal at the portal's outline on the screen. A corner made by a cut was never projected, so the wobble fix looks it up by its pixel, and there it can get another point's place and depth. For a frame the horizon behind the portal then tilts, or the portal's edge has a notch. At Stone Hill the horizon beside the pillar is up to 6.2 rows of 1,088 off (vb 6711), and over 1 row in 4 of the 25 pictures from 6700 to 6724.
+- **The rule:** the clipper (`src/game/sky_clip_hand.c`) carries each triangle's exact corners through its own cuts. The finished polygon's three corners go into a list by the address of its primitive (`psx_sky_cut.h`, `sky_cut.c`). The walk's look-up asks that list first (`poly_sky`, at the top of `psx_vcache_poly`); a polygon that isn't in it goes the old way. The primitives, and what the clipper hands to the vertex table, don't change.
+- **A cut's place:** where the triangle's exact side crosses the outline's line, with the depth at the fraction there. Two triangles that share a side get the same bits, whichever way round each has it.
+- **Without a crossing within 8 pixels of the clipper's corner,** the corner is the point of the outline's line nearest to the clipper's pixel, with the depth at the clipper's fraction. That is 1.9 to 3.1% of the cuts. Two other places were tried:
+  - the clipper's own fraction along the exact side: up to 7.3 pixels inside the portal, a notch;
+  - the clipper's pixel itself: up to 1.4 pixels off the line, a kink in the portal's edge (Beast Makers, vb 12108 and 12111). On the line there is none, and the sky's folds over 1 pixel went from 155 to 87 on three routes.
+- **Threads:** the logic draw has two lists that take turns, as the record pools do; the in-between frame has its own. A frame handed to the walk carries its list's number.
+- **Counted on three PC routes** (the Stone Hill flight, Artisans at 30 Hz with in-betweens, Beast Makers at 60 Hz; 40,070 pictures, 3,668 with a portal's sky), in PS1 pixels:
+
+| | Flight | Artisans | Beast Makers |
+|---|---|---|---|
+| Cut corners in view, on the outline today and still on it | 19,369 | 82,513 | 60,101 |
+| Off it today, on it with the rule | 2,292 | 9,923 | 11,310 |
+| ... by over 1 pixel today | 287 | 907 | 634 |
+| Sides two sky triangles share, torn | 0 of 67,045 | 0 of 322,912 | 0 of 336,056 |
+
+  - No corner leaves the outline, and none is more than 0.0054 pixels off it with the rule. Of those that stay on it, 5,842 move along it by over half a pixel.
+  - The horizon at Stone Hill is at most 0.2 row off, in all 25 pictures.
+  - The sky's cover at 1920x1088: 3,634 pixels of cracks closed, 107 opened, at most 2 in one picture. The two pictures with 2 were looked at: nothing shows, the pixel lies on a backdrop of the same colour.
+  - With 0 every polygon is as before, by hash. With 1 every polygon but a portal's sky is, also with `handover=4` and with `grid_corner=1`.
+- **The work, in counts for a picture with a portal's sky, average and most.** With 0 there is none of it, but one test of a pointer a polygon.
+
+| | Flight | Artisans | Beast Makers |
+|---|---|---|---|
+| Triangles looked up in the list | 994/1,401 | 1,062/1,685 | 515/1,636 |
+| Vertices worked out | 113/400 | 126/468 | 108/926 |
+| Cuts | 149/220 | 151/236 | 99/364 |
+| Divisions, both together | 411/690 | 428/805 | 305/1,389 |
+
+  - Pictures without a portal's sky ask too: 623 to 789 triangles on average, each answered by the list's number alone.
+  - The most polygons in a list was 1,212; it has room for 2,048. On the Vita the lists take 355,508 bytes, and nothing with 0.
+- **Behind a switch, default 0** (`sky_cut=1` in the config file, `VC_SKY_CUT=1` on the host), because the work above hasn't been timed on a Vita. The default waits for that run, together with `handover` and `grid_corner`.
+- **What is left:**
+  - A corner can lie past the end of the outline's side, by 3.0 pixels at most on three routes: the clipper cuts at the side's whole line, and its own corner does the same.
+  - Seven pairs of sides on Beast Makers looked torn, by 0.94 to 1.36 pixels, and are not. The count paired sides by their ends' pixels and colours. The game's own faces show that six are the outer edges of one star in three pictures: four triangles round a point, all drawn, closed inside. The seventh is a notch in a dark shape's border, and the lighter sky behind covers it.
