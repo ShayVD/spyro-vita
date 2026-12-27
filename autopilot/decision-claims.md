@@ -82,3 +82,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D342 #380 #347 handover=4 (2026-12-24T22:57:27Z)
 - D343 #378 and #379: every projection has a place in the wobble fix order (2026-12-26T13:52:10Z)
 - D344 #382: the hand-over checked in all 35 levels, twin vertices, its set-up race (2026-12-26T14:44:56Z)
+- D345 #386: ground corners a grid moved, found by the frame order, behind grid_corner (2026-12-27T00:29:04Z)
