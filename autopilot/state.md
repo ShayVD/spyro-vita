@@ -27,6 +27,22 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-26T15:50+0100",
       "reported": false
+    },
+    {
+      "issue": 399,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "fix/399-wobble-fix-a-piece-of-near-ground-is",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-399",
+      "files": [
+        "src/game/env_hand.c",
+        "tests/terrain/",
+        "tests/vcache/",
+        "docs/translation-log.md",
+        "docs/host-build.md"
+      ],
+      "started_at": "2026-12-27T04:52+0100",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1201,3 +1217,4 @@ continue.
 - 2026-12-27T02:51+0100 #381: gate: PASS at 9930afe1, merged as D346 (sky_cut, default 0), open and blocked for its Vita run; worktree and branch removed, linux32's logs in runs/vita/issue-381-1/lxout. New #399 (p1): with the wobble fix on (the default) pieces of near ground are missing at the picture's edge (SplitLast drops by whole-pixel midpoints; 108 of 2,725 pictures of level 25 at 2x): worker a2a92bd15a71edc4b counts it over the levels and proposes the fix, then gets a worktree of its own. #387: worker a298bea4b9fcd5282, the only one on vcache. #362: new evidence (Vita3K, opening film, vb 1096, 7 of 11 runs). Then: a new VPK from develop for the Vita queue.
 - 2026-12-27T03:35+0100 #387: ready at 102ec07d, diff read by main: the hand-over's log line gains the most entries, ranges and pool words of a set and the refusals by limit; answers develop's at handover 0 and 4; linux32 ctest 222 passed, 8 skipped (the report's "230 of 230" counts the skipped ones); Vita3K shows the line. Level 52 at 4x: 157 refused, all entries. Its gate starts now. #399: the count is still running.
 - 2026-12-27T04:30+0100 #387: gate: PASS at 90ea206d, merged (9ca409a5) and closed: the hand-over's log line shows how full a set got and which limit refused; no decision of its own, a line under D344. #399's count corrected: level 25 at 2x has 103 pictures with a hole (640,274 px), not 108; SplitLast's drop is 411,706 px of it, 161,908 are open without the wobble fix too, the rest is the depth pairing of a split point (vcache.c). 25-4 vb 7225 and 51-4 vb 8914 with handover 4 are the same drop. Running: worker a2a92bd15a71edc4b, the count at 1x and 2x and the proposal; then its own worktree. The new VPK for the Vita queue waits for #399.
+- 2026-12-27T04:48+0100 #399 counted at 1x with the defaults (35 levels, 105,037 pictures, 16:9): 3,455 pictures (3.3 %) have a hole of 100 px or more, 19.5 Mpx; the trial of SplitLast's rule closes 1,611 of them (12.0 Mpx, 1,547 whole), 1,813 are the original's own (6.7 Mpx), about 0.84 Mpx have another cause: new #400 (p2: the depth pairing with near corners left on whole pixels, together, after #399). The rule approved by main (a split point is off a side only when both ends of its edge are): worker a2a92bd15a71edc4b, worktree spyro-vita-issue-399, brief-399.md; its worktree of #386 stays until the trial host isn't needed. The ten hand-over pictures posted on #385: nothing against handover 4 but lines 1 px high.
