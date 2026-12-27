@@ -521,6 +521,28 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
       every route.
     - **Measured:** EnvDraw missed host S 6 → 0, Si 6 → 0 (frame g6742); `own_nosrc` S 618 → 0,
       Si 1,214 → 0.
+  - `vcache handover:` and `vcache handover in-between:` (with `handover=1` to `4`; D339 to D342,
+    D344) the draws whose corners their renderers hand to the walk themselves, the logic draw's and
+    the presenter's; no line in a window without any. `<draws> draws handed over (<vertices>,
+    <faces named>), <full> without room`: whole draws and single models that had none, which are
+    looked up in the table as with `handover=0`. Then what the walk did with the faces, the models,
+    the triangles dropped without area, and the pinned vertices' twins (#382).
+    - **How full a set got (#387):** `the most in a set: 8184 of 8192 entries, 7 of 16 ranges, 17006
+      of 262130 pool words`. A set is what the renderers hand over for one list: an entry a vertex,
+      a range a draw, and the words of the record pool in use, every renderer's. Each of the three
+      is the most any draw of the window left there, so they can be three different draws'. Entries
+      a model gave back because it was dropped whole count too.
+    - **What refused:** `refused for lack of entries 4, ranges 0, pool words 0`. Each refusal counts
+      once, for the first of ranges, entries and pool words that didn't fit. Together they are
+      `<full>`; what is missing had another reason (a model with more vertices than its renderer
+      hands over, 256, or 128 for a lit one).
+    - **A near miss** is a window with 0 refusals and entries close to 8,192. A draw or model asks
+      for the most it could need, so it can be refused with some entries left.
+    - On the host at 4x with the budget lifted (`--draw-distance 4 --tick60 --lod-budget 1000000`,
+      `handover=4`, a walk in level 52): 157 refused, all for lack of entries, in 3 of the 9
+      whole windows in the level; the fullest of the other 6 had 7,709 entries. In Artisans at 2x none
+      refused, at most 3,959 entries, 7 ranges and 12,305 pool words.
+    - A report's figures are its window's; the host's lines at exit are the whole run's.
   Since #181 (D178) each report takes the counters since the last one (`psx_vcache_stats_take`)
   instead of resetting them, so a window no longer carries over another's polygons.
 - `mixer N: M vblanks mixed, X ms each, worst Y ms; game thread waited W ms in K waits; E position

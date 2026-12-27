@@ -204,7 +204,7 @@ static void want(const char *what, const Draw *d, const Ans *a) {
 }
 
 /* #387: the hand-over's line, the last window's or (whole) the run's, k 1 the presenter's: its figures in order */
-enum { L_DRAWS, L_VERTS, L_FACES, L_FULL, L_MODELS = 9, L_OLD = 14, L_TOP = 14, L_NO = 20, L_N = 23 };
+enum { L_DRAWS, L_VERTS, L_FACES, L_FULL, L_OLD = 14, L_TOP = 14, L_NO = 20, L_N = 23 };
 static void lines(int whole) {
   VCacheStats win[2], sum;
   s_line[0][0] = s_line[1][0] = 0;
@@ -806,104 +806,95 @@ int main(void) {
     uint32_t first;
     CHECK(!psx_vc_hand_begin(s_pool[1], bytes, s_pool[1] + 1026, 0, 0, 0, &first), "a draw begun past a full pool");
   }
-  { /* #387: the log's line says what refused, a limit at a time, for a whole draw and for a model of a draw of many */
-    static const char *const what[] = {"entries", "ranges", "pool words", "ranges, with nothing else left either",
-                                       "entries, with no words either", "a third pool", "nothing"};
-    static const unsigned no[][3] = {{2, 0, 0}, {0, 1, 0}, {0, 0, 2}, {0, 1, 0}, {2, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-    static const unsigned full[] = {2, 1, 2, 1, 2, 1, 0};
+  { /* #387: the log's line says what refused: a whole draw, then a model of a draw of many (after its first, which
+     * fits), each with one limit out of room, or several: the first of ranges, entries and pool words counts */
+    static const struct {
+      const char *what;
+      int before;                  /* draws in the list already */
+      uint32_t draw[3], model[3];  /* vertices, more, words; 0 vertices: no such model */
+      unsigned full, no[VCH_N];
+    } c[] = {
+        {"entries", 0, {VC_HAND_VERTS, 1, 2}, {VC_HAND_VERTS - 8, 1, 16}, 2, {2, 0, 0}},
+        {"ranges", VC_HAND_RANGES, {1, 0, 2}, {0, 0, 0}, 1, {0, 1, 0}},
+        {"pool words", 0, {1, 0, WORDS}, {8, 0, WORDS}, 2, {0, 0, 2}},
+        {"ranges, entries and pool words", VC_HAND_RANGES, {VC_HAND_VERTS, 1, WORDS}, {0, 0, 0}, 1, {0, 1, 0}},
+        {"entries and pool words", 0, {VC_HAND_VERTS, 1, WORDS}, {VC_HAND_VERTS - 8, 1, WORDS}, 2, {2, 0, 0}},
+    };
     uint32_t *const pool = s_pool[0];
     unsigned f[L_N];
     uint32_t first;
+    VcHand *s;
     lines(0);
-    for (k = 0; k < 7; k++) {
+    for (k = 0; k < (int)(sizeof c / sizeof c[0]); k++) {
       uint32_t *wp = pool;
-      VcHand *s = NULL;
-      int j, got = 0;
-      if (k == 1 || k == 3)
-        for (i = 0; i < VC_HAND_RANGES; i++, wp += 4) { /* (a draw's head, and two words) */
-          s = psx_vc_hand_begin(pool, sizeof s_pool[0], wp, 1, 0, 2, &first);
-          CHECK(s != NULL, "no room for draw %d", i);
-          if (s)
-            psx_vc_hand_end(s, wp + 4, 0);
-        }
-      if (k == 5) {
-        got = psx_vc_hand_begin(s_pool[2], sizeof s_pool[2], s_pool[2], 1, 0, 2, &first) != NULL;
-      } else if (k < 6) {
-        const uint32_t many = k == 0 || k > 2 ? VC_HAND_VERTS + 1 : 1;
-        const size_t words = k > 1 ? WORDS + 1 : 2;
-        got = psx_vc_hand_begin(pool, sizeof s_pool[0], wp, many - 1, 1, words, &first) != NULL;
-      }
-      CHECK(!got, "handed over without room: %s", what[k]);
-      if (k == 0 || k == 2 || k == 4 || k == 6) { /* a draw of many: one model with room, one without */
-        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 0, 0, 0, &first);
-        CHECK(s != NULL, "no set: %s", what[k]);
-        for (j = 0; s && j < 2; j++) {
-          const int big = j && k != 6;
-          got = psx_vc_hand_model(s, pool + 2 + 16 * j, big && k != 2 ? VC_HAND_VERTS - 8 : 8, big && k != 2, big && k != 0 ? WORDS : 16, &first);
-          CHECK(got == !big, "model %d: room %d: %s", j, got, what[k]);
-          if (!got)
-            psx_vc_hand_full(s);
-        }
+      for (i = 0; i < c[k].before; i++, wp += VC_HAND_HEAD + 2) {
+        s = psx_vc_hand_begin(pool, sizeof s_pool[0], wp, 1, 0, 2, &first);
+        CHECK(s != NULL, "%s: no room for draw %d", c[k].what, i);
         if (s)
-          psx_vc_hand_end(s, pool + 40, 0);
+          psx_vc_hand_end(s, wp + VC_HAND_HEAD + 2, 0);
+      }
+      CHECK(!psx_vc_hand_begin(pool, sizeof s_pool[0], wp, c[k].draw[0], c[k].draw[1], c[k].draw[2], &first),
+            "%s: a draw handed over without room", c[k].what);
+      if (c[k].model[0] && (s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 0, 0, 0, &first)) != NULL) {
+        CHECK(psx_vc_hand_model(s, pool + 2, 8, 0, 16, &first), "%s: no room for the first model", c[k].what);
+        CHECK(!psx_vc_hand_model(s, pool + 18, c[k].model[0], c[k].model[1], c[k].model[2], &first),
+              "%s: a model handed over without room", c[k].what);
+        psx_vc_hand_full(s);
+        psx_vc_hand_end(s, pool + 40, 0);
       }
       lines(0);
       CHECK(line(0, f), "the line isn't as it should be: %s", s_line[0]);
-      CHECK(f[L_FULL] == full[k] && f[L_NO] == no[k][0] && f[L_NO + 1] == no[k][1] && f[L_NO + 2] == no[k][2],
-            "%s: %u without room, for lack of entries %u, ranges %u, pool words %u", what[k], f[L_FULL], f[L_NO],
+      CHECK(f[L_FULL] == c[k].full && !memcmp(&f[L_NO], c[k].no, sizeof c[k].no),
+            "%s: %u without room, for lack of entries %u, ranges %u, pool words %u", c[k].what, f[L_FULL], f[L_NO],
             f[L_NO + 1], f[L_NO + 2]);
-      CHECK(!s_line[1][0], "a line of the presenter's: %s", s_line[1]);
+      CHECK(!s_line[1][0], "%s: a line of the presenter's: %s", c[k].what, s_line[1]);
     }
+    /* no limit's: a third pool, a model its renderer doesn't ask for */
+    CHECK(!psx_vc_hand_begin(s_pool[2], sizeof s_pool[2], s_pool[2], 1, 0, 2, &first), "a third pool handed over");
+    s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 0, 0, 0, &first);
+    CHECK(s != NULL, "no set for the last draw");
+    if (s) {
+      psx_vc_hand_full(s);
+      psx_vc_hand_end(s, pool + 40, 0);
+    }
+    lines(0);
+    CHECK(line(0, f) && f[L_FULL] == 2 && !f[L_NO] && !f[L_NO + 1] && !f[L_NO + 2],
+          "no limit's: %u without room, for lack of entries %u, ranges %u, pool words %u", f[L_FULL], f[L_NO],
+          f[L_NO + 1], f[L_NO + 2]);
   }
-  { /* ... and how full a set got: the most any draw of the window left in it, a model dropped whole in between too;
-     * the run's line the most of all windows; the presenter's its own */
-    static const unsigned want_[4][3] = {{8 + 300, 2, 90}, {5, 1, 20}, {0, 0, 0}, {8 + 300, 2, 90}};
+  { /* ... and how full a set got: the most a draw of the window left in it (or held before it dropped a model whole).
+     * A window with a smaller list says so; one with no draw has no line; the run's is the most of all windows */
     uint32_t *const pool = s_pool[0];
     unsigned f[L_N];
     uint32_t first;
-    for (k = 0; k < 4; k++) {
-      VcHand *s;
-      if (k == 0) {
-        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 8, 0, 16, &first);
-        if (s)
-          psx_vc_hand_end(s, pool + 30, 0);
-        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool + 30, 0, 0, 0, &first);
-        CHECK(s && psx_vc_hand_model(s, pool + 32, 300, 0, 16, &first), "no room for the large model");
-        if (s) {
-          psx_vc_hand_unmodel(s, first);
-          CHECK(psx_vc_hand_model(s, pool + 32, 20, 0, 16, &first), "no room for the small model");
-          psx_vc_hand_end(s, pool + 90, 0);
-        }
-        s = pres_vc_hand_begin(s_pool[2], sizeof s_pool[2], s_pool[2], 77, 0, 16, &first);
-        CHECK(s != NULL, "no set for the presenter");
-        if (s)
-          pres_vc_hand_end(s, s_pool[2] + 50, 0);
-      } else if (k == 1) { /* the next list, a smaller one */
-        s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 5, 0, 16, &first);
-        if (s)
-          psx_vc_hand_end(s, pool + 20, 0);
-      }
-      lines(k == 3);
-      if (k == 2) { /* a window with no draw has no line */
-        CHECK(!s_line[0][0] && !s_line[1][0], "a line without a draw: %s", s_line[0]);
-        continue;
-      }
-      CHECK(line(0, f), "the line isn't as it should be: %s", s_line[0]);
-      if (k == 3) /* (the run's: the cases above filled the ranges and more) */
-        CHECK(f[L_TOP] >= want_[k][0] && f[L_TOP + 2] == VC_HAND_RANGES && f[L_TOP + 4] >= want_[k][2],
-              "the run's most: %u entries, %u ranges, %u pool words", f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
-      else
-        CHECK(f[L_TOP] == want_[k][0] && f[L_TOP + 2] == want_[k][1] && f[L_TOP + 4] == want_[k][2],
-              "window %d: the most %u entries, %u ranges, %u pool words", k, f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
-      CHECK(f[L_TOP + 1] == VC_HAND_VERTS && f[L_TOP + 3] == VC_HAND_RANGES && f[L_TOP + 5] == WORDS,
-            "a set's size: %u entries, %u ranges, %u pool words", f[L_TOP + 1], f[L_TOP + 3], f[L_TOP + 5]);
-      if (k == 0) {
-        CHECK(line(1, f), "the presenter's line isn't as it should be: %s", s_line[1]);
-        CHECK(f[L_DRAWS] == 1 && f[L_VERTS] == 77 && f[L_TOP] == 77 && f[L_TOP + 2] == 1 && f[L_TOP + 4] == 50 && !f[L_FULL],
-              "the presenter's: %u draws, the most %u entries, %u ranges, %u pool words", f[L_DRAWS], f[L_TOP],
-              f[L_TOP + 2], f[L_TOP + 4]);
-      }
+    VcHand *s;
+    if ((s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 8, 0, 16, &first)) != NULL)
+      psx_vc_hand_end(s, pool + 30, 0);
+    if ((s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool + 30, 0, 0, 0, &first)) != NULL) {
+      CHECK(psx_vc_hand_model(s, pool + 32, 300, 0, 16, &first), "no room for the large model");
+      psx_vc_hand_unmodel(s, first);
+      CHECK(psx_vc_hand_model(s, pool + 32, 20, 0, 16, &first), "no room for the small model");
+      psx_vc_hand_end(s, pool + 90, 0);
     }
+    if ((s = pres_vc_hand_begin(s_pool[2], sizeof s_pool[2], s_pool[2], 77, 0, 16, &first)) != NULL)
+      pres_vc_hand_end(s, s_pool[2] + 50, 0);
+    lines(0);
+    CHECK(line(0, f) && f[L_DRAWS] == 2 && f[L_TOP] == 8 + 300 && f[L_TOP + 2] == 2 && f[L_TOP + 4] == 90,
+          "two draws: the most %u entries, %u ranges, %u pool words", f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
+    CHECK(f[L_TOP + 1] == VC_HAND_VERTS && f[L_TOP + 3] == VC_HAND_RANGES && f[L_TOP + 5] == WORDS,
+          "a set's size: %u entries, %u ranges, %u pool words", f[L_TOP + 1], f[L_TOP + 3], f[L_TOP + 5]);
+    CHECK(line(1, f) && f[L_DRAWS] == 1 && f[L_VERTS] == 77 && f[L_TOP] == 77 && f[L_TOP + 2] == 1 && f[L_TOP + 4] == 50,
+          "the presenter's draw: the most %u entries, %u ranges, %u pool words", f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
+    if ((s = psx_vc_hand_begin(pool, sizeof s_pool[0], pool, 5, 0, 16, &first)) != NULL)
+      psx_vc_hand_end(s, pool + 20, 0);
+    lines(0);
+    CHECK(line(0, f) && f[L_DRAWS] == 1 && f[L_TOP] == 5 && f[L_TOP + 2] == 1 && f[L_TOP + 4] == 20,
+          "the smaller list after it: the most %u entries, %u ranges, %u pool words", f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
+    lines(0);
+    CHECK(!s_line[0][0] && !s_line[1][0], "a line without a draw: %s%s", s_line[0], s_line[1]);
+    lines(1); /* (the cases above filled the ranges) */
+    CHECK(line(0, f) && f[L_TOP] >= 8 + 300 && f[L_TOP + 2] == VC_HAND_RANGES && f[L_TOP + 4] >= 90,
+          "the run's most: %u entries, %u ranges, %u pool words", f[L_TOP], f[L_TOP + 2], f[L_TOP + 4]);
   }
   { /* the presenter's polygons read its own set, the game's the game's */
     const Rec o = emit(&t[0], 0, s_pool[0]);
