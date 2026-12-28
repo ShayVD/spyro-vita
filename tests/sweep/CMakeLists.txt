@@ -6,7 +6,8 @@
 #  - sweep_us_1x, sweep_pal_1x: the defaults, US and PAL (PAL 60) discs;
 #  - sweep_us_owner, sweep_pal_owner: the owner's Vita settings
 #    (draw_distance=400, native_draw, interp, widescreen, 60 Hz logic, the
-#    vertex cache and their camera; logs/run5-step-balloon-poke flags.txt).
+#    vertex cache and their camera; logs/run5-step-balloon-poke flags.txt),
+#    with SPYRO_TERRAIN_GPU=1 and VC_HANDOVER=4, the Vita's defaults (#404).
 # Each fails on a crash, a step that doesn't go through, a stray store into
 # PS1 kernel RAM, or a draw beyond 1x while a level loads (the D283 load rule,
 # counted as tests/lod does).
