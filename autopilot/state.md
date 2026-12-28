@@ -49,6 +49,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/vcache/",
         "tests/sky_cut/",
         "tools/vcache_check.sh",
+        "tools/host_checks.sh",
         "docs/host-build.md",
         "docs/vita-testing.md",
         "docs/translation-log.md"
@@ -1237,3 +1238,4 @@ continue.
 - 2026-12-28T09:13+0000 #399 merged as D347 (gate: PASS at 017a7837 on 12-27 11:26, the refused removal settled by the owner). It stays open and blocked: its cost on a real Vita isn't measured. D344 and D345 have what the ten hand-over pictures showed. #401 filed (p1): grid_corner and sky_cut on by default, the owner's wish as the parent session passed it on; the owner's own word in this session is asked before its merge. #400 part A goes on.
 - 2026-12-28T09:41+0000 #400 part A read and decided by main: the last split's pieces take their corners' 3D places by name, also behind the eye (trial: level 61 at 1x 832,917 > 3,761 px missing, 0 opened; one picture of 21,107 worse, 888 px); the scale from the renderer (env_hand.c in the Files), a switch with default 0. #402 filed (p2): whole polygons with a corner in the wrong scale. The worker is on #401 now, then #400 part B.
 - 2026-12-28T09:42+0000 #401: src/platform/pc/main.c and pc.h added to its Files: the PC's config.txt doesn't know grid_corner and sky_cut yet, so a 0 line would do nothing there. The walk checks run with both rules off, as with handover (#394 has the rest).
+- 2026-12-28T10:11+0000 #401: first commit 6680551c read by main (one place for both defaults, a 0 line wins, PC and PS4 read the lines); tools/host_checks.sh added to its Files. Its checks run. The Mac is at a load of 33, mostly other projects'.
