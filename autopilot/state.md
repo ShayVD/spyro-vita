@@ -9,30 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 400,
-      "attempt": 1,
-      "agent": "a2a92bd15a71edc4b",
-      "branch": "fix/400-wobble-fix-smeared-texture-on-a-wall",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-400",
-      "files": [
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/game/env_hand.c",
-        "src/platform/vita/main.c",
-        "src/platform/linux32/main.c",
-        "tests/vcache/",
-        "tests/terrain/",
-        "tools/savestate_globals.py",
-        "docs/translation-log.md",
-        "docs/host-build.md",
-        "docs/vita-testing.md"
-      ],
-      "started_at": "2026-12-27T09:01+0100",
-      "reported": false
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -1231,3 +1208,4 @@ continue.
 - 2026-12-28T20:06+0000 Rehearsal, second part: psh, d1 (terrain_gpu=1) and tb (Toasty in real time) end with rc 0 (114, 148, 350 s); read.py reads them all (8, 8 and 21 windows). Stone Hill's horizon is level in all six pictures (main looked). The full list again with the RC. Next: #400's hand-over; the PC builds wait for a quiet Mac.
 - 2026-12-28T20:44+0000 The PC trial builds (develop 1ac936ed): Linux on ARM exit 0; WINDOWS FAILS TO COMPILE (terrain_gl.c names a variable near, a macro in windef.h; broken since #359): #403, p1, it blocks the release (the PR to main builds Windows); fixed by main on fix/403-... (b3780f89, a rename), built next, then its gate. Linux x86-64 stopped once with "Illegal instruction" in a Python step under Rosetta: tried again now. #400 goes on.
 - 2026-12-28T22:08Z #403 merged (gate PASS, 22:04:57; no decision number): the Windows version compiles again; the Linux x86-64 build is good too (second try; the "illegal instruction" was the emulation). #400 handed back at 9bd37a29 (259 tests, 35 levels at 1x and 4x, 0 pixels opened), its gate is next. VITA SESSION since 22:01Z on the owner's typed "vita is free for testing now" (runs/vita/release-1/session.sh, 192.168.1.11): p12 and p61 with near3.vpk (9bd37a29) launched but never wrote a log, no crash dump; a434a032 (a1) runs. Being looked at: a build that does not start on a real Vita blocks the release.
+- 2026-12-28T22:18Z #400 merged as D349 (gate PASS): near_split, 0 by default. #393 goes with it. Both stay open until the Vita's own wall pictures (hw-rel-wall0 to 2, this session) are looked at. VITA SESSION: p12 seen (no blue wedge on the real GPU, #386), p61 and p614 done; the first two starts at 22:02Z never wrote a log, the same build started at 22:08Z (cause not known).
