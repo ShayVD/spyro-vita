@@ -46,6 +46,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/linux32/main.c",
         "src/platform/common/vcache.c",
         "src/platform/common/psx_vcache.h",
+        "src/game/env_hand.c",
         "tests/vcache/",
         "tests/sky_cut/",
         "tools/vcache_check.sh",
@@ -1239,3 +1240,4 @@ continue.
 - 2026-12-28T09:41+0000 #400 part A read and decided by main: the last split's pieces take their corners' 3D places by name, also behind the eye (trial: level 61 at 1x 832,917 > 3,761 px missing, 0 opened; one picture of 21,107 worse, 888 px); the scale from the renderer (env_hand.c in the Files), a switch with default 0. #402 filed (p2): whole polygons with a corner in the wrong scale. The worker is on #401 now, then #400 part B.
 - 2026-12-28T09:42+0000 #401: src/platform/pc/main.c and pc.h added to its Files: the PC's config.txt doesn't know grid_corner and sky_cut yet, so a 0 line would do nothing there. The walk checks run with both rules off, as with handover (#394 has the rest).
 - 2026-12-28T10:11+0000 #401: first commit 6680551c read by main (one place for both defaults, a 0 line wins, PC and PS4 read the lines); tools/host_checks.sh added to its Files. Its checks run. The Mac is at a load of 33, mostly other projects'.
+- 2026-12-28T12:24+0000 #401: its cover count is mended (a reading fault of its first version, only 12-4 and 51-4 ran with it, both again); #399's and #400's tables don't use it. The 4x tables hold the game's own pictures only, no in-between ones: said in D347 now. develop doesn't compile for the PS4 since e3f01de7 (#357), a cast missing in env_hand.c: goes along with #401 as its own commit.
