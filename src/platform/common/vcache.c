@@ -483,7 +483,9 @@ typedef struct {
 #define SP_NOR 0xFFFFu
 #define GK_BITS 4096u /* (#386: a frame moves up to about 300) */
 static inline unsigned gk_bit(uint32_t key) { return key * 0x9E3779B1u >> 20 & (GK_BITS - 1); }
-int g_vc_grid; /* grid_corner= (psx_vcache.h) */
+/* #401: on in every build unless a value is set: the one place for both defaults */
+int g_vc_grid = 1;         /* grid_corner= (psx_vcache.h) */
+static int s_sky_want = 1; /* sky_cut=, the wish: g_sky_cut is whether it has its lists */
 VcGridStats g_vc_grid_stats[2];
 #define GS_ADD(c) __atomic_store_n(&(c), (c) + 1, __ATOMIC_RELAXED) /* (one walk writes it, the report reads it) */
 
@@ -7925,8 +7927,21 @@ static void hand_lines(int window) {
  * thread's walk in place and the presenter's take it from their own cursor */
 static uint32_t s_rsky;
 
-void psx_vcache_set_sky_cut(int mode) { psx_sky_cut_set(mode); }
+void psx_vcache_set_sky_cut(int mode) {
+  s_sky_want = mode > 0;
+  if (!s_sky_want || g_psyxRtpHook || VH_MUTANT(74)) /* (else psx_vcache_enable: no memory while nothing is recorded) */
+    psx_sky_cut_set(s_sky_want);
+}
 int psx_vcache_sky_cut(void) { return g_sky_cut != NULL; }
+
+void psx_vcache_rules_line(char *out, size_t len) {
+  snprintf(out, len, "wobble fix: grid_corner=%d (%s; #386), sky_cut=%d (%s; #381)%s", g_vc_grid,
+           g_vc_grid ? "the ground's corners its grids moved are drawn at their own points" : "off", s_sky_want,
+           !s_sky_want ? "off"
+           : g_psyxRtpHook && !g_sky_cut && !VH_MUTANT(76) ? "no memory for its lists: off"
+                                                           : "the sky behind a portal is drawn with its clipper's own corners",
+           g_psyxRtpHook ? "" : ": not used, the wobble fix is off");
+}
 
 /* A portal's sky's triangle: answered as poly_handed answers, and 1. Else 0, and
  * it is looked up. The mark is of the three words the walk reads (out of walk.c's
@@ -8614,6 +8629,10 @@ void psx_vcache_enable(int mode) {
     }
   }
 #endif
+  if (VH_MUTANT(73))
+    g_vc_grid = s_sky_want = 1;
+  if (mode >= 2 && !VH_MUTANT(75)) /* #401: before the hooks, which the clipper asks */
+    psx_sky_cut_set(s_sky_want);
   g_psyxRtpHook = mode >= 2 ? rtp_hook : NULL;
   g_psyxRtpValueHook = mode >= 2 ? rtp_value_hook : NULL;
   g_psyxRtpDeriveHook = mode >= 2 ? derive_hook : NULL; /* #189 */

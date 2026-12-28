@@ -36,10 +36,14 @@
 # projection or put one in the overflow itself: then it is none. Not seen here: colours,
 # holes a transparent texel makes, polygons the wobble fix isn't asked for.
 #
-# A second reference beside it (#386): STRICT_ENV="VC_GRID_CORNER=1" plays each walk a fourth
+# Every run names grid_corner (#386) and sky_cut (#381) itself, both 1, as players get them since
+# #401: a base whose default was still 0 is compared alike. BASE_ENV, NEW_ENV and STRICT_ENV can
+# say something else.
+#
+# A second reference beside it (#386): STRICT_ENV="VC_GRID_CORNER=0" plays each walk a fourth
 # time, the reference's build with those settings, for a change that finds a point the reference
-# has at another place (a corner the grid moved lies on a model's pixel: today's reference takes
-# the model's point). Then a picture fails when it is worse against both (by pixels, by
+# has at another place (a corner the grid moved lies on a model's pixel: with 0 the reference
+# takes the model's point). Then a picture fails when it is worse against both (by pixels, by
 # polygons, or by an edge that is shared), and LEVEL-SCALE-judge.txt lists each polygon that moved
 # 4 pixels or more farther from one of them, for something that knows the right place.
 #
@@ -122,7 +126,7 @@ run() { # DIR NAME BINARY VAR=VALUE...
   dir=$1 name=$2 bin=$3
   shift 3
   # shellcheck disable=SC2086
-  env "$@" VC_CHECK_OUT="$dir/$name" "$bin" --disc "${DISC:-disc/files}" --pad tools/oracle/pads/newgame_host.txt \
+  env VC_GRID_CORNER=1 VC_SKY_CUT=1 "$@" VC_CHECK_OUT="$dir/$name" "$bin" --disc "${DISC:-disc/files}" --pad tools/oracle/pads/newgame_host.txt \
     --save "$dir/$name-save" --shot-dir "$dir" --log "$dir/$name.log" --native-draw --vcache --widescreen --interp \
     --draw-distance "$scale" $more --tour "$level" --tour-stay 60 --pad-after "$dir/pad.txt" --frames 9800 \
     > "$dir/$name.txt" 2>&1

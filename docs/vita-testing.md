@@ -543,6 +543,16 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
       whole windows in the level; the fullest of the other 6 had 7,709 entries. In Artisans at 2x none
       refused, at most 3,959 entries, 7 ranges and 12,305 pool words.
     - A report's figures are its window's; the host's lines at exit are the whole run's.
+  - `wobble fix: grid_corner=1 (...), sky_cut=1 (...)`, once at the start (#401): what these two
+    rules are in this run. Both are on without a line in `config.txt`; `grid_corner=0` or
+    `sky_cut=0` there turns one off, and the line then says `=0 (off`. `sky_cut` takes 0.35 MB, and
+    none with 0 or with PSX WOBBLE on. Without that memory it says `no memory for its lists: off`.
+    What they cost on a Vita isn't measured yet. An A/B run names both values itself.
+  - `vcache grid corners:` and `vcache grid corners in-between:` (with `grid_corner=1`, D345): the
+    ground's corners the game moved on the screen, the quads with one on such a pixel, those asked
+    of the frame's order, and those drawn at their own point.
+  - `vcache sky cut:` (with `sky_cut=1`, D346): the portals' skies, their corners made by a cut and
+    the triangles answered from the clipper's lists.
   Since #181 (D178) each report takes the counters since the last one (`psx_vcache_stats_take`)
   instead of resetting them, so a window no longer carries over another's polygons.
 - `mixer N: M vblanks mixed, X ms each, worst Y ms; game thread waited W ms in K waits; E position

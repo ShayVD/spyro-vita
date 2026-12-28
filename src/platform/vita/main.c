@@ -326,18 +326,19 @@
  *                       (#376); 3 the shadows', the glows' and the dragon
  *                       ring's too (#329, #348); 4 the lit mobys' too (#380).
  *                       A vcache handover line with 1 to 4
- *       grid_corner=1   with persp or subpixel, a corner of the ground that
+ *       grid_corner=0   with persp or subpixel, a corner of the ground that
  *                       the game moved on the screen close to the camera
- *                       drawn at its own point, not at a model's on the same
- *                       pixel (#386; a trial, default 0, not in the options
- *                       menu). A vcache grid corners line with 1
- *       sky_cut=1       with persp or subpixel, the sky seen through a
- *                       portal drawn with the corners its clipper worked
- *                       out, not with what lies on their pixels: the
- *                       horizon there tilted, and the portal's edge had
- *                       notches, for a frame (#381; a trial, default 0, not
- *                       in the options menu; 0.35 MB with 1). A vcache sky
- *                       cut line with 1
+ *                       looked up by its pixel again, where it can get a
+ *                       model's point; default 1, drawn at its own (#386,
+ *                       #401; not in the options menu). A vcache grid
+ *                       corners line with 1
+ *       sky_cut=0       with persp or subpixel, the corners of the sky seen
+ *                       through a portal looked up by their pixels again:
+ *                       the horizon there tilts, and the portal's edge has
+ *                       notches, for a frame; default 1, drawn with the
+ *                       corners its clipper worked out (#381, #401; not in
+ *                       the options menu; 0.35 MB, none with 0). A vcache
+ *                       sky cut line with 1
  *       handover_pins=0 with handover=1 to 4, the triangles dropped without
  *                       area pin no corner and aren't looked at (cracks;
  *                       it measures what that costs, #376); default 1
@@ -518,8 +519,6 @@ static int s_vc_fast_rec = 7;   /* vc_fast_rec= (#259, D281): psx_vcache_set_fas
 static int s_found_fast = 2;    /* found_fast= (#274): psx_vcache_set_found_fast (D226) */
 static int s_vc_helper = 0;     /* vc_helper= (#272, D270): psx_vcache_set_helper */
 static int s_handover = 0;      /* handover= (#375): psx_vcache_set_handover */
-static int s_grid_corner = 0;   /* grid_corner= (#386): psx_vcache_set_grid_corner */
-static int s_sky_cut = 0;       /* sky_cut= (#381): psx_vcache_set_sky_cut */
 int vita_vchelp_init(void);     /* pres_thread.c (#272) */
 void nd_init(void (*log)(const char *fmt, ...));
 
@@ -819,9 +818,9 @@ static void read_config(void) {
       s_handover = m < 0 ? 0 : m > 4 ? 4 : m;
     }
     else if (!strcmp(line, "grid_corner")) /* #386 */
-      s_grid_corner = atoi(v) != 0;
+      psx_vcache_set_grid_corner(atoi(v));
     else if (!strcmp(line, "sky_cut")) /* #381 */
-      s_sky_cut = atoi(v) != 0;
+      psx_vcache_set_sky_cut(atoi(v));
     else if (!strcmp(line, "handover_pins")) /* #376: 0 only measures the pins' cost */
       g_vc_hand_pins = atoi(v) != 0;
     else if (!strcmp(line, "vc_helper")) { /* #272: 0 to 2 */
@@ -1310,13 +1309,11 @@ int main(int argc, char **argv) {
   psx_vcache_set_found_fast(s_found_fast);   /* #233 (D226), #274 */
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
   psx_vcache_set_handover(s_handover);        /* #375 */
-  psx_vcache_set_grid_corner(s_grid_corner);  /* #386 */
-  if (s_grid_corner)
-    vita_log("grid_corner=1: the ground's corners its grids moved are drawn at their own points (#386)");
-  psx_vcache_set_sky_cut(s_sky_cut);          /* #381 */
-  if (s_sky_cut)
-    vita_log("sky_cut=1: the sky behind a portal is drawn with its clipper's own corners (#381)%s",
-             psx_vcache_sky_cut() ? "" : ": no memory for them, off");
+  { /* #386, #381: read_config has set them, else vcache.c's default (#401) */
+    char line[320];
+    psx_vcache_rules_line(line, sizeof line);
+    vita_log("%s", line);
+  }
   if (s_handover)
     vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376, #329, #380)%s", s_handover,
              s_handover > 3   ? ", the mobys', the lit mobys', the shadows', the glows' and the dragon ring's"

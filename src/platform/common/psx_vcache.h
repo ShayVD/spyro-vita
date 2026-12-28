@@ -389,14 +389,21 @@ typedef struct {
   uint32_t found, twice; /* ... with a corner found so; with two that fit (neither is taken) */
 } VcGridStats;
 extern VcGridStats g_vc_grid_stats[2];
-extern int g_vc_grid; /* grid_corner= (default 0) */
+extern int g_vc_grid; /* grid_corner= */
 void psx_vcache_set_grid_corner(int on); /* before the cache records */
 
 /* #381: with 1, a portal's sky is drawn with the corners the clipper worked out
  * itself (psx_sky_cut.h), not with what is found on their pixels: the horizon
- * behind a portal tilts there and the portal's edge has notches. Default 0 */
+ * behind a portal tilts there and the portal's edge has notches. */
 void psx_vcache_set_sky_cut(int mode); /* sky_cut=, before the cache records */
 int psx_vcache_sky_cut(void);          /* on (0 without memory for its lists) */
+
+/* #401: both are on by default, in every build (vcache.c has the one place). A
+ * value set (config.txt; VC_GRID_CORNER, VC_SKY_CUT) wins, whether it comes before
+ * psx_vcache_enable or after. The sky's lists get their memory when the cache
+ * first records with sky_cut=1, so never with 0 or with the wobble fix off.
+ * The line for the log: what each one is, and why not if it can't be on */
+void psx_vcache_rules_line(char *out, size_t len);
 
 /* ---- a renderer's own corners, handed to the walk (#375) ----
  *

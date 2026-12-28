@@ -861,7 +861,7 @@ static void grid_full(int before, unsigned has, int late) {
 static void grid_corners(void) {
   static const int k_at[] = {0, 4000, LOG - 30, LOG - 20, LOG - 9, LOG - 4, LOG, LOG + 900};
   int i, w, m;
-  CHECK(g_vc_grid == 0, "grid_corner is %d by default", g_vc_grid);
+  psx_vcache_set_grid_corner(0);
   for (w = 3; w <= 5; w += 2) /* off: the model's */
     for (m = 1; m < 3; m++)
       grid_own("off", w, 0, m, 0, 0);
@@ -887,7 +887,6 @@ static void grid_corners(void) {
   }
   grid_own("the last places", 3, LOG + XLOG - 10, 1, 0, 1);
   grid_own("both full", 3, LOG + XLOG, 1, 0, 0); /* (no place in the order: as before) */
-  psx_vcache_set_grid_corner(0);
 }
 
 int main(void) {
@@ -897,7 +896,10 @@ int main(void) {
   g_vh_test_mutant = mu ? atoi(mu) : 0;
   unsetenv("VC_HELPER");
   unsetenv("VC_OVERFLOW");
+  unsetenv("VC_GRID_CORNER");
+  unsetenv("VC_SKY_CUT");
   psx_vcache_enable(2);
+  CHECK(g_vc_grid == 1, "grid_corner is %d by default", g_vc_grid); /* (#401: every case but its own "off" runs with it) */
   psx_vcache_pres_derive_at(&s_pres_hook);
   memset(&s_p, 0, sizeof s_p);
   s_p.r11 = s_p.r22 = s_p.r33 = 4096;

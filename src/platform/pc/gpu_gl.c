@@ -1726,6 +1726,11 @@ int pc_gpu_init(void) {
         g_native_draw = 1;
       host_log("gpu: handover=%d (#375)", g_vc_handover);
     }
+    {
+      char rules[320];
+      psx_vcache_rules_line(rules, sizeof rules); /* #401 */
+      host_log("gpu: %s", rules);
+    }
   }
   glGenVertexArrays(1, &s_vao_prim);
   glGenVertexArrays(1, &s_vao_quad);
