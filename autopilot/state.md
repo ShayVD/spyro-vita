@@ -31,6 +31,18 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-27T09:01+0100",
       "reported": false
+    },
+    {
+      "issue": 403,
+      "attempt": 1,
+      "agent": "main",
+      "branch": "fix/403-windows-build-a-variable-named-near",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-403",
+      "files": [
+        "src/platform/pc/terrain_gl.c"
+      ],
+      "started_at": "2026-12-28T21:45+0100",
+      "reported": true
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1229,3 +1241,4 @@ continue.
 - 2026-12-28T19:46+0000 Trial builds at develop 1ac936ed: the safe VPK, the unsafe VPK (their eboot authorities are right) and the PS4 release fpkg (two clean builds the same) all exit 0; the PC builds wait for the Docker queue (#400's tests go first). The Vita session's script is complete as a draft: level 52 is left out (grid_corner=1 closes its slit, reports/386-1.md), REHEARSE=1 runs the same list in Vita3K, a real run needs owner-yes.txt with the owner's own words. film1, p12 and a1 rehearse now. A test of that guard by starting the script in its real mode was refused by auto mode, rightly: the guard is checked by reading only, never by a plain start. #400: committed at 19174adb, its long runs are under way.
 - 2026-12-28T19:55+0000 Rehearsal in Vita3K with the trial build (develop 1ac936ed): film1, p12 and a1 all end with rc 0 (25 to 150 s each), read.py reads a1's log (8 windows). Looked at by main: level 12 at 4x has no wedge (vb 7330, 7360). The film at vb 1096 shows #362's fault in the window with today's defaults: a piece of the sign lies on the snow; the CPU's picture of the same vblank has clean snow. Still only ever seen in Vita3K, so the session's three film runs decide whether it holds up the release. psh, d1 and tb rehearse now.
 - 2026-12-28T20:06+0000 Rehearsal, second part: psh, d1 (terrain_gpu=1) and tb (Toasty in real time) end with rc 0 (114, 148, 350 s); read.py reads them all (8, 8 and 21 windows). Stone Hill's horizon is level in all six pictures (main looked). The full list again with the RC. Next: #400's hand-over; the PC builds wait for a quiet Mac.
+- 2026-12-28T20:44+0000 The PC trial builds (develop 1ac936ed): Linux on ARM exit 0; WINDOWS FAILS TO COMPILE (terrain_gl.c names a variable near, a macro in windef.h; broken since #359): #403, p1, it blocks the release (the PR to main builds Windows); fixed by main on fix/403-... (b3780f89, a rename), built next, then its gate. Linux x86-64 stopped once with "Illegal instruction" in a Python step under Rosetta: tried again now. #400 goes on.
