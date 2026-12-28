@@ -382,16 +382,16 @@ int terrain_gl_draw(const TerrainPacket *p, float cx, float cy, float hw, float 
   p_glFrontFace(hh < 0 ? GL_CCW : GL_CW); /* (a picture whose first row is the bottom one) */
   p_glCullFace(GL_BACK);
   for (d = 0; d < 2 * TERRAIN_DRAWS; d++) {
-    const int moved = d / TERRAIN_DRAWS, k = d % TERRAIN_DRAWS, near = k == TERRAIN_HP_NEAR, lp = TERRAIN_CLASS_IS_LP(k);
+    const int moved = d / TERRAIN_DRAWS, k = d % TERRAIN_DRAWS, is_near = k == TERRAIN_HP_NEAR, lp = TERRAIN_CLASS_IS_LP(k);
     const int two_sided = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
     const TerrainRange r = cls[moved][k];
     if (!r.count)
       continue;
-    if (near) { /* (the last draw) */
+    if (is_near) { /* (the last draw) */
       glBindTexture(GL_TEXTURE_2D, s_near);
       v[0].tex_v = 1.0f / TERRAIN_NEAR_H;
     }
-    use(&s_prog[lp ? P_LP : !near && k >= TERRAIN_HP_FLAT ? P_HP_FLAT : P_HP], &v[lp], lp);
+    use(&s_prog[lp ? P_LP : !is_near && k >= TERRAIN_HP_FLAT ? P_HP_FLAT : P_HP], &v[lp], lp);
     glBindVertexArray(moved ? s_pool_vao[p->pool][lp] : s_vao[lp]);
     (two_sided ? pc_glDisable : pc_glEnable)(GL_CULL_FACE);
     p_glDrawElements(GL_TRIANGLES, (GLsizei)r.count, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)(r.first * 2));
