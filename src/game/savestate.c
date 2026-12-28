@@ -256,6 +256,12 @@ static unsigned char *buffer(size_t n) {
   return s_buf;
 }
 
+static void buffer_free(void) { /* 2 MB not kept between saves */
+  free(s_buf);
+  s_buf = NULL;
+  s_cap = 0;
+}
+
 static int save(int slot) {
   char tmp[600], path[600], old[600];
   Header h;
@@ -284,9 +290,7 @@ static int save(int slot) {
     ok = fwrite(&c, sizeof c, 1, f) == 1 && fwrite(io.p, 1, c.len, f) == c.len;
   }
   savestate_plat_audio_done(PSX_STATE_SAVE);
-  free(s_buf); /* 2 MB not kept between saves */
-  s_buf = NULL;
-  s_cap = 0;
+  buffer_free();
   if (fclose(f) != 0)
     ok = 0;
   if (!ok) {
@@ -429,13 +433,27 @@ const char *savestate_label(const SaveStateInfo *info) {
   return n == 0 ? P32_GET(g_HomeworldNames[world]) : P32_GET(g_LevelNames[world * 6 + n]);
 }
 
+void savestate_now(SaveStateInfo *info) {
+  info->vblank = psx_clock_count();
+  info->gamestate = g_Gamestate;
+  info->level = g_LevelId;
+}
+
 /* ---------- requests ---------- */
+
+#define SLOT_READY (-1) /* savestate_request_ready: no slot, nothing written */
 
 void savestate_request(int load, int slot) {
   if (slot < 1 || slot > SAVESTATE_SLOTS)
     return;
   s_req_load = load;
   s_req_slot = slot;
+  s_req_ticks = 0;
+}
+
+void savestate_request_ready(void) {
+  s_req_load = 0;
+  s_req_slot = SLOT_READY;
   s_req_ticks = 0;
 }
 
@@ -469,7 +487,9 @@ static void service(void) {
   if (psx_gpu_split_count() > 0 && ++s_req_ticks < SAVE_WAIT_TICKS)
     return;
   s_req_slot = 0;
-  if (psx_gpu_split_count() > 0)
+  if (slot == SLOT_READY)
+    message(psx_gpu_split_count() > 0 ? "STATE NOT READY" : "STATE READY", 0);
+  else if (psx_gpu_split_count() > 0)
     message("CANNOT SAVE STATE %d HERE", slot);
   else if (save(slot) == 0)
     message("STATE %d SAVED", slot);
@@ -489,7 +509,7 @@ void savestate_point(void) {
     g_savestate_tick_hook();
 }
 
-/* ---------- tests ---------- */
+/* ---------- the chunks' hashes ---------- */
 
 static uint32_t hash32(const unsigned char *p, size_t n, uint32_t h) {
   size_t i;
@@ -510,6 +530,8 @@ static uint32_t hash32(const unsigned char *p, size_t n, uint32_t h) {
  * processes without the game ever reading them. */
 #define STACK_LO 0x10000u
 #define STACK_HI 0x20000u
+
+_Static_assert(NCHUNKS + 2 < SAVESTATE_HASHES, "the chunks, STAK and ALL");
 
 int savestate_hash(char tags[][5], uint32_t *hashes, int max) {
   int i, n = 0;
@@ -538,6 +560,7 @@ int savestate_hash(char tags[][5], uint32_t *hashes, int max) {
     if (strcmp(tags[i], "STAK"))
       all = hash32((const unsigned char *)&hashes[i], 4, all);
   savestate_plat_audio_done(PSX_STATE_SAVE);
+  buffer_free();
   memcpy(tags[n], "ALL ", 5);
   hashes[n++] = all;
   return n;

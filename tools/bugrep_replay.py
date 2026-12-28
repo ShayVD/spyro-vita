@@ -11,21 +11,26 @@ A report holds the session since boot in order (format 2: session.txt, the
 host's --schedule: the pad, the late VSyncs of a real-time run, settings
 changed in the menu, save states saved and loaded, cheats; format 1: pad.txt
 and steps.txt), the memory cards at boot, the game's settings at boot as the
-host's options (report.txt host_args=), a save state of the moment
-(state1.bin) and each of its chunks' hashes. The host plays the session from
-boot with those options and the cards, asks for a save state where the Vita
-asked (vblank_request), so it is written at the next loop top as the Vita's
-was, and hashes every chunk there (--state-hash).
+host's options (report.txt host_args=; terrain_gpu= and handover= go to it as
+SPYRO_TERRAIN_GPU and VC_HANDOVER) and the hash of each chunk a save state of
+the moment would have. The state itself (state1.bin) holds the disc's data, so
+only a report made with bug_report_state=1 in config.txt has it (#405), and
+those made before that. The host plays the session from boot with those
+settings and the cards, asks for a save state where the Vita asked
+(vblank_request), so it is written at the next loop top as the Vita's was, and
+hashes every chunk there (--state-hash).
 
 SPYRO must be a native-memory host build (-DSPYRO_NATIVE_MEM=ON,
 docs/host-build.md: build/linux32-native), whose states are format 2 as the
 Vita's. A state holds addresses (D51), and the Vita's and the host's differ, so
 no build loads the other's state. The check instead:
   - chunks without addresses (scratchpad, kernel RAM, VRAM, SPU, XA, the
-    card's result, the vblank, the 60 Hz rules, PAL's) must hash the same;
-  - every other chunk must be identical but for words that are an address in
-    both builds: the same offset into the game's memory block (BLCK) or the
-    data labels (LABL), or a code or other image address in each.
+    card's result, the vblank, the 60 Hz rules, PAL's) must hash the same, and
+    the vblank, the level and the kind of screen must be the report's;
+  - with state1.bin, every other chunk must be identical but for words that
+    are an address in both builds: the same offset into the game's memory
+    block (BLCK) or the data labels (LABL), or a code or other image address
+    in each. Without it these can't be compared, and the tool names them.
 Exit 0 when the replay reached the same state, 1 when it didn't, 2 when it
 couldn't run (a bad report, a report the host can't replay).
 
@@ -183,6 +188,145 @@ def compare(path_a, path_b, out=sys.stdout, show=12):
     return 0 if ok else 1
 
 
+def padded(tag):
+    """A chunk's tag as the state has it (report.txt's keys keep the blanks)."""
+    return (tag + "    ")[:4]
+
+
+def host_env(kv):
+    """The settings that are no option of the host but its environment. A
+    report from before #405 doesn't name them: 0, as they were."""
+    return ["env", f"SPYRO_TERRAIN_GPU={int(kv.get('terrain_gpu', '0'))}",
+            f"VC_HANDOVER={int(kv.get('handover', '0'))}"]
+
+
+def judge(rep, kv, replay, host_state, out=sys.stdout):
+    """0 when the host's replay (its folder, its save state) reached the
+    report's state: the hashes, and the states themselves when the report has
+    its own."""
+    vstate = int(kv["vblank_state"])
+    rep_state = os.path.join(rep, "state1.bin")
+    full = os.path.exists(rep_state)
+    hdr, chunks = read_state(host_state)
+    # the chunks' hashes at the state's loop top
+    want = {padded(k[5:]): v for k, v in kv.items() if k.startswith("hash.")}
+    got = None
+    for line in open(os.path.join(replay, "hash.tsv")):
+        f = line.rstrip("\n").split("\t")
+        if int(f[0]) == vstate:
+            got = dict(x.split("=", 1) for x in f[1:])  # the last line at that vblank: after the save
+    ok, unknown = True, []
+    if got is None:
+        print(f"bugrep_replay: the host had no loop top at vblank {vstate}", file=out)
+        ok, got = False, {}
+        want = {}
+    else:
+        got = {padded(k): v for k, v in got.items()}
+        for tag, x in chunks.items():  # what --state-hash leaves out (REGN)
+            got.setdefault(tag, f"{hash32(x):08x}")
+    for tag, h in want.items():
+        same = got.get(tag) == h
+        if tag in NO_ADDRESSES:
+            print(f"hash {tag}: {h} / {got.get(tag)}: {'same' if same else 'DIFFERS'}", file=out)
+            ok &= same
+        elif same or full:
+            print(f"hash {tag}: {h} / {got.get(tag)}: "
+                  f"{'same' if same else 'holds addresses: compared below'}", file=out)
+        elif tag != "ALL ":  # the others' hash
+            print(f"hash {tag}: holds addresses: can't be compared without state1.bin", file=out)
+            unknown.append(tag.strip())
+    for tag, x in chunks.items():
+        if tag in NO_ADDRESSES and tag not in want and got and x and not full:
+            print(f"hash {tag}: not in the report", file=out)
+            if tag == "REGN":  # reports before #405 have none: PAL's language and slots
+                unknown.append(tag.strip())
+            else:
+                ok = False
+    if full:
+        with open(os.path.join(replay, "compare.txt"), "w") as f:
+            rc = compare(rep_state, host_state, out=f)
+        print(open(os.path.join(replay, "compare.txt")).read(), end="", file=out)
+        ok &= rc == 0
+    else:
+        for k, v in (("vblank", vstate), ("gamestate", kv.get("gamestate")), ("level", kv.get("level"))):
+            if v is not None and int(v) != hdr[k]:
+                print(f"{k}: {v} / {hdr[k]}: differs", file=out)
+                ok = False
+    if not ok:
+        print("NOT REPLAYED: the host's state differs (see above)", file=out)
+    elif full:
+        print("REPLAYED: the host reached the report's state", file=out)
+    else:
+        print("REPLAYED: the host reached the report's state as far as its hashes tell; not compared "
+              f"(the report has no state1.bin): {', '.join(unknown) or 'nothing'}", file=out)
+    return 0 if ok else 1
+
+
+def judge_self_test():
+    """judge() on a made-up report with and without its state (#405)."""
+    import io
+    import tempfile
+
+    def state(blk, lab, f1, chunks, vblank=100, level=10):
+        h = HDR.pack(b"SPYVSTAT", 2, HDR.size, b"test", blk, lab, f1 + 0x2FFF00, f1 + 0x4FFF00, f1,
+                     f1 + 0x100, vblank, 4, level, len(chunks))
+        return h + b"".join(struct.pack("<4sI", t.encode(), len(d)) + d for t, d in chunks)
+
+    def chunks(blk, lab, vram=(1, 2, 3, 4), word=0x1234, regn=b""):
+        return [("BLCK", struct.pack("<4I", blk + 0x8, lab + 4, word, 7)),
+                ("LABL", struct.pack("<4I", blk + 8, 0, 0, 7)),
+                ("VRAM", bytes(vram)), ("REGN", regn)]
+
+    vita, host = (0x88005000, 0x8140ABE0, 0x81000100), (0x3FBED000, 0x082EEBE0, 0x08049000)
+    CANT = "can't be compared without state1.bin"
+    cases = [  # what, the report's chunks, its state in the folder, changes to report.txt, result, in the output
+        ("no state, the same", {}, False, {}, 0, "not compared (the report has no state1.bin): BLCK, LABL"),
+        ("no state, BLCK named", {}, False, {}, 0, "hash BLCK: holds addresses: " + CANT),
+        ("no state, VRAM differs", {"vram": (1, 2, 3, 5)}, False, {}, 1, "DIFFERS"),
+        ("no state, another level", {}, False, {"level": "11"}, 1, "level: 11 / 10: differs"),
+        ("no state, another vblank", {}, False, {"vblank_state": "101"}, 1, "no loop top at vblank 101"),
+        ("no state, no level in the report", {}, False, {"level": None, "gamestate": None}, 0, "REPLAYED"),
+        ("no state, no hash of VRAM", {}, False, {"hash.VRAM": None}, 1, "hash VRAM: not in the report"),
+        ("no state, no hashes", {}, False, "nohash", 1, "NOT REPLAYED"),
+        ("no state, PAL's hash", {"regn": b"\1\0\0\0"}, False, {}, 1, "hash REGN"),
+        ("the state, the same", {}, True, {}, 0, "SAME"),
+        ("the state, a data word differs", {"word": 0x1235}, True, {}, 1, "BLCK+0x8: 0x00001235 / 0x00001234"),
+        ("no state, a data word differs: named, not seen", {"word": 0x1235}, False, {}, 0, CANT),
+    ]
+    fails = 0
+    for what, change, full, edits, want, text in cases:
+        with tempfile.TemporaryDirectory() as rep:
+            a, b = chunks(*vita[:2], **change), chunks(*host[:2])
+            kv = {"vblank_state": "100", "gamestate": "4", "level": "10"}
+            kv.update({"hash." + t: f"{hash32(d):08x}" for t, d in a + [("ALL ", b"a")]})
+            if edits == "nohash":
+                kv = {k: v for k, v in kv.items() if not k.startswith("hash.")}
+            else:
+                kv.update(edits)
+                kv = {k: v for k, v in kv.items() if v is not None}
+            if full:
+                open(os.path.join(rep, "state1.bin"), "wb").write(state(*vita, a))
+            open(os.path.join(rep, "host.bin"), "wb").write(state(*host, b))
+            with open(os.path.join(rep, "hash.tsv"), "w") as f:  # REGN left out, as the host does
+                for v in (99, 100):
+                    f.write(f"{v}\t" + "\t".join(f"{t}={hash32(d):08x}" for t, d in b[:3]) + "\tALL =0\n")
+            out = io.StringIO()
+            got = judge(rep, kv, rep, os.path.join(rep, "host.bin"), out=out)
+            good = got == want and text in out.getvalue()
+            print(f"self-test: {what}: {'ok' if good else 'WRONG'} ({got}, want {want})")
+            if not good:
+                print(out.getvalue())
+                fails += 1
+    for what, kv, want in (
+            ("the GPU's terrain and the hand-over", {"terrain_gpu": "1", "handover": "4"},
+             ["env", "SPYRO_TERRAIN_GPU=1", "VC_HANDOVER=4"]),
+            ("a report that doesn't name them", {}, ["env", "SPYRO_TERRAIN_GPU=0", "VC_HANDOVER=0"])):
+        got = host_env(kv)
+        print(f"self-test: {what}: {'ok' if got == want else 'WRONG'} ({' '.join(got)})")
+        fails += got != want
+    return fails
+
+
 def self_test():
     """compare() on made-up states of two builds (ctest bugrep_compare)."""
     import io
@@ -210,7 +354,7 @@ def self_test():
         ("a pointer to another place", lambda b, l, f: [b + 0x24] + words(b, l, f)[1:], [1, 2, 3, 4], 1),
         ("a chunk without addresses differs", lambda b, l, f: words(b, l, f), [1, 2, 3, 5], 1),
     ]
-    fails = session_self_test()
+    fails = session_self_test() + judge_self_test()
     with tempfile.TemporaryDirectory() as d:
         a = os.path.join(d, "a.bin")
         open(a, "wb").write(state(*vita, words, [1, 2, 3, 4]))
@@ -282,6 +426,8 @@ def session_self_test():
          {"from_boot": "1", "vcache": "1"}, [(600, 1)]),
         ("vcache 2 to 1 (the wobble fix turned off)", base + ["600 set vcache=1"],
          {"from_boot": "1", "vcache": "2"}, [(600, 1)]),
+        ("the GPU's terrain turned off", base + ["600 set terrain_gpu=0"],
+         {"from_boot": "1", "terrain_gpu": "1"}, [(600, 1)]),
     ]
     fails = 0
     for what, lines, kv, want in cases:
@@ -367,7 +513,8 @@ def main():
     for c in ("card0", "card1"):
         if os.path.exists(os.path.join(rep, c)):
             shutil.copy(os.path.join(rep, c), os.path.join(out, "save", c))
-    cmd = shlex.split(args.runner) + [
+    # behind the runner, so that it reaches the host inside tools/tc's container
+    cmd = shlex.split(args.runner) + host_env(kv) + [
         args.bin, "--disc", args.disc, "--save", os.path.join(out, "save"),
         "--state-hash", os.path.join(out, "hash.tsv"), "--shot-dir", out]
     if fmt == "1":  # the pad, then the late VSyncs as a schedule (no --hitch limit)
@@ -406,34 +553,7 @@ def main():
     if not os.path.exists(host_state):
         print(f"bugrep_replay: the host wrote no state (see {out}/host.txt)")
         return 1
-    # the chunks' hashes at the state's loop top
-    want = {k[5:]: v for k, v in kv.items() if k.startswith("hash.")}
-    got = None
-    for line in open(os.path.join(out, "hash.tsv")):
-        f = line.rstrip("\n").split("\t")
-        if int(f[0]) == vstate:
-            got = dict(x.split("=", 1) for x in f[1:])  # the last line at that vblank: after the save
-    ok = True
-    if got is None:
-        print(f"bugrep_replay: the host had no loop top at vblank {vstate}")
-        ok = False
-    else:
-        for tag, h in want.items():
-            tag4 = (tag + "    ")[:4]
-            same = got.get(tag4) == h
-            if tag4 in NO_ADDRESSES:
-                print(f"hash {tag4}: {h} / {got.get(tag4)}: {'same' if same else 'DIFFERS'}")
-                ok &= same
-            else:
-                print(f"hash {tag4}: {h} / {got.get(tag4)}: "
-                      f"{'same' if same else 'holds addresses: compared below'}")
-    with open(os.path.join(out, "compare.txt"), "w") as f:
-        rc = compare(os.path.join(rep, "state1.bin"), host_state, out=f)
-    print(open(os.path.join(out, "compare.txt")).read(), end="")
-    ok &= rc == 0
-    print("REPLAYED: the host reached the report's state" if ok
-          else "NOT REPLAYED: the host's state differs (see above)")
-    return 0 if ok else 1
+    return judge(rep, kv, out, host_state)
 
 
 if __name__ == "__main__":
