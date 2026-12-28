@@ -45,6 +45,7 @@
 
 #include "lod.h"
 #include "psx_arena.h"
+#include "psx_vcache.h"
 #include "pres/pres_snap.h"
 
 #include <assert.h> /* PsyCross headers use C11 static_assert */
@@ -441,6 +442,15 @@ static int work_ptr(u32 off) {
   return 1;
 }
 
+/* The wobble fix's hand-over (psx_vcache.h PSX_VC_DERIVE) for a checked call:
+ * a renderer may go by whether the fix is on (#399, env_hand.c SplitLast),
+ * so the presenter's copy sees what the game's does, and records nothing. The
+ * presenter's own hook is back after the call. */
+extern PsxVcacheDeriveHook g_pres_rtp_derive_hook; /* render_ctx.c */
+static void no_derive(int how, unsigned int sxy, unsigned int a, unsigned int b, int p, int q) {
+  (void)how, (void)sxy, (void)a, (void)b, (void)p, (void)q;
+}
+
 /* The presenter's context from the game's state now. */
 static void set_presenter(void) {
   const uintptr_t m = render_ctx_area();
@@ -490,6 +500,7 @@ static void set_presenter(void) {
   g_pres_narrow = g_present_narrow;
   g_pres_rtp_hook = NULL;
   g_pres_rtp_value_hook = NULL;
+  g_pres_rtp_derive_hook = g_psyxRtpDeriveHook ? no_derive : NULL;
   /* the record pool: the words written so far, at the same offsets */
   g_pres_nd = g_nd;
   if (g_nd.base) {
@@ -590,6 +601,7 @@ static int s_in;
 u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 a0, u32 a1, u32 a2, u32 a3) {
   const int k = stat_index(name);
   u32 rp, rg;
+  PsxVcacheDeriveHook own_derive;
   if (s_in || !render_ctx_area())
     return logic(a0, a1, a2, a3);
   if (!s_lod) {
@@ -608,6 +620,7 @@ u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 
       return logic(a0, a1, a2, a3);
     }
   }
+  own_derive = g_pres_rtp_derive_hook;
   s_in = 1;
   s_stats[k].calls++;
   s_env_call = pres == func_800258F0_pres;
@@ -617,6 +630,7 @@ u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 
   trap_on(k);
   rp = pres(a0, a1, a2, a3);
   trap_off();
+  g_pres_rtp_derive_hook = own_derive;
   restore_game(k);
   rg = logic(a0, a1, a2, a3);
   /* the sectors the presenter animated: its copies stand for them */

@@ -7,6 +7,8 @@
 #  - terrain_env: every level again, through the game's own renderer
 #    (func_800258F0, env_hand.c) from random cameras: slot, band, fog row,
 #    winding, places, colours. Skipped without the disc too.
+#  - split_last: the renderer's last list (env_hand.c SplitLast, #399), which
+#    pieces it leaves out with the wobble fix on and off. No disc.
 #  - the mutants: the same checks with one deliberate error in the decoder
 #    (terrain_mesh.c MUT_*), which they must catch.
 # The decoder is compiled here again with TERRAIN_TEST, which holds the
@@ -95,3 +97,28 @@ spyro_mutant_test(terrain_env_mutant15 "terrain env FAIL: near limit: .*terrain 
 spyro_mutant_test(terrain_env_mutant16 "terrain env FAIL: near faces: others than the game's.*terrain env: FAILED")
 spyro_mutant_test(terrain_env_mutant17 "terrain env FAIL: near faces: a piece isn't the game's.*terrain env: FAILED")
 spyro_mutant_test(terrain_env_mutant18 "terrain env FAIL: near faces: a piece's slot.*terrain env: FAILED")
+
+# env_hand.c again with SPLIT_TEST: the mutants and two entries. Its symbols
+# come before the library's, which then leaves its own out.
+add_executable(test_split_last test_split_last.c "${CMAKE_SOURCE_DIR}/src/game/env_hand.c")
+target_include_directories(test_split_last PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_split_last PRIVATE SPLIT_TEST=1 ${M2C_REPLAY_DEF} ${M2C_HAND_DEFS} ${M2C_PROF_DEF})
+target_link_libraries(test_split_last PRIVATE -Wl,--start-group spyro_game
+  spyro_platform_linux32 spyro_platform_common -Wl,--end-group m pthread)
+target_compile_options(test_split_last PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_split_last PRIVATE -m32 -no-pie)
+add_test(NAME split_last COMMAND test_split_last)
+# 1 the asm's rule with the wobble fix too, 2 no split point off a side, 3 off
+# a side when either end is, 4 a queued piece's sides from its pixels again, 5
+# the kept sides written past the end, 6 an end behind the camera (or as close)
+# off every side
+foreach(m 1 2 3 4 5 6)
+  add_test(NAME split_last_mutant${m} COMMAND test_split_last -n 6000 -m ${m})
+endforeach()
+spyro_mutant_test(split_last_mutant1 "split last FAIL: one end off.*split last: FAILED")
+spyro_mutant_test(split_last_mutant2 "split last FAIL: both ends off.*split last: FAILED")
+spyro_mutant_test(split_last_mutant3 "split last FAIL: ends off different sides.*split last: FAILED")
+spyro_mutant_test(split_last_mutant4 "split last FAIL: queued again: a piece in view left out.*split last: FAILED")
+spyro_mutant_test(split_last_mutant5 "split last FAIL: limit: written past the end.*split last: FAILED")
+spyro_mutant_test(split_last_mutant6 "split last FAIL: behind the camera: a piece in view left out.*split last: FAILED")
