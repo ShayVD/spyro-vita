@@ -1,7 +1,7 @@
 # Testing Spyro Vita on a PS Vita (and in Vita3K)
 
-This is the M3 Vita build. It aims to boot to the title screen and play what the linux32 host
-plays, drawn by the Vita's GPU. Read "What to expect" before you test.
+For testers and developers: how to build and install the VPK, every option in `config.txt`, and what
+was measured on hardware. To play, the [README](../README.md) is enough.
 
 ## What you need
 
@@ -633,8 +633,8 @@ In the options menu (SELECT+START), CONTROLS:
 - **The picture is drawn by the GPU** (decisions D35), 4:3 in the middle of the 960×544 screen, at
   the screen's resolution: sharper than the PS1, with the PS1's own textures, colours and
   semi-transparency. There is no dithering. The pause and inventory screens show the game frame
-  at the PS1's resolution, as the game itself copies it. Widescreen and 60 fps come later (M4).
-  It hasn't run on hardware yet. Shader compilation adds a few seconds before the first picture.
+  at the PS1's resolution, as the game itself copies it. (Written for the first
+  build: 16:9 and 60 fps are the defaults now.) Shader compilation adds a few seconds before the first picture.
   `gpu=0` gives the CPU picture of the earlier builds.
 - **Speed on hardware (first test, 2026-10-30, build `a60dd0b`): too slow.** 14–20 vblanks per
   second in 3D scenes (60 is full speed): about 120 ms of CPU per game frame against 33 ms. Builds
