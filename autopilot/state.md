@@ -11,24 +11,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "phase": 5,
   "workers": [
     {
-      "issue": 399,
-      "attempt": 1,
-      "agent": "a2a92bd15a71edc4b",
-      "branch": "fix/399-wobble-fix-a-piece-of-near-ground-is",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-399",
-      "files": [
-        "src/game/env_hand.c",
-        "src/game/render_ctx_check.c",
-        "tools/savestate_globals.py",
-        "tests/terrain/",
-        "tests/vcache/",
-        "docs/translation-log.md",
-        "docs/host-build.md"
-      ],
-      "started_at": "2026-12-27T04:52+0100",
-      "reported": false
-    },
-    {
       "issue": 400,
       "attempt": 1,
       "agent": "a2a92bd15a71edc4b",
@@ -1222,3 +1204,4 @@ continue.
 - 2026-12-27T06:47+0100 #399: 4x with the final build, 35 levels: 3,097 of 104,967 pictures with a hole, the rule closes 7.5 of 14.7 Mpx, 825 pictures whole; of the 7.1 Mpx left 3.6 are the original's own, 3.4 more in level 61 (#400). A build that drops nothing closes not one pixel more (14 levels at 1x). ThreadSanitizer: no report in the renderer, 3 in the control. linux32: --render-ctx-check 0; full ctest one failure of 237, savestate_globals, which wants the new array named: tools/savestate_globals.py added to its files. Left: Vita3K, terrain_gpu=1, 60 Hz, the sweep. Its gate also waits for the owner's answer about a refused removal of a 24 KB folder (asked 05:36).
 - 2026-12-27T08:59+0100 #399: finished at c70d6c2a, report and decision text read by main: ctest 229 passed, 8 skipped; the sweep 5 of 5; Vita3K 789 of 796 shots the same, the other 7 by the draw distance (the same with it held); window captures of level 61 show the hole gone; the distance shown changes in 0.7 % of the draws of 19 of 70 level-scales. Its gate has NOT run: the report has a refused command (a removal of the worker's own 24 KB folder, nothing ran), which only the owner can settle; asked since 05:36. #400: the same worker, part A (look only), worktree spyro-vita-issue-400 on #399's branch. #386's worktree and branch and #383's build/ removed.
 - 2026-12-27T09:09+0100 #399: the owner settled the refused removal in chat ("Yes, go ahead"): its gate starts now.
+- 2026-12-28T09:13+0000 #399 merged as D347 (gate: PASS at 017a7837 on 12-27 11:26, the refused removal settled by the owner). It stays open and blocked: its cost on a real Vita isn't measured. D344 and D345 have what the ten hand-over pictures showed. #401 filed (p1): grid_corner and sky_cut on by default, the owner's wish as the parent session passed it on; the owner's own word in this session is asked before its merge. #400 part A goes on.
