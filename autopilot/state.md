@@ -40,6 +40,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "src/platform/vita/main.c",
         "src/platform/pc/gpu_gl.c",
+        "src/platform/pc/main.c",
+        "src/platform/pc/pc.h",
         "src/platform/ps4/main.c",
         "src/platform/linux32/main.c",
         "src/platform/common/vcache.c",
@@ -1234,3 +1236,4 @@ continue.
 - 2026-12-27T09:09+0100 #399: the owner settled the refused removal in chat ("Yes, go ahead"): its gate starts now.
 - 2026-12-28T09:13+0000 #399 merged as D347 (gate: PASS at 017a7837 on 12-27 11:26, the refused removal settled by the owner). It stays open and blocked: its cost on a real Vita isn't measured. D344 and D345 have what the ten hand-over pictures showed. #401 filed (p1): grid_corner and sky_cut on by default, the owner's wish as the parent session passed it on; the owner's own word in this session is asked before its merge. #400 part A goes on.
 - 2026-12-28T09:41+0000 #400 part A read and decided by main: the last split's pieces take their corners' 3D places by name, also behind the eye (trial: level 61 at 1x 832,917 > 3,761 px missing, 0 opened; one picture of 21,107 worse, 888 px); the scale from the renderer (env_hand.c in the Files), a switch with default 0. #402 filed (p2): whole polygons with a corner in the wrong scale. The worker is on #401 now, then #400 part B.
+- 2026-12-28T09:42+0000 #401: src/platform/pc/main.c and pc.h added to its Files: the PC's config.txt doesn't know grid_corner and sky_cut yet, so a 0 line would do nothing there. The walk checks run with both rules off, as with handover (#394 has the rest).
