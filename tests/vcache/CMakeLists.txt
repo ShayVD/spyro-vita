@@ -204,10 +204,17 @@ target_compile_definitions(test_vcache_full PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_full PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_full PRIVATE -m32 -no-pie)
 add_test(NAME vcache_full COMMAND test_vcache_full)
+# #401: the same cases with grid_corner=0, but the rule's own
+add_test(NAME vcache_full_grid0 COMMAND test_vcache_full)
+set_tests_properties(vcache_full_grid0 PROPERTIES ENVIRONMENT VC_FULL_GRID0=1)
 foreach(m 27 28 31 32 43 44 45 46 47 48 49 50 51 52 58 59 60 61 62 63 64 65)
   add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
   set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT VC_FULL_MUTANT=${m})
   spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")
+endforeach()
+# 48's and 51's corner is the grid rule's with grid_corner=1: only without it is it theirs to place
+foreach(m 48 51)
+  set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT "VC_FULL_MUTANT=${m};VC_FULL_GRID0=1")
 endforeach()
 
 # #401: grid_corner and sky_cut are on without a line, and a 0 wins, set before the cache

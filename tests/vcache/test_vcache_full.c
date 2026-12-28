@@ -11,6 +11,7 @@
  * grid moved finds its own projection when another point has an entry on that pixel.
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
+ * VC_FULL_GRID0=1: the same with grid_corner=0, without the rule's own cases (#401).
  * VC_FULL_MUTANT=27|28|31|32|43-52|58-65 (vcache.c VH_MUTANT; the test must fail): 27 the
  * order read to the log's end only; 28 the overflow read for SkyDraw's polygons
  * only; 31 an entry whose projections all lie past the log's end keeps the place
@@ -490,7 +491,8 @@ static void behind_eye(int before, int off) {
  * can't: both draw it at one place, whichever comes first. two: another point was
  * moved onto its pixel as well (2: miss, which has no projection to name), so the key
  * names none: on the pixel in both. 3: another point's projection is on the pixel of
- * the centre's own, which the order doesn't take either: on the pixel in both */
+ * the centre's own, which the order doesn't take either: on the pixel in both. With
+ * grid_corner=1 the grid's order shows it: at its own point in both */
 static void edge_whole(int before, int miss, int second_first, int two) {
   static const int k_next[4] = {1, 2, 5, 4};
   const char *const what = two == 3 ? "one edge, its corner's own pixel with two points"
@@ -526,7 +528,7 @@ static void edge_whole(int before, int miss, int second_first, int two) {
     draw("EnvDraw", q[k ^ second_first], 4, a[k ^ second_first]);
   CHECK(a[0][2].dx == a[1][3].dx && a[0][2].dy == a[1][3].dy, "%s %d %d: torn, %.2f %.2f and %.2f %.2f", what, before, miss,
         a[0][2].dx, a[0][2].dy, a[1][3].dx, a[1][3].dy);
-  if (two)
+  if (two && !(two == 3 && g_vc_grid))
     on_pixel(what, before, &a[0][2]);
   else
     at(what, before, &a[0][2], q[0][2], g[4]);
@@ -899,7 +901,9 @@ int main(void) {
   unsetenv("VC_GRID_CORNER");
   unsetenv("VC_SKY_CUT");
   psx_vcache_enable(2);
-  CHECK(g_vc_grid == 1, "grid_corner is %d by default", g_vc_grid); /* (#401: every case but its own "off" runs with it) */
+  CHECK(g_vc_grid == 1, "grid_corner is %d by default", g_vc_grid); /* (#401) */
+  if (getenv("VC_FULL_GRID0")) /* every case but grid_corner's own, with grid_corner=0 */
+    psx_vcache_set_grid_corner(0);
   psx_vcache_pres_derive_at(&s_pres_hook);
   memset(&s_p, 0, sizeof s_p);
   s_p.r11 = s_p.r22 = s_p.r33 = 4096;
@@ -973,7 +977,8 @@ int main(void) {
       edge_whole(i & 1 ? LOG : 0, i & 2 ? 5 : 2, i >> 2 & 1, i >> 3);
     for (i = 0; i < 4; i++)
       named_back(i & 1 ? LOG + 40 : 0, i >> 1);
-    grid_corners();
+    if (g_vc_grid)
+      grid_corners();
   }
   printf("test_vcache_full: %s (%d checks, %d failed)\n", s_fail ? "FAILED" : "passed", s_checks, s_fail);
   return s_fail != 0;

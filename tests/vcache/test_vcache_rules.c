@@ -33,10 +33,10 @@ static int s_taken, s_none;
 void *__real_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size) {
   if (n == 1 && (size == sizeof(SkyCut) || size == sizeof(SkyCutList))) {
-    if (s_none && --s_none == 0) /* the N-th of them fails, and the rest */
-      s_none = 1;
-    if (s_none == 1)
+    if (s_none == 1) /* the N-th of them fails, and the rest */
       return NULL;
+    if (s_none)
+      s_none--;
     s_taken++;
   }
   return __real_calloc(n, size);
