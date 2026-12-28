@@ -25,7 +25,7 @@ ran() { # NAME CONFIG [VAR=VALUE...] [--key value...]
     case $1 in VC_*=*) vars="$vars $1"; shift ;; *) break ;; esac
   done
   # shellcheck disable=SC2086
-  env -u VC_GRID_CORNER -u VC_SKY_CUT ENC_PC_ROOT="$root" $vars "$app" --disc "$disc" --virtual 1 --frames 30 \
+  env -u VC_GRID_CORNER -u VC_SKY_CUT ENC_PC_ROOT="$root" SDL_AUDIO_DRIVER=dummy SDL_MAC_BACKGROUND_APP=1 $vars "$app" --disc "$disc" --virtual 1 --frames 30 \
     "$@" > "$root/out.txt" 2>&1
   code=$?
   log=$root/spyro.log
