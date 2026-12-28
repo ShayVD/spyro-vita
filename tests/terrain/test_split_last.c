@@ -426,6 +426,24 @@ static int near_answer(const u32 *r, const Pt *c, int i, const char *say) {
   return 1;
 }
 
+/* Other draws' part of the set (handover=4) before this one's: so many ranges, with so many entries in all */
+static struct {
+  u32 ranges, verts;
+} s_others;
+static void near_others(void) {
+  u32 i, first;
+  for (i = 0; i < s_others.ranges; i++) {
+    VcHand *const h = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp,
+                                        i ? 0 : s_others.verts, 0, 0, &first);
+    if (!h) {
+      fail("near: no room for the other draws", (int)i, "");
+      return;
+    }
+    g_nd.wp += VC_HAND_HEAD;
+    psx_vc_hand_end(h, g_nd.wp, 0);
+  }
+}
+
 /* n primitives on the game's list, then m of the small ones with a corner
  * behind the eye, as the 4x4 pass leaves them: linked in one slot, split.
  * room: every one of them is to be handed over; 0: from the first without on
@@ -436,6 +454,7 @@ static void near_run(int n, int m, u32 words, int room) {
   int i, k, q = n, lost = 0;
   char say[160];
   near_start(words);
+  near_others();
   for (i = 0; i < n + m; i++) {
     const u32 p = prim;
     int place;
@@ -723,7 +742,7 @@ static void near_cases(int n) {
   g_native_draw = 1;
   { /* the grid's points: small ones go through the GTE 16 times as large */
     static const s16 zxy[25][3] = {{100, 40, -30}, {-20, 200, 7}, {0, 255, -255}, {3000, -700, 900}, {-256, 1, 1},
-                                   {-257, 1, 1}, {255, 0, 0}, {256, 0, 0}, {5, 5, 300}, {1, 0, 0}};
+                                   {-257, 1, 1}, {255, 0, 0}, {256, 0, 0}, {5, 5, 300}, {1, 0, 0}, {90, -33, 12}};
     /* a turned camera: x, y, z of the row vectors */
     static const s16 r[9] = {2896, -1448, 2508, 0, 3547, 2048, -2896, -1448, 2508};
     float at[25][3];
@@ -736,7 +755,9 @@ static void near_cases(int n) {
     split_near_begin();
     split_near_grid(zxy, 25, at);
     for (i = 0; i < 25; i++) {
-      const double v[3] = {zxy[i][1], zxy[i][2], zxy[i][0]};
+      /* the asm adds x to y << 16: a negative x takes one from the y the GTE gets (a small one's 16 times as large) */
+      const int small = i < 3 || i == 4 || i == 6 || i > 8;
+      const double v[3] = {zxy[i][1], zxy[i][2] - (zxy[i][1] < 0 ? small ? 1 / 16.0 : 1 : 0), zxy[i][0]};
       for (k = 0; k < 3; k++)
         if (fabs(at[i][k] - (r[k * 3] * v[0] + r[k * 3 + 1] * v[1] + r[k * 3 + 2] * v[2]) / 4096) > 1e-3)
           fail("near: a grid point's place", (int)i, "");
@@ -807,6 +828,19 @@ static void near_cases(int n) {
   { /* no set at all: a pool that is full */
     near_prim(&s_q[0], 1, 1);
     near_run(0, 1, 1, 0);
+  }
+  for (k = 0; k < 4; k++) { /* beside handover=4: the set's last range, then none; its last 9 entries, then 8 */
+    static const struct {
+      u32 ranges, verts;
+      int room;
+    } t[4] = {{VC_HAND_RANGES - 1, 0, 1}, {VC_HAND_RANGES, 0, 0}, {1, VC_HAND_VERTS - 9, 1}, {1, VC_HAND_VERTS - 8, 0}};
+    psx_vcache_set_handover(4);
+    s_others.ranges = t[k].ranges, s_others.verts = t[k].verts;
+    near_prim(&s_q[0], 1, 1);
+    near_prim(&s_q[1], 0, 1);
+    near_run(0, t[k].room ? 1 : 2, POOL - 64, t[k].room);
+    s_others.ranges = s_others.verts = 0;
+    psx_vcache_set_handover(0);
   }
   printf("split last near: %u primitives of the list handed over, %u queued again, %u with a corner behind the eye, "
          "%u whole, %u dropped and %u looked up without room; %u corners, %u behind the eye, %u in its plane\n",

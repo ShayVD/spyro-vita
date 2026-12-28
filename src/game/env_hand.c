@@ -2729,7 +2729,7 @@ static u32 SplitLast(u32 fp, u32 ot) {
         psx_vc_hand_full(hand);
       }
     }
-    if (__builtin_expect(eye && !named && !SPLIT_MUTANT(10), 0)) { /* without room */
+    if (__builtin_expect(eye && !named && !(SPLIT_MUTANT(10) && hand), 0)) { /* without room */
       if (eye == 2 && !SPLIT_MUTANT(14))
         AT8(MIPS_KUSEG(graw) + 3) = 0; /* dropped, as the asm does */
       continue; /* whole, as the asm draws it */

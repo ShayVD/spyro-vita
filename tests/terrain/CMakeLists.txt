@@ -131,7 +131,7 @@ spyro_mutant_test(split_last_mutant5 "split last FAIL: limit: written past the e
 spyro_mutant_test(split_last_mutant6 "split last FAIL: behind the camera: a piece in view left out.*split last: FAILED")
 spyro_mutant_test(split_last_mutant7 "split last FAIL: near: a piece the asm doesn't queue is on the game's list.*split last: FAILED")
 spyro_mutant_test(split_last_mutant8 "split last FAIL: near: the renderer's own list written past its end.*split last: FAILED")
-spyro_mutant_test(split_last_mutant9 "split last FAIL: near: (handed over|split) after one without room.*split last: FAILED")
+spyro_mutant_test(split_last_mutant9 "split last FAIL: near: ((handed over|split) after one without room|a piece the asm drops isn.t dropped without room).*split last: FAILED")
 spyro_mutant_test(split_last_mutant10 "split last FAIL: near: .*split last: FAILED")
 spyro_mutant_test(split_last_mutant11 "split last FAIL: near: a grid point's place.*split last: FAILED")
 spyro_mutant_test(split_last_mutant12 "split last FAIL: near: a corner's (place|depth).*split last: FAILED")
