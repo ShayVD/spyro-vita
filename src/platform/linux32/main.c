@@ -955,6 +955,19 @@ int main(int argc, char **argv) {
     host_log("handover=%d: off for the native draw and walk checks", g_vc_handover);
     psx_vcache_set_handover(0);
   }
+  if (s_vcache) { /* #401 */
+    char rules[320];
+    if (g_nd_check || g_nd_pcheck || s_walk_check) {
+      /* both know a polygon by its address, and these checks' reference walks copies
+       * of the packets (#394): every corner the rules place would count as a difference */
+      host_log("grid_corner=%d, sky_cut=%d: off for the native draw and walk checks (#394)", g_vc_grid,
+               psx_vcache_sky_cut());
+      psx_vcache_set_grid_corner(0);
+      psx_vcache_set_sky_cut(0);
+    }
+    psx_vcache_rules_line(rules, sizeof rules);
+    host_log("%s", rules);
+  }
   nd_init(host_log);
   if (s_walk && psx_walk_init(PSX_WALK_LAZY, port_present_prim_ranges, NULL) != 0) {
     host_log("walk: no 16 MB-aligned memory for the copy");

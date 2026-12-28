@@ -176,7 +176,9 @@ int main(void) {
   g_psx_arena_base = (uintptr_t)s_mem;
   pool[0] = s_mem + 1000, pool[1] = s_mem + 9000;
   psx_vcache_enable(2);
-  CHECK(!g_sky_cut && !g_pres_sky_cut, "sky_cut is on by default");
+  CHECK(g_sky_cut && g_pres_sky_cut, "sky_cut is off by default"); /* (#401) */
+  psx_vcache_set_sky_cut(0);
+  CHECK(!g_sky_cut && !g_pres_sky_cut, "sky_cut=0 leaves it on");
   psx_vcache_double();
   psx_vcache_ot_done();
 

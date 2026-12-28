@@ -204,8 +204,36 @@ target_compile_definitions(test_vcache_full PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_full PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_full PRIVATE -m32 -no-pie)
 add_test(NAME vcache_full COMMAND test_vcache_full)
+# #401: the same cases with grid_corner=0, but the rule's own
+add_test(NAME vcache_full_grid0 COMMAND test_vcache_full)
+set_tests_properties(vcache_full_grid0 PROPERTIES ENVIRONMENT VC_FULL_GRID0=1)
 foreach(m 27 28 31 32 43 44 45 46 47 48 49 50 51 52 58 59 60 61 62 63 64 65)
   add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
   set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT VC_FULL_MUTANT=${m})
   spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")
+endforeach()
+# 48's and 51's corner is the grid rule's with grid_corner=1: only without it is it theirs to place
+foreach(m 48 51)
+  set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT "VC_FULL_MUTANT=${m};VC_FULL_GRID0=1")
+endforeach()
+
+# #401: grid_corner and sky_cut are on without a line, and a 0 wins, set before the cache
+# starts or after; the sky's lists take memory only where they are used, and without memory
+# sky_cut is off and says so. The mutants: 73 the start puts the defaults back over a value
+# set; 74 the lists' memory taken though nothing is recorded; 75 the start doesn't turn
+# sky_cut on; 76 the log's line says it is on without memory.
+add_executable(test_vcache_rules test_vcache_rules.c
+  "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
+  "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
+target_link_libraries(test_vcache_rules PRIVATE spyro_platform_common m pthread)
+target_include_directories(test_vcache_rules PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/game" "${CMAKE_SOURCE_DIR}/src/platform/common")
+target_compile_definitions(test_vcache_rules PRIVATE VH_TEST=1)
+target_compile_options(test_vcache_rules PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_vcache_rules PRIVATE -m32 -no-pie -Wl,--wrap=calloc)
+add_test(NAME vcache_rules COMMAND test_vcache_rules)
+foreach(m 73 74 75 76)
+  add_test(NAME vcache_rules_mutant${m} COMMAND test_vcache_rules)
+  set_tests_properties(vcache_rules_mutant${m} PROPERTIES ENVIRONMENT VC_RULES_MUTANT=${m})
+  spyro_mutant_test(vcache_rules_mutant${m} "test_vcache_rules: 10 cases, FAILED")
 endforeach()

@@ -1145,7 +1145,7 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_s
       const u32 s = high_sector[at] & 0xFF;
       if ((high_sector[at] & HIGH_SKIP) && !gpu->mesh->m.sec[s].hp_semi.count) {
         gpu->hp[gpu->nhp++] = (u8)s;
-        memset(P32_DEC(pf), 1, counts >> 16 & 0xFF); /* drawn whole: their neighbours' edges look here */
+        memset((void *)(uintptr_t)P32_DEC(pf), 1, counts >> 16 & 0xFF); /* drawn whole: their neighbours' edges look here */
         GPU_STAT(whole);
         continue;
       }

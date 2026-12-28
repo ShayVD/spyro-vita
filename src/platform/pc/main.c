@@ -23,6 +23,7 @@
 #include "psx_hooks.h"
 #include "psx_region.h"
 #include "psx_spu.h"
+#include "psx_vcache.h"
 #include "region_data.h"
 
 #include "gaps.h"
@@ -139,6 +140,10 @@ static int set_opt(const char *key, const char *v) {
     g_pc_opts.persp = n;
   else if (!strcmp(key, "subpixel"))
     g_pc_opts.subpixel = n;
+  else if (!strcmp(key, "grid_corner")) /* the Vita's (#386, #401), as the next */
+    psx_vcache_set_grid_corner(n);
+  else if (!strcmp(key, "sky_cut")) /* (#381, #401) */
+    psx_vcache_set_sky_cut(n);
   else if (!strcmp(key, "res")) {
     if (n < 0 || n > 8)
       return -1;
