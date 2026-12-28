@@ -4323,7 +4323,12 @@ static unsigned vdm_ring_kb(void) {
 
 /* terrain_gpu=1 draws beside the CPU's faces only when those have exact
  * places too, and its texels are never filtered (#357) */
-static void terrain_exact(void) { g_terrain_exact = s_subpixel && !s_filter; }
+static void terrain_exact(void) {
+  const int on = s_subpixel && !s_filter;
+  if (g_terrain_gpu == 1 && s_swaps && on != g_terrain_exact) /* (the menu's row, #404) */
+    vita_log("gpu: terrain_gpu=1: %s", on ? "on again" : "off, it needs subpixel=1 and tex_filter=0");
+  g_terrain_exact = on;
+}
 
 int gl_gpu_init(void) {
   SceKernelFreeMemorySizeInfo mem = {.size = sizeof mem};

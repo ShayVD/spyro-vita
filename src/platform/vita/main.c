@@ -1299,6 +1299,10 @@ int main(int argc, char **argv) {
       vita_log("cd: no worker thread for cd_native=1: the sector reads as before");
     }
   }
+  if (s_terrain_gpu && !(g_vita_gpu && (g_native_draw == 1 || g_native_draw == 2))) { /* #404 */
+    vita_log("terrain_gpu=%d: off, it needs gpu=1 and native_draw 1 or 2", s_terrain_gpu);
+    s_terrain_gpu = 0;
+  }
   if (s_terrain_gpu) /* before the shaders and the first list */
     vita_log("terrain_gpu=%d: %s (#355)", s_terrain_gpu,
              !psx_terrain_gpu(s_terrain_gpu) ? "not a mode: off"
@@ -1318,6 +1322,10 @@ int main(int argc, char **argv) {
   psx_vcache_set_fast_record(s_vc_fast_rec); /* #259 */
   psx_vcache_set_found_fast(s_found_fast);   /* #233 (D226), #274 */
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
+  if (s_handover && !(g_vita_gpu && g_native_draw == 1)) { /* #404 */
+    vita_log("handover=%d: off, it needs gpu=1 and native_draw=1", s_handover);
+    s_handover = 0;
+  }
   psx_vcache_set_handover(s_handover);        /* #375 */
   { /* #386, #381: read_config has set them, else vcache.c's default (#401) */
     char line[320];
