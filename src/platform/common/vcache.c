@@ -7678,7 +7678,16 @@ static __attribute__((noinline)) void poly_noted(int pres, GrVertex *vertex, sho
 static VcHand s_hands[VC_HAND_SETS], s_pres_hand;
 VcHandStats g_vc_hand_stats[2];
 int g_vc_handover, g_pres_vc_handover, g_vc_hand_pins = 1;
-void psx_vcache_set_handover(int mode) { g_vc_handover = g_pres_vc_handover = mode < 0 ? 0 : mode > 4 ? 4 : mode; }
+int g_vc_near_split, g_pres_vc_near_split; /* #400 */
+static int s_handed; /* either: the walk asks the sets */
+void psx_vcache_set_handover(int mode) {
+  g_vc_handover = g_pres_vc_handover = mode < 0 ? 0 : mode > 4 ? 4 : mode;
+  s_handed = g_vc_handover || g_vc_near_split;
+}
+void psx_vcache_set_near_split(int on) {
+  g_vc_near_split = g_pres_vc_near_split = on != 0;
+  s_handed = g_vc_handover || g_vc_near_split;
+}
 _Static_assert(VC_HAND_VERTS <= 1 << 14, "a name is 14 bits");
 #ifdef VH_TEST
 static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in only) */
@@ -7735,6 +7744,8 @@ static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t b
   from[1] = VC_HAND_AT(at);
   s->r[s->nr].lo = at;
   s->r[s->nr].hi = at + VC_HAND_HEAD * 4;
+  if (!VH_MUTANT(80))
+    s->r[s->nr].exact = 0;
   s->nr++;
   *first = s->n;
   s->n += nverts;
@@ -7833,6 +7844,8 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
     return 0; /* another renderer's */
   if (VH_MUTANT(18) && s->full)
     return 0;
+  if (!g_vc_handover && !hand_good(s, i))
+    return 0;
   if (!hand_good(s, i)) { /* a later list's words are there: another renderer's record, or theirs without its set */
     const int cur = pres || !s_rtab;
     const int cx = cx_find(cur ? s_rec[pres].tab : s_rtab, cur ? s_rec[pres].gen : s_rgen, xy[0]);
@@ -7854,6 +7867,14 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
     st->lost++;
     return 0;
   }
+  if (s->r[i].exact && !VH_MUTANT(79)) { /* #400 */
+    for (i = 0; i < 3; i++) {
+      const uint32_t r = VREF_POLY | VREF_PERSP | VREF_CLAMP;
+      memcpy(&vertex[i].tcx, &r, sizeof r);
+      c[i] = s->v[id[i]];
+    }
+    goto placed;
+  }
   for (i = 0; i < n; i++) {
     c[i] = s->v[id[n == 4 ? k_prim[i] : i]];
     if (c[i].w == 0 && !VH_MUTANT(9)) {
@@ -7866,6 +7887,7 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
     memcpy(&vertex[i].tcx, &r, sizeof r);
     c[i].w = !persp ? 1 : c[i].w < 0 ? -c[i].w : c[i].w;
   }
+placed:
   st->walked++;
   st->corners += (unsigned)n;
   if (side && async)
@@ -8068,7 +8090,7 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   if (__builtin_expect(g_sky_cut != NULL, 0) && (n == 3 || VH_MUTANT(72)) && g_psyxRtpHook &&
       poly_sky((GrVertex *)vertex_, xy, side))
     return;
-  if (__builtin_expect(g_vc_handover, 0) && g_psyxRtpHook && poly_handed((GrVertex *)vertex_, xy, n, side))
+  if (__builtin_expect(s_handed, 0) && g_psyxRtpHook && poly_handed((GrVertex *)vertex_, xy, n, side))
     return;
   poly_found(vertex_, xy, n, side);
   if (__builtin_expect(s_noted != 0, 0) && side && g_psyxRtpHook) {
@@ -8602,6 +8624,11 @@ void psx_vcache_enable(int mode) {
       psx_vcache_set_handover(atoi(o));
     if (getenv("VC_HANDOVER_PINS"))
       g_vc_hand_pins = atoi(getenv("VC_HANDOVER_PINS")) != 0;
+  }
+  { /* #400: VC_NEAR_SPLIT=0/1, near_split= (host builds) */
+    const char *const o = getenv("VC_NEAR_SPLIT");
+    if (o && *o)
+      psx_vcache_set_near_split(atoi(o));
   }
   { /* #386: VC_GRID_CORNER=0/1, grid_corner= (host builds) */
     const char *const o = getenv("VC_GRID_CORNER");
