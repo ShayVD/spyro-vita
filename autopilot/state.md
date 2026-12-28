@@ -19,11 +19,43 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "src/platform/common/vcache.c",
         "src/platform/common/psx_vcache.h",
+        "src/game/env_hand.c",
+        "src/platform/vita/main.c",
         "tests/vcache/",
+        "tests/terrain/",
+        "tools/savestate_globals.py",
         "docs/translation-log.md",
-        "docs/host-build.md"
+        "docs/host-build.md",
+        "docs/vita-testing.md"
       ],
       "started_at": "2026-12-27T09:01+0100",
+      "reported": false
+    },
+    {
+      "issue": 401,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "feat/401-wobble-fix-the-ground-rule-and-the",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-401",
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/pc/main.c",
+        "src/platform/pc/pc.h",
+        "src/platform/ps4/main.c",
+        "src/platform/linux32/main.c",
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/game/env_hand.c",
+        "tests/vcache/",
+        "tests/sky_cut/",
+        "tools/vcache_check.sh",
+        "tools/host_checks.sh",
+        "docs/host-build.md",
+        "docs/vita-testing.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-28T09:14+0000",
       "reported": false
     }
   ],
@@ -1205,3 +1237,14 @@ continue.
 - 2026-12-27T08:59+0100 #399: finished at c70d6c2a, report and decision text read by main: ctest 229 passed, 8 skipped; the sweep 5 of 5; Vita3K 789 of 796 shots the same, the other 7 by the draw distance (the same with it held); window captures of level 61 show the hole gone; the distance shown changes in 0.7 % of the draws of 19 of 70 level-scales. Its gate has NOT run: the report has a refused command (a removal of the worker's own 24 KB folder, nothing ran), which only the owner can settle; asked since 05:36. #400: the same worker, part A (look only), worktree spyro-vita-issue-400 on #399's branch. #386's worktree and branch and #383's build/ removed.
 - 2026-12-27T09:09+0100 #399: the owner settled the refused removal in chat ("Yes, go ahead"): its gate starts now.
 - 2026-12-28T09:13+0000 #399 merged as D347 (gate: PASS at 017a7837 on 12-27 11:26, the refused removal settled by the owner). It stays open and blocked: its cost on a real Vita isn't measured. D344 and D345 have what the ten hand-over pictures showed. #401 filed (p1): grid_corner and sky_cut on by default, the owner's wish as the parent session passed it on; the owner's own word in this session is asked before its merge. #400 part A goes on.
+- 2026-12-28T09:41+0000 #400 part A read and decided by main: the last split's pieces take their corners' 3D places by name, also behind the eye (trial: level 61 at 1x 832,917 > 3,761 px missing, 0 opened; one picture of 21,107 worse, 888 px); the scale from the renderer (env_hand.c in the Files), a switch with default 0. #402 filed (p2): whole polygons with a corner in the wrong scale. The worker is on #401 now, then #400 part B.
+- 2026-12-28T09:42+0000 #401: src/platform/pc/main.c and pc.h added to its Files: the PC's config.txt doesn't know grid_corner and sky_cut yet, so a 0 line would do nothing there. The walk checks run with both rules off, as with handover (#394 has the rest).
+- 2026-12-28T10:11+0000 #401: first commit 6680551c read by main (one place for both defaults, a 0 line wins, PC and PS4 read the lines); tools/host_checks.sh added to its Files. Its checks run. The Mac is at a load of 33, mostly other projects'.
+- 2026-12-28T12:24+0000 #401: its cover count is mended (a reading fault of its first version, only 12-4 and 51-4 ran with it, both again); #399's and #400's tables don't use it. The 4x tables hold the game's own pictures only, no in-between ones: said in D347 now. develop doesn't compile for the PS4 since e3f01de7 (#357), a cast missing in env_hand.c: goes along with #401 as its own commit.
+- 2026-12-28T12:26+0000 #401: the owner said yes in this session ("Yes, both on"): grid_corner and sky_cut on by default for everyone in develop once #401 passes its checks and its gate, before their speed is measured on a Vita. handover stays 0.
+- 2026-12-28T12:31+0000 #401: 72c64d2c mends the PS4 build (one cast; the Vita's objects the same byte for byte, the PS4 package builds). D345 says now what the terrain's vertex stage couldn't judge at 4x and 2x. The Linux builds wait in the Docker queue behind kh1's; Vita3K's routes run.
+- 2026-12-28T15:14+0000 AIM FOR A RELEASE (the owner's answer "Aim for release", passed on by the parent session on 12-28): #400 and #401 are the last fixes, no other is taken on unless it blocks the release. Then: a release candidate from develop, ONE request to the owner for the remaining Vita tests, the defaults (terrain_gpu, handover, #400's switch), the owner's own playthrough, then main, the release and the bounty claim, each only on the owner's own yes here. #402 is p3 now, after the release. No blocker known; #362 is to be looked at on a real Vita. docs/bounty-claim.md brought up to date (still a draft, nothing sent).
+- 2026-12-28T16:18+0000 #401: the walks of all 35 levels at 2x and 4x are done (missing ground closed 99,458 and 132,741 px, opened 0 and 9; the 9 can't be found in the picture); report and decision text read by main, good; two additions asked (ckchk.py's widened limits, h64.out's exit 2 = only the object comparison). LEFT: mutants 48/49/51, env_hand's linux32 object, the sweep: all wait for Docker behind kh1's job kh1-linux136, whose docker client runs without a container (kh1's session told, not touched). Disk was at 15 GB: 1,901 old screenshots in finished run folders written again with compressed data (same pixels, runs/vita/PNG-COMPRESSED.txt) and the largest old lists gzipped, about 2.8 GB; nothing deleted. The release's Vita session script drafted: runs/vita/release-1/session.sh (DRY=1 prints its 18 runs; rc.vpk and the routes for levels 61 and 52 missing). After #401's merge main adds grid_corner and sky_cut to docs/pc-build.md line 39.
+- 2026-12-28T16:19+0000 CORRECTION: kh1's job kh1-linux136 is NOT stuck. It runs in the second colima VM, kh1fast, which a plain docker ps doesn't show (DOCKER_HOST=unix://$HOME/.colima/kh1fast/docker.sock docker ps); kh1's session expects it to end between 16:30 and 16:35, and its next job (about 35 minutes) queues behind ours.
+- 2026-12-28T17:08+0000 #401 at b5030821 (two tests mended, mutants 48/49/51 caught, env_hand's objects compared): the sweep's five rows passed with the macOS build in 10 minutes (the mutant caught); on linux32 only the owner's row runs again, because the worker stopped its own five-row run after hours in the queue. Accepted for #401 (no level transition changes); the RELEASE CANDIDATE gets the full five-row sweep on linux32. tmp/docs-401.py puts dec-401.md's notes into D345 and D346 at the merge (tried on a copy). Prepared for the release: runs/vita/release-1/session.sh (23 runs, DRY=1 prints them) and read.py (same numbers as read-toasty.py on #359's logs), a draft of the release notes in build/release-next/release-notes.md.
+- 2026-12-28T17:09+0000 #401 handed back at b5030821 (report 401-1.md; the sweep's owner row on linux32 exit 0). Its gate starts now; the gate runs all 242 tests on the merged code, which the worker hadn't after its two test repairs. The same worker begins #400 part B with the step that doesn't need #401: does a GPU clip a negative depth.
