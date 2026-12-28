@@ -930,3 +930,48 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
 - **The work, in counts for a picture:** `grid_corner`: in the walks at 2x a picture has 4.3 moved corners on average. 18.4 of its ground quads have a corner on such a pixel, 17.1 of them ask the order, and as many are drawn at their own point (24.5 in level 60, the most). At 4x it is 4.3, 18.3 and 16.9 (at most 23.8 drawn so). `sky_cut`: a picture with a portal's sky keeps 133 polygons on the flight (to vb 6760) and 236 in Artisans, for 89 and 159 vertices worked out and 144 and 198 cuts. A picture without a portal keeps none. The tests that come before these, and the most in a picture, stand in D345 and D346. No speed claim: nothing is measured on a Vita.
 - **Checked:** unit tests of the defaults and of the 0 that wins, with four mutants; the full ctest on linux32, and the sweep (all five rows with the macOS build, the owner's row on linux32 too); `--render-ctx-check` with the wobble fix off and on (0 differences); `tools/vcache_check.sh` against develop and its mutant control; ThreadSanitizer (four runs, no report; the control without the wait reports 6). The PC's config lines: a 0, a 1, no line and an unknown key. In Vita3K, without any config line: level 12's wedge and Stone Hill's tilted horizon are gone, and with both 0 lines every window capture is develop's, byte for byte. The nine routes' shots are develop's as well, but they are drawn by the software renderer and so only show that the game is the same. Not run on a Vita.
 - **On the way:** the PS4 build and the linux64 host hadn't compiled since #357 (`env_hand.c` gave `memset` a 32-bit pointer as it is); a cast mends both. The Vita's and linux32's code for that file is the same with and without it.
+
+### D349. A wall beside the camera keeps its texture straight, behind `near_split` (#400, #393)
+
+- **When it matters:** only while `terrain_gpu` is off. With `terrain_gpu=1` the GPU draws the near ground from its own 3D vertices, and in Vita3K the wall is straight without this switch (level 61, vb 6912, 6936, 7936). `near_split` is the answer for `terrain_gpu=0`, and is 0 by default.
+- **The fault, with today's defaults:** near ground and walls are split a last time (`SplitLast`). The wobble fix then looks up each small piece's corners by their pixels, and close to the camera that goes wrong. In level 61 a wall's texture is smeared over most of the picture, and parts of the wall are missing: 830,664 pixels in a walk of a minute at 1x.
+- **Five causes.** The first four are mended by this switch, the fifth is not:
+  1. A small grid point is projected at 16 times its scale, so it has two depths. A split point could take one end's large depth with the other end's small one.
+  2. A corner behind the eye has no pixel. The GTE gives its limit pixel and depth 0, and the piece was drawn flat, with that corner there.
+  3. A split point is rounded to a whole pixel, and another point can lie on the same one.
+  4. The original drops some pieces that are in view. It counts a corner behind the eye as off every side of the screen, and takes the piece's winding from the limit pixels. The smeared triangles beside such a piece covered the gap by luck.
+  5. Whole polygons, not split, guess their corners' depths too. That is #402.
+- **#393 is causes 2 and 3,** so this covers it (43 at 4x vb 7607, 52 at 2x vb 8996).
+- **The rule:** the renderer hands these pieces to the walk with each corner's place in 3D, through the hand-over of #375 (D339). A grid point's place comes from the GTE's sums before its divide. A split point is the mean of its edge's two ends. A corner behind the eye keeps its depth below 0, and the GPU cuts the triangle at the eye.
+- **Two kinds of piece go along** that the original doesn't split: those with a corner behind the eye, and those of cause 4 that show their front in 3D. They have a list of the renderer's own (32 places), never the game's.
+- **Room, over the 35 levels at 1x and 4x** (counted with 0 and 1, at 16:9 with the interpolated picture):
+  - The game's last list is no fuller with 1: at most 8 pieces and 41 queued again, of 1,128 places. The renderer's own list holds at most 6 of 32.
+  - Handed-over corners: at most 261 of 8,192 a draw. With `handover=4` as well, 1x: a set holds at most 4,036 of 8,192 corners, 8 of 16 ranges and 24,166 of 262,130 pool words. No draw was without room.
+  - The game's primitive buffer: the fullest draw used 175,536 of 227,840 bytes, with 0 and with 1. The pieces taken back add at most 260 bytes to a draw, and can't add more than 1,664.
+- **Without room:** a piece that the original drops is dropped as before. It is only taken back while 0xB000 bytes stay free after it, and the draw distance's own bound doesn't count its bytes. A piece with a corner behind the eye stays whole, as the original draws it. Any other piece looks its corners up, as with 0. Nothing is written past an end; mutants 8, 17 and 18 show that the tests see it.
+- **A nearly full buffer on the game** (its end moved for the test, level 61 at 1x and 4x): with no room at all, every one of 16,518 draws takes the same bytes and the same order slots as with 0, so the renderers after it get the same memory.
+- **It needs `persp=1` and `subpixel=1`,** tested at the start in `vita/main.c`, with a line in the log. The WOBBLE FIX row sets both together.
+  - Without the depth (`persp=0 subpixel=1`) a corner behind the eye is drawn at its mirrored place: in the PC app a piece of wall covered 44 to 57% of the picture at vb 6936 to 7020. So a renderer whose `expand()` doesn't give the depth must not switch it on.
+  - Without `subpixel` a dotted seam shows under the wall.
+  - The PC and the PS4 have no key for it. `VC_NEAR_SPLIT=1` turns it on in the host builds and the PC app, for tests.
+- **What it closes:** ground missing 2 pixels or more from any edge, against the terrain's vertex stage, a walk of a minute in each level:
+
+  | | 1x | 2x | 4x (60 Hz) |
+  |---|---|---|---|
+  | levels, pictures | 35, 105,037 | 9, 26,387 | 35, 104,967 |
+  | missing with 0 | 7,428,555 | 5,948,357 | 7,021,821 |
+  | missing with 1 | 1,466,023 | 53,146 | 1,942,260 |
+  | opened by 1 | 0 | 0 | 0 |
+
+  At 1x most of it is in levels 45 (4,441,423 -> 72), 61 (830,664 -> 1,508), 24 (413,438 -> 4,515) and 25 (226,874 -> 1,333). In level 45 the original itself drops the water's nearest pieces (cause 4), and a strip of background shows along the bottom of the screen, with the wobble fix off too. What stays with 1 is there with 0 too.
+- **What gets worse:** thin lines, up to 4 pixels wide, can open beside a polygon that isn't handed over, and a wall's outline can move. 77 of 105,037 pictures at 1x and 87 of 104,967 at 4x lack 30 px or more than before, at most 993 and 490 px, none of it 2 px or more from an edge.
+  - In most of the largest ones the smeared triangle used to cover the line, and the picture with 1 is the better one (13 at 4x vb 7861, 14 and 25 at 1x).
+  - In a few it is the worse one: in level 53 at 4x (vb 7644 to 7659) a line of sky, a pixel wide, crosses the ground where 0 shows none. Level 50 at 4x (vb 7612) and level 62 at 1x (vb 8502) have a dark one. Accepted, as the switch is off by default.
+- **With 0 nothing changes:** the lists of 8 walks (1x, 2x, 4x) and 2 routes through a portal are develop's by hash, with handover 0 and 4, the game's picture and the in-between one. With the wobble fix off, 1 gives develop's draws too.
+- **The game doesn't notice it:** with 0 and 1 the trace (Spyro, the state, the random seed, the counters, every vblank) and the saves are the same on 4 walks and a portal route. In three save states only the primitive buffer differs, and in one the software renderer's picture.
+- **The work, in counts:** at 1x 6.0% of the draws hand something over: 23 corners and 20 triangles on average then, at most 261 and 258. Level 61 has the most, 23% of its draws. Its speed on a Vita is not measured.
+- **Checked:** on linux32 the full ctest (259 tests, with `split_last`'s mutants 1 to 18 and `vcache_hand`'s 77 to 80) and `--render-ctx-check`; the sweep's five rows with the macOS build, and the owner's row on linux32; ThreadSanitizer with handover 0 and 4, with a control that finds its races; the Vita and PS4 builds; in Vita3K the nine routes unchanged with 0, and level 61's wall straight with 1. Not on a Vita.
+- **What is left:**
+  - Whole polygons with a wrong depth (#402).
+  - 23 at 1x and 2x: 261,707 missing pixels in one standing scene, the same with 0 and 1. The game's own order draws a farther polygon over the ground there.
+  - Level 60 (881,653 pixels at 1x) and 51 (158,302): the same with 0 and 1, not looked into.

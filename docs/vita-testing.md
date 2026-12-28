@@ -548,6 +548,11 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
     `sky_cut=0` there turns one off, and the line then says `=0 (off`. `sky_cut` takes 0.35 MB, and
     none with 0 or with PSX WOBBLE on. Without that memory it says `no memory for its lists: off`.
     What they cost on a Vita isn't measured yet. An A/B run names both values itself.
+  - `vita near_split=1: ...`, once at the start (#400, D349; `near_split=` is 0 by default): the ground's
+    nearest pieces keep their corners in 3D. It needs `gpu=1`, `persp=1` and `subpixel=1`; without one of
+    them the line says it is off. It is for `terrain_gpu=0`: with `terrain_gpu=1` the GPU draws these
+    pieces itself. A mirrored piece of wall over the picture means that this GPU doesn't cut a corner
+    behind the camera as Vita3K's and the Mac's do.
   - `vcache grid corners:` and `vcache grid corners in-between:` (with `grid_corner=1`, D345): the
     ground's corners the game moved on the screen, the quads with one on such a pixel, those asked
     of the frame's order, and those drawn at their own point.
