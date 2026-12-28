@@ -19,9 +19,14 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       "files": [
         "src/platform/common/vcache.c",
         "src/platform/common/psx_vcache.h",
+        "src/game/env_hand.c",
+        "src/platform/vita/main.c",
         "tests/vcache/",
+        "tests/terrain/",
+        "tools/savestate_globals.py",
         "docs/translation-log.md",
-        "docs/host-build.md"
+        "docs/host-build.md",
+        "docs/vita-testing.md"
       ],
       "started_at": "2026-12-27T09:01+0100",
       "reported": false
@@ -1228,3 +1233,4 @@ continue.
 - 2026-12-27T08:59+0100 #399: finished at c70d6c2a, report and decision text read by main: ctest 229 passed, 8 skipped; the sweep 5 of 5; Vita3K 789 of 796 shots the same, the other 7 by the draw distance (the same with it held); window captures of level 61 show the hole gone; the distance shown changes in 0.7 % of the draws of 19 of 70 level-scales. Its gate has NOT run: the report has a refused command (a removal of the worker's own 24 KB folder, nothing ran), which only the owner can settle; asked since 05:36. #400: the same worker, part A (look only), worktree spyro-vita-issue-400 on #399's branch. #386's worktree and branch and #383's build/ removed.
 - 2026-12-27T09:09+0100 #399: the owner settled the refused removal in chat ("Yes, go ahead"): its gate starts now.
 - 2026-12-28T09:13+0000 #399 merged as D347 (gate: PASS at 017a7837 on 12-27 11:26, the refused removal settled by the owner). It stays open and blocked: its cost on a real Vita isn't measured. D344 and D345 have what the ten hand-over pictures showed. #401 filed (p1): grid_corner and sky_cut on by default, the owner's wish as the parent session passed it on; the owner's own word in this session is asked before its merge. #400 part A goes on.
+- 2026-12-28T09:41+0000 #400 part A read and decided by main: the last split's pieces take their corners' 3D places by name, also behind the eye (trial: level 61 at 1x 832,917 > 3,761 px missing, 0 opened; one picture of 21,107 worse, 888 px); the scale from the renderer (env_hand.c in the Files), a switch with default 0. #402 filed (p2): whole polygons with a corner in the wrong scale. The worker is on #401 now, then #400 part B.
