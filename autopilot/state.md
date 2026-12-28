@@ -32,7 +32,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "docs/host-build.md",
         "docs/terrain-gpu.md",
         "docs/moby-gpu.md",
-        "docs/translation-log.md"
+        "docs/translation-log.md",
+        "tests/walk/"
       ],
       "started_at": "2026-12-28T22:52+0000",
       "reported": false
@@ -1240,3 +1241,4 @@ continue.
 - 2026-12-28T22:36Z VITA PICTURES, all ten runs seen by main, build near3.vpk (9bd37a29): p12 no blue wedge (#386); p61, p614 no hole (#399); film1 to 3 the same by SHA-1, no piece of the sign on the snow (#362 is Vita3K's only); psh a level horizon (#381); wall0 smeared, wall1 (near_split=1) and wall2 (terrain_gpu=1) straight (#400), the GPU cuts corners behind the eye rightly. #400 and #393 closed. The speed runs go on (a1 was done at 22:05Z).
 - 2026-12-28T22:54Z OWNER typed (22:46Z) "you do 1 and put the build on my vita": 1 = set the defaults, build the release version, run all tests on it; then install it in place of their version and see that it starts. The Vita's first speed runs (Artisans, one each): terrain_gpu=1 with handover=4 game 10.42 -> 5.70 ms, walk 8.69 -> 3.70, GPU 6.89 -> 5.15. #404 filed (p1) and given to the worker: both on by default on the Vita, and the two checked together, which was never done over the 35 levels. Toasty decides (about 23:40Z).
 - 2026-12-28T22:52Z OWNER typed (about 22:49Z) "i want to play on my vita now, so put the new build on now, and stop any hw tests": session stopped by main (c2 cut off, kept as logs/hw-rel-c2-stopped; its files put back). NOT RUN: c2, b2, a2 and all of Toasty (ta tb tc td te tb2). INSTALLED on the owner's Vita, READBACK IDENTICAL: near3's eboot.bin 508708882c74 (develop f734608d's program: near_split in, terrain_gpu still 0 by default; runtime/install-develop-1228), config.txt unchanged (PAL disc, handover=4), saves there; the owner started it at once. NO Vita runs until the owner says it is free again: Toasty has to be asked for. #404 goes on on the Mac.
+- 2026-12-28T23:18Z OWNER typed "continue loop with testing on vita3k only for now": no real Vita runs. #404 step 1: 7 of 35 levels at 1x, no fault of the two together; an older fault in terrain_gpu=1 fixed on the branch (cdafb7c6: a list without GPU terrain goes out in its own order); tests/walk/ added to its Files; handover stays on with a texture filter (its own conditions are met). Toasty with both on ran to its end in Vita3K. A read-only review of the fix and the release texts runs.
