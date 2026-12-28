@@ -86,3 +86,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D346 #381: the sky behind a portal at its clipper own corners, behind sky_cut (2026-12-27T01:49:43Z)
 - D347 #399: near ground pieces that the wobble fix draws on the screen are kept (2026-12-28T09:12:39Z)
 - D348 #401: grid_corner and sky_cut on by default, before their Vita run (2026-12-28T17:22:36Z)
+- D349 #400: near_split, a wall beside the camera keeps its texture straight, 0 by default (2026-12-28T22:16:49Z)
