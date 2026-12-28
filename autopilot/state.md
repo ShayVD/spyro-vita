@@ -25,6 +25,29 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-27T09:01+0100",
       "reported": false
+    },
+    {
+      "issue": 401,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "feat/401-wobble-fix-the-ground-rule-and-the",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-401",
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/pc/gpu_gl.c",
+        "src/platform/ps4/main.c",
+        "src/platform/linux32/main.c",
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "tests/vcache/",
+        "tests/sky_cut/",
+        "tools/vcache_check.sh",
+        "docs/host-build.md",
+        "docs/vita-testing.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-28T09:14+0000",
+      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
