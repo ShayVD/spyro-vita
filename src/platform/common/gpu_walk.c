@@ -744,10 +744,12 @@ static Keys keys_begin(PsxGpuWalk *w, uintptr_t p) {
       __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
     return k;
   }
+#ifndef GPU_WALK_PLAIN_MUTANT /* tests/walk's mutant: such a list keyed, as before #404 */
   if (g_terrain_gpu == 1 && !t->gpu) { /* nothing in it is the GPU's: drawn as with 0 (#404) */
     s_terrain[w->own != 0].plain++;
     return k;
   }
+#endif
   if (t->gpu && w->keyed) /* a list of its own: what came before it goes out */
     psx_gpu_draw_splits_in(w);
   if (t->bad || w->keyed) {

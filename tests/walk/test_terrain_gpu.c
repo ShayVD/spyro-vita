@@ -13,6 +13,9 @@
  * slot. The picture must be the whole list's, except where two terrain faces
  * share a slot. TERRAIN_MUTANT draws that part a slot nearer.
  *
+ * A list with none of its terrain left out must go out as with mode 0 (#404,
+ * plain1; the mutant is gpu_walk.c's, GPU_WALK_PLAIN_MUTANT).
+ *
  * It stands in for the records' converter (triangles only), the renderers
  * and the game's memory. TERRAIN_MUTANT: the renderer's test is "less", so
  * what shares the terrain's depth is lost; both modes' keys must be such
@@ -226,7 +229,6 @@ static void *list1(void *mem, int claim, int slots, u32 packet) {
   objects((int)rnd(12), slots);
   for (n = (int)rnd(3); n > 0; n--)
     func_800168DC(prim(HUD, rnd(2) != 0));
-  psx_gpu_clear_splits();
   return func_80016784(SIZE);
 }
 
@@ -260,6 +262,7 @@ static void mode1(PsxGpuWalk *w, void *mem, int lists) {
     int x, y, t, n, nref;
     psx_terrain_gpu(3); /* the whole list, for reference */
     head = list1(mem, 0, slots, 0);
+    psx_gpu_clear_splits();
     psx_gpu_walk((u_long *)head, 0, NULL);
     nref = collect(w, 0, s_ref);
     psx_terrain_gpu(1);
@@ -267,6 +270,7 @@ static void mode1(PsxGpuWalk *w, void *mem, int lists) {
     head = list1(mem, 1, slots, packet);
     if (head == PSX_OT_TERMINATOR)
       continue;
+    psx_gpu_clear_splits();
     psx_gpu_walk((u_long *)head, 0, NULL);
     if (i % 8 == 0) /* again, over itself: the first goes out before */
       psx_gpu_walk((u_long *)head, 0, NULL);
@@ -324,6 +328,96 @@ static void mode1(PsxGpuWalk *w, void *mem, int lists) {
   }
   printf("terrain_gpu 1: %d lists with the GPU's terrain, %d packets left to it; %d pixels where two terrain faces "
          "share a slot, %d wrong\n", markers, s_claimed, s_ties1, s_bad - bad);
+}
+
+/* A list with none of its terrain the GPU's, in mode 1 (#404: the wobble fix
+ * off, a load, the title, a cutscene): its triangles and splits must be mode
+ * 0's byte for byte, on its own, after a list with the GPU's terrain (its
+ * keys: over it) and before one (under it), in the game's walk and in one of
+ * its own (the presenter's). A renderer draws what isn't keyed as terrain in
+ * the list's own order, so that is mode 0's picture. */
+static GrVertex s_ovb[2048];
+static PsxGpuSplit s_osplits[1024];
+static PsxGpuWalk s_own = {.splits = s_osplits, .vb = s_ovb, .own = 1};
+
+static void walk_one(PsxGpuWalk *w, void *head) {
+  const int i = g_psx_walk_nd >> ND_WALK_SLOTS;
+  if (w->own && i) /* the presenter's table (its order_table.c fills it) */
+    *g_pres_ot_slots = *g_ot_slots[i - 1];
+  w->nd = i ? 1 | 3 << ND_WALK_SLOTS : 0;
+  psx_gpu_walk_in(w, (u_long *)head, 0, NULL);
+}
+
+/* what a renderer reads of a triangle: its vertices and its split's state */
+typedef struct {
+  GrVertex v[3];
+  int state[4]; /* blend mode, texture format, texture, primitive on its own */
+} Out;
+
+static int outs(const PsxGpuWalk *w, int first, Out *o) {
+  int t, i, sp[8];
+  for (t = first; t < w->nv / 3; t++, o++) {
+    for (i = w->ns; i > 1 && w->splits[i].startVertex > t * 3; i--)
+      ;
+    psx_gpu_split_get_in(w, i, sp);
+    memcpy(o->v, &w->vb[t * 3], sizeof o->v), memcpy(o->state, sp, sizeof o->state);
+  }
+  return w->nv / 3 - first;
+}
+
+static void plain1(void *mem, int lists) {
+  static const char *const name[3] = {"alone", "after a keyed list", "before a keyed list"};
+  static Out ref[FACES], got[FACES];
+  int i, own, step, n[3] = {0, 0, 0};
+  const int bad = s_bad;
+  s_own.env = psx_gpu_game_walk()->env, s_own.disp = psx_gpu_game_walk()->disp;
+  for (i = 0; i < lists; i++)
+    for (own = 0; own < 2; own++) {
+      PsxGpuWalk *const w = own ? &s_own : psx_gpu_game_walk();
+      const int slots = i % 5 == 0 ? SIZE : 1 + (int)rnd(12);
+      const unsigned plain = s_seed, keyed = rnd(1u << 24);
+      int nt, ns, first, k, ok;
+      psx_terrain_gpu(0);
+      s_seed = plain;
+      psx_gpu_clear_splits_in(w), walk_one(w, list1(mem, 0, slots, 0));
+      nt = outs(w, 0, ref), ns = w->ns;
+      psx_terrain_gpu(1);
+      for (step = 0; step < 3; step++) {
+        unsigned most = 0;
+        psx_gpu_clear_splits_in(w);
+        if (step == 1) {
+          s_seed = keyed, walk_one(w, list1(mem, 1, slots, 7));
+          for (k = 0; k < w->nv; k++)
+            most = PSX_KEY_OF(&w->vb[k]) > most ? PSX_KEY_OF(&w->vb[k]) : most;
+        }
+        first = w->nv / 3, ok = w->keyed == (step == 1);
+        s_seed = plain, walk_one(w, list1(mem, 0, slots, 0));
+        ok = ok && w->keyed == (step == 1) && w->nv / 3 == first + nt && (step == 1 || w->ns == ns);
+        if (ok && step == 2) {
+          s_seed = keyed, walk_one(w, list1(mem, 1, slots, 7));
+          ok = w->keyed && w->nv / 3 > nt && w->vb[nt * 3].g == 0 && PSX_KEY_TERRAIN(&w->vb[nt * 3]);
+        }
+        if (ok)
+          outs(w, first, got);
+        for (k = 0; k < nt * 3 && ok; k++) {
+          GrVertex *const g = &got[k / 3].v[k % 3], *const r = &ref[k / 3].v[k % 3];
+          const unsigned key = PSX_KEY_OF(g);
+          if (step == 0) { /* every byte */
+            ok = !memcmp(g, r, sizeof *g);
+          } else { /* over the first list, under the second; but for the key the same */
+            GrVertex a = *g, b = *r;
+            a.dither = b.dither = 0, a.a = b.a = 0;
+            ok = !memcmp(&a, &b, sizeof a) && (key & 1) && (step == 1 ? key >= most : key == 3);
+          }
+          ok = ok && !memcmp(got[k / 3].state, ref[k / 3].state, sizeof ref->state);
+        }
+        n[step]++;
+        if (!ok && s_bad++ < 4)
+          printf("terrain_gpu 1: a list without the GPU's terrain, walk %d, %s: not mode 0's\n", own, name[step]);
+      }
+    }
+  printf("terrain_gpu 1: %d, %d and %d lists without the GPU's terrain against mode 0, alone, after and before a keyed "
+         "one: %d wrong (#404)\n", n[0], n[1], n[2], s_bad - bad);
 }
 
 int main(int argc, char **argv) {
@@ -409,6 +503,7 @@ int main(int argc, char **argv) {
            mode, st.lists, st.terrain, st.semi, st.other, s_differ);
   }
   mode1(w, mem, lists);
+  plain1(mem, lists);
   printf("terrain_gpu: %d pixels, %d wrong (#355): %s\n", s_pixels, s_bad, s_bad ? "FAILED" : "ok");
   return s_bad != 0;
 }
