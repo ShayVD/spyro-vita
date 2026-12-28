@@ -955,6 +955,10 @@ int main(int argc, char **argv) {
     host_log("handover=%d: off for the native draw and walk checks", g_vc_handover);
     psx_vcache_set_handover(0);
   }
+  if (g_vc_near_split && (g_nd_check || g_nd_pcheck || s_walk_check)) {
+    host_log("near_split=1: off for the native draw and walk checks"); /* #400: as handover */
+    psx_vcache_set_near_split(0);
+  }
   if (s_vcache) { /* #401 */
     char rules[320];
     if (g_nd_check || g_nd_pcheck || s_walk_check) {

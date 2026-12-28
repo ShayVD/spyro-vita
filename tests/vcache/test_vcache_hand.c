@@ -9,7 +9,9 @@
  *
  * #387: the log's line, how full a set got and what refused.
  *
- * VC_HAND_MUTANT=7..26, 33..41 (tests/vcache/CMakeLists.txt; the test must fail). */
+ * #400: the corners the ground's last list hands over, also behind the eye.
+ *
+ * VC_HAND_MUTANT=7..26, 33..41, 77..81 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -916,6 +918,78 @@ int main(void) {
     const uint32_t walked = st->walked;
     walk(&o, 3, a);
     CHECK(st->walked == walked, "answered with handover=0");
+  }
+  { /* #400: near_split=1 alone: the ground's draw answers with the depth as it is, below 0 behind the
+     * eye and never 0; another draw of the pool, in its place after it, as before */
+    static const float p[4][3] = {{100, 50, 700}, {-300, 20, -40.5f}, {60, 90, 0}, {5, -7, 1.25f}};
+    static const uint32_t key[4] = {304 | 144u << 16, 0xFC00u | 0x3FFu << 16, 0x3FFu | 0x3FFu << 16, 100 | 0xFFF0u << 16};
+    static const int c[2][3] = {{0, 1, 2}, {3, 1, 0}};
+    int on, r;
+    psx_vcache_set_near_split(1);
+    for (on = 0; on < 2; on++) { /* and beside handover=4 */
+      uint32_t *wp = s_pool[0], first, walked;
+      VcHand *s;
+      Rec o;
+      psx_vcache_set_handover(on * 4);
+      psx_vcache_ot_done();
+      memset(s_pool[0], 0, 64 * 4);
+      s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], wp, 0, 0, 0, &first);
+      CHECK(s != NULL, "near: no set");
+      if (!s)
+        break;
+      wp += VC_HAND_HEAD;
+      psx_vc_hand_proj(s, OFX << 16, OFY << 16, H);
+      psx_vc_hand_exact(s);
+      CHECK(psx_vc_hand_model(s, wp, 4, 0, 26, &first), "near: no room");
+      for (i = 0; i < 4; i++)
+        psx_vc_hand_eye(s, first + (uint32_t)i, p[i], key[i]);
+      o.rec = wp + VC_HAND_NAMES;
+      for (r = 0; r < 2; r++, wp += 13) {
+        psx_vc_hand_name(s, wp, first + (uint32_t)c[r][0], first + (uint32_t)c[r][1], first + (uint32_t)c[r][2], 0);
+        wp[2] = 0xFFFFFFFFu, wp[3] = 6;
+        for (i = 0; i < 3; i++)
+          wp[4 + 3 * i] = 0x808080, wp[5 + 3 * i] = key[c[r][i]], wp[6 + 3 * i] = 0x1234;
+      }
+      psx_vc_hand_end(s, wp, 0);
+      walked = st->walked;
+      for (r = 0; r < 2; r++, o.rec += 13) {
+        for (i = 0; i < 3; i++)
+          o.xy[i] = (short *)&o.rec[3 + 3 * i];
+        walk(&o, 3, a);
+        for (i = 0; i < 3; i++) {
+          const float *const q = p[c[r][i]];
+          const double w = q[2] == 0 ? 1e-3 : q[2];
+          CHECK(a[i].ref == (VREF_POLY | VREF_PERSP | VREF_CLAMP), "near: corner %d ref %08x", i, a[i].ref);
+          CHECK(fabs(a[i].w - w) < 1e-5, "near: corner %d depth %g, want %g", i, a[i].w, w);
+          CHECK(fabs((a[i].x - OFX) * a[i].w / H - q[0]) < 0.01 && fabs((a[i].y - OFY) * a[i].w / H - q[1]) < 0.01,
+                "near: corner %d at %g %g, depth %g", i, a[i].x, a[i].y, a[i].w);
+        }
+      }
+      CHECK(st->walked == walked + 2, "near: %u answered", st->walked - walked);
+      o.rec -= 13;
+      { /* a later list in the pool: nothing is answered from the old set */
+        const uint32_t keep = s_pool[0][1];
+        s_pool[0][1] = 0;
+        walk(&o, 3, a);
+        CHECK(st->walked == walked + 2 && !(a[0].ref & VREF_CLAMP), "near: a later list's record drawn from the old set");
+        s_pool[0][1] = keep;
+      }
+    }
+    psx_vcache_ot_done();
+    memset(s_pool[0], 0, 64 * 4);
+    { /* Spyro's draw where the ground's was */
+      const Rec o = emit(&t[6], 0, s_pool[0]);
+      walk(&o, 3, a);
+      want("Spyro's after the ground's", &t[6], a);
+    }
+    psx_vcache_set_handover(0);
+    psx_vcache_set_near_split(0);
+    {
+      const Rec o = emit(&t[0], 0, s_pool[0]);
+      const uint32_t walked = st->walked;
+      walk(&o, 3, a);
+      CHECK(st->walked == walked, "answered with near_split=0");
+    }
   }
   printf("test_vcache_hand: %s (%d)\n", s_fail ? "FAILED" : "ok", s_fail);
   return s_fail != 0;

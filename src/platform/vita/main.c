@@ -339,6 +339,13 @@
  *                       corners its clipper worked out (#381, #401; not in
  *                       the options menu; 0.35 MB, none with 0). A vcache
  *                       sky cut line with 1
+ *       near_split=1    with persp=1 and subpixel=1, the ground's nearest pieces (the
+ *                       renderer's last list) go to the walk with their
+ *                       corners in 3D, also those behind the camera, where
+ *                       the GPU cuts them: a wall beside the camera keeps
+ *                       its texture straight, and no hole opens in it
+ *                       (#400; not in the options menu); default 0. Off with
+ *                       persp=0 or subpixel=0. A vcache handover line with 1
  *       handover_pins=0 with handover=1 to 4, the triangles dropped without
  *                       area pin no corner and aren't looked at (cracks;
  *                       it measures what that costs, #376); default 1
@@ -519,6 +526,7 @@ static int s_vc_fast_rec = 7;   /* vc_fast_rec= (#259, D281): psx_vcache_set_fas
 static int s_found_fast = 2;    /* found_fast= (#274): psx_vcache_set_found_fast (D226) */
 static int s_vc_helper = 0;     /* vc_helper= (#272, D270): psx_vcache_set_helper */
 static int s_handover = 0;      /* handover= (#375): psx_vcache_set_handover */
+static int s_near_split = 0;    /* near_split= (#400): psx_vcache_set_near_split */
 int vita_vchelp_init(void);     /* pres_thread.c (#272) */
 void nd_init(void (*log)(const char *fmt, ...));
 
@@ -817,6 +825,8 @@ static void read_config(void) {
       const int m = atoi(v);
       s_handover = m < 0 ? 0 : m > 4 ? 4 : m;
     }
+    else if (!strcmp(line, "near_split")) /* #400 */
+      s_near_split = atoi(v) != 0;
     else if (!strcmp(line, "grid_corner")) /* #386 */
       psx_vcache_set_grid_corner(atoi(v));
     else if (!strcmp(line, "sky_cut")) /* #381 */
@@ -1314,6 +1324,16 @@ int main(int argc, char **argv) {
     psx_vcache_rules_line(line, sizeof line);
     vita_log("%s", line);
   }
+  if (s_near_split && !(g_vita_gpu && g_vita_opts.persp && g_vita_opts.subpixel)) {
+    /* #400: a corner behind the eye needs its depth (psx_vcache.h). The menu's
+     * WOBBLE FIX row turns persp and subpixel on or off together, so one
+     * without the other is only ever a line in config.txt, read by now. */
+    vita_log("near_split=1: off, it needs gpu=1, persp=1 and subpixel=1 (#400)");
+    s_near_split = 0;
+  }
+  psx_vcache_set_near_split(s_near_split);
+  if (s_near_split)
+    vita_log("near_split=1: the ground's nearest pieces go to the walk with their corners in 3D (#400)");
   if (s_handover)
     vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376, #329, #380)%s", s_handover,
              s_handover > 3   ? ", the mobys', the lit mobys', the shadows', the glows' and the dragon ring's"

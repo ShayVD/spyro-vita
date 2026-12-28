@@ -471,6 +471,7 @@ typedef struct VcHand {
   float ox, oy, h; /* its projection (psx_vc_hand_proj) */
   struct {
     uint32_t lo, hi; /* a draw's words in the pool, as byte offsets */
+    uint32_t exact;  /* #400: its entries' w is the depth as it is, below 0 behind the eye */
   } r[VC_HAND_RANGES];
   /* a place, as g_vcache_side's. w: 0 no projection (the eye's plane or
    * behind it: drawn at its key), negative the GTE clamped it (the depth is
@@ -498,6 +499,16 @@ extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular
                                   shadows', the glows' and the dragon ring's too, 4 the lit mobys' too) */
 extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int mode); /* before the cache records */
+/* #400: near_split= (default 0): the ground's nearest pieces, those the renderer's
+ * last list splits (env_hand.c SplitLast), hand their corners over too, each at its
+ * place in 3D, also behind the eye, where the GPU cuts the triangle. A GPU can only
+ * do that with the vertex's depth as its w: a renderer that doesn't give it (its
+ * expand() with persp=0, subpixel=1) draws such a corner at its mirrored place, a
+ * wall over half the picture. Without subpixel (persp=1, subpixel=0) the polygons
+ * beside these lie on their pixels, and a dotted seam shows. So a platform turns
+ * this on only with persp=1 and subpixel=1 */
+extern int g_vc_near_split, g_pres_vc_near_split;
+void psx_vcache_set_near_split(int on); /* before the cache records */
 extern int g_vc_hand_pins; /* 1; 0 only to measure what the pins cost: none looked at (cracks) */
 
 /* A draw's begin, while the cache records: nverts entries (its vertices,
@@ -612,6 +623,22 @@ static inline uint32_t psx_vc_hand_cut(VcHand *s, const float *a, const float *b
   psx_vc_hand_place(s, &s->v[at], a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f,
                     key, 1);
   return at;
+}
+
+/* #400: this draw's entries are psx_vc_hand_eye's */
+static inline void psx_vc_hand_exact(VcHand *s) { s->r[s->nr - 1].exact = 1; }
+/* The camera-space point p drawn under pixel key, before the eye or behind it:
+ * its place there is the mirrored one, its depth below 0, and place times
+ * depth is what the GPU cuts the triangle with. (In the eye's plane it has no
+ * place: a thousandth in front of it or behind.) */
+static inline void psx_vc_hand_eye(VcHand *s, uint32_t at, const float *p, uint32_t key) {
+  VCacheVert *const o = &s->v[at];
+  float w = VC_HAND_MUTANT(77) && p[2] < 0 ? -p[2] : p[2];
+  if (w < 1e-3f && w > -1e-3f && !VC_HAND_MUTANT(78))
+    w = w < 0 ? -1e-3f : 1e-3f;
+  o->dx = s->ox + p[0] * (s->h / w) - (float)(int16_t)key - 0.5f;
+  o->dy = s->oy + p[1] * (s->h / w) - (float)(int16_t)(key >> 16) - 0.5f;
+  o->w = w;
 }
 
 /* #382: a model can have the same vertex twice: a face dropped with no area

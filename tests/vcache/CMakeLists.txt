@@ -136,7 +136,11 @@ spyro_mutant_test(vcache_seam_mutant6 "test_vcache_seam: FAILED")
 # #387's log line: 37 a refusal for lack of entries counted as one for lack of
 # pool words; 38 one for lack of ranges as one for lack of entries; 39 one for
 # lack of pool words as one for lack of entries; 40 the most of a window kept in
-# the next; 41 the entries of a model dropped whole left out of the most.
+# the next; 41 the entries of a model dropped whole left out of the most;
+# #400's corners of the ground: 77 one behind the eye given a depth in front of
+# it; 78 one in the eye's plane left with no depth; 79 the depth's sign read as
+# the other draws', a clamped place; 80 the next draw in the ground's range
+# answered as the ground's.
 add_executable(test_vcache_hand test_vcache_hand.c
   "${CMAKE_SOURCE_DIR}/src/platform/common/vcache.c"
   "${CMAKE_SOURCE_DIR}/src/game/gte_regs.c" "${CMAKE_SOURCE_DIR}/src/game/gte_ops.c")
@@ -147,7 +151,7 @@ target_compile_definitions(test_vcache_hand PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_hand PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_hand PRIVATE -m32 -no-pie)
 add_test(NAME vcache_hand COMMAND test_vcache_hand)
-foreach(m 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 33 34 35 36 37 38 39 40 41)
+foreach(m 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 33 34 35 36 37 38 39 40 41 77 78 79 80)
   add_test(NAME vcache_hand_mutant${m} COMMAND test_vcache_hand)
   set_tests_properties(vcache_hand_mutant${m} PROPERTIES ENVIRONMENT VC_HAND_MUTANT=${m})
   spyro_mutant_test(vcache_hand_mutant${m} "test_vcache_hand: FAILED")

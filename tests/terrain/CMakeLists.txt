@@ -112,8 +112,15 @@ add_test(NAME split_last COMMAND test_split_last)
 # 1 the asm's rule with the wobble fix too, 2 no split point off a side, 3 off
 # a side when either end is, 4 a queued piece's sides from its pixels again, 5
 # the kept sides written past the end, 6 an end behind the camera (or as close)
-# off every side
-foreach(m 1 2 3 4 5 6)
+# off every side. near_split=1 (#400): 7 a piece the asm doesn't queue on the
+# game's list, 8 the renderer's own list without its bound, 9 one handed over
+# after one without room, 10 split without room, 11 a point of the GTE's scale
+# of 16 taken as it is, 12 a split point at an end, 13 the slot's chain cut, 14
+# a piece the asm drops drawn whole without room, 15 a point behind the eye off
+# every side of the screen, 16 a piece's winding by its pixels, 17 one taken back
+# without room in the primitive buffer, 18 its bytes counted by the draw
+# distance's bound
+foreach(m RANGE 1 18)
   add_test(NAME split_last_mutant${m} COMMAND test_split_last -n 6000 -m ${m})
 endforeach()
 spyro_mutant_test(split_last_mutant1 "split last FAIL: one end off.*split last: FAILED")
@@ -122,3 +129,15 @@ spyro_mutant_test(split_last_mutant3 "split last FAIL: ends off different sides.
 spyro_mutant_test(split_last_mutant4 "split last FAIL: queued again: a piece in view left out.*split last: FAILED")
 spyro_mutant_test(split_last_mutant5 "split last FAIL: limit: written past the end.*split last: FAILED")
 spyro_mutant_test(split_last_mutant6 "split last FAIL: behind the camera: a piece in view left out.*split last: FAILED")
+spyro_mutant_test(split_last_mutant7 "split last FAIL: near: a piece the asm doesn't queue is on the game's list.*split last: FAILED")
+spyro_mutant_test(split_last_mutant8 "split last FAIL: near: the renderer's own list written past its end.*split last: FAILED")
+spyro_mutant_test(split_last_mutant9 "split last FAIL: near: (handed over|split) after one without room.*split last: FAILED")
+spyro_mutant_test(split_last_mutant10 "split last FAIL: near: .*split last: FAILED")
+spyro_mutant_test(split_last_mutant11 "split last FAIL: near: a grid point's place.*split last: FAILED")
+spyro_mutant_test(split_last_mutant12 "split last FAIL: near: a corner's (place|depth).*split last: FAILED")
+spyro_mutant_test(split_last_mutant13 "split last FAIL: near: the slot's chain broken.*split last: FAILED")
+spyro_mutant_test(split_last_mutant14 "split last FAIL: near: a piece the asm drops isn't dropped without room.*split last: FAILED")
+spyro_mutant_test(split_last_mutant15 "split last FAIL: near: a piece in view not seen.*split last: FAILED")
+spyro_mutant_test(split_last_mutant17 "split last FAIL: near: a piece taken back with the primitive buffer nearly full.*split last: FAILED")
+spyro_mutant_test(split_last_mutant18 "split last FAIL: near: the pieces taken back make.*split last: FAILED")
+spyro_mutant_test(split_last_mutant16 "split last FAIL: near: a piece (in view not seen|seen from behind).*split last: FAILED")
