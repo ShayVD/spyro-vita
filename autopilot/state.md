@@ -9,7 +9,35 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [],
+  "workers": [
+    {
+      "issue": 404,
+      "attempt": 1,
+      "agent": "a2a92bd15a71edc4b",
+      "branch": "feat/404-terrain-gpu-1-and-handover-4-on-by",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-404",
+      "files": [
+        "src/platform/vita/main.c",
+        "src/platform/vita/gpu_gl.c",
+        "src/platform/vita/terrain_gl.c",
+        "src/platform/linux32/main.c",
+        "src/platform/common/vcache.c",
+        "src/platform/common/psx_vcache.h",
+        "src/platform/common/gpu_walk.c",
+        "src/game/env_hand.c",
+        "tests/sweep/",
+        "tests/terrain/",
+        "tests/vcache/",
+        "docs/vita-testing.md",
+        "docs/host-build.md",
+        "docs/terrain-gpu.md",
+        "docs/moby-gpu.md",
+        "docs/translation-log.md"
+      ],
+      "started_at": "2026-12-28T22:52+0000",
+      "reported": false
+    }
+  ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -1210,3 +1238,4 @@ continue.
 - 2026-12-28T22:08Z #403 merged (gate PASS, 22:04:57; no decision number): the Windows version compiles again; the Linux x86-64 build is good too (second try; the "illegal instruction" was the emulation). #400 handed back at 9bd37a29 (259 tests, 35 levels at 1x and 4x, 0 pixels opened), its gate is next. VITA SESSION since 22:01Z on the owner's typed "vita is free for testing now" (runs/vita/release-1/session.sh, 192.168.1.11): p12 and p61 with near3.vpk (9bd37a29) launched but never wrote a log, no crash dump; a434a032 (a1) runs. Being looked at: a build that does not start on a real Vita blocks the release.
 - 2026-12-28T22:18Z #400 merged as D349 (gate PASS): near_split, 0 by default. #393 goes with it. Both stay open until the Vita's own wall pictures (hw-rel-wall0 to 2, this session) are looked at. VITA SESSION: p12 seen (no blue wedge on the real GPU, #386), p61 and p614 done; the first two starts at 22:02Z never wrote a log, the same build started at 22:08Z (cause not known).
 - 2026-12-28T22:36Z VITA PICTURES, all ten runs seen by main, build near3.vpk (9bd37a29): p12 no blue wedge (#386); p61, p614 no hole (#399); film1 to 3 the same by SHA-1, no piece of the sign on the snow (#362 is Vita3K's only); psh a level horizon (#381); wall0 smeared, wall1 (near_split=1) and wall2 (terrain_gpu=1) straight (#400), the GPU cuts corners behind the eye rightly. #400 and #393 closed. The speed runs go on (a1 was done at 22:05Z).
+- 2026-12-28T22:54Z OWNER typed (22:46Z) "you do 1 and put the build on my vita": 1 = set the defaults, build the release version, run all tests on it; then install it in place of their version and see that it starts. The Vita's first speed runs (Artisans, one each): terrain_gpu=1 with handover=4 game 10.42 -> 5.70 ms, walk 8.69 -> 3.70, GPU 6.89 -> 5.15. #404 filed (p1) and given to the worker: both on by default on the Vita, and the two checked together, which was never done over the 35 levels. Toasty decides (about 23:40Z).
