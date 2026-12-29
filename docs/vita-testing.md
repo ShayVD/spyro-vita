@@ -557,7 +557,8 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
       only). `by a late frame shown`, `by one shown while idle` and `by another present` cost the
       depth, so they are 0 too; `by a VRAM upload` keeps it since #404. `N vblanks kept back until
       such a list's end` counts the vblanks at which a picture would have been shown in the middle of
-      such a list; it is shown right after the list instead.
+      such a list. One that was a vblank late by then is shown right after the list. One that was only
+      due waits for the next boundary, where the list's own picture may take its place.
     - **The menu's WOBBLE FIX row** turns both off and on again in the middle of a level. The log
       says `gpu: terrain_gpu=1: off, it needs subpixel=1 and tex_filter=0`, and later `on`;
       with the fix off no `vcache handover:` line comes.

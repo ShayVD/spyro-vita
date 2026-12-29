@@ -182,7 +182,7 @@ static int s_presented;          /* a picture was just drawn and swapped (posted
  * come between two commands wait while s_ground is set: from that split to
  * the last draw of its vertex buffer, or any command that isn't a split's */
 static int s_ground;
-static int s_kept; /* a frame that was to be shown during it waits: look right after it */
+static int s_kept; /* a frame that was to be shown during it waits: rt_look asks right after it */
 static int s_nverts; /* the vertex buffer's vertices: the last split ends there */
 static volatile uint32_t s_commits_posted; /* frames filed into the ring */
 static uint32_t s_commits_run;
@@ -288,7 +288,7 @@ static void rt_due(int min_past) {
 /* A new display vblank between two commands (vc, not the last one seen),
  * with frames filed: 1, the list being drawn has the GPU's ground, so no
  * rt_due(min_past) now. If that would have shown a frame, it is counted (a
- * vblank once) and ground_over() has the next look come at once. */
+ * vblank once) and ground_over() has rt_look ask at once. */
 static int ground_keeps(unsigned vc, int min_past) {
   static unsigned at;
   int past;
@@ -298,8 +298,11 @@ static int ground_keeps(unsigned vc, int min_past) {
 }
 
 /* The list with the GPU's ground is over (or there was none). A frame kept
- * back goes on the screen before this list's own is filed: that one is
- * often due by then too, and only the newest that is due is shown. */
+ * back that is a vblank late goes on the screen now, before this list's own
+ * is filed: that one is often due by then too, and only the newest that is
+ * due is shown. One kept back in an idle moment at its own vblank isn't
+ * late yet: rt_look leaves it for the next boundary, where this list's own
+ * may take its place (#411). */
 static void ground_over(void) {
   s_ground = 0;
   if (s_kept)
