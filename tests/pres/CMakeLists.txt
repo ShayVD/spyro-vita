@@ -3,7 +3,10 @@
 #    reaches outside itself is its own (context, snapshot, renderers), read
 #    only, its output (none since 7f, D126), or a game function that names no
 #    writable data (link_check.py), so the presenter writes nothing of the
-#    game's by name.
+#    game's by name. pres_link_static: the same check on small objects
+#    (test_link.c), where the clean one of two static functions with one name is
+#    reached; pres_link_mutant_1 and _2 reach the one that writes a global, by a
+#    call and by a jump, and must fail.
 #  - pres_demo: the attract demo to vblank 5,000 with --interp --pres-check:
 #    every in-between frame in play the same from the presenter as from
 #    D30's pass, record for record.
@@ -41,6 +44,22 @@ add_test(NAME pres_link
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/link_check.py" "${CMAKE_OBJDUMP}" "${CMAKE_NM}"
                  "${CMAKE_BINARY_DIR}/pres_draw.o" "$<TARGET_OBJECTS:spyro_game_port>"
                  "$<TARGET_OBJECTS:spyro_platform_common>" "$<TARGET_OBJECTS:spyro_game_main>")
+foreach(part 1 2)
+  add_library(test_link_${part} OBJECT test_link.c)
+  target_compile_definitions(test_link_${part} PRIVATE LINK_PART=${part})
+endforeach()
+foreach(t static:link_good mutant_1:link_bad mutant_2:link_tail)
+  string(REPLACE ":" ";" t "${t}")
+  list(GET t 0 name)
+  list(GET t 1 calls)
+  add_library(test_link_${name} OBJECT test_link.c)
+  target_compile_definitions(test_link_${name} PRIVATE LINK_PART=0 LINK_CALLS=${calls})
+  add_test(NAME pres_link_${name}
+           COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/link_check.py" "${CMAKE_OBJDUMP}" "${CMAKE_NM}"
+                   "$<TARGET_OBJECTS:test_link_${name}>" "$<TARGET_OBJECTS:test_link_1>" "$<TARGET_OBJECTS:test_link_2>")
+endforeach()
+spyro_mutant_test(pres_link_mutant_1 "link_bad .rest_of[.a-z0-9]* -> names g_link_drawn")
+spyro_mutant_test(pres_link_mutant_2 "link_tail .rest_of[.a-z0-9]* -> names g_link_drawn")
 if(TARGET spyro AND EXISTS "${CMAKE_SOURCE_DIR}/disc/files/manifest.json")
   add_test(NAME pres_demo
            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/demo_check.sh" "$<TARGET_FILE:spyro>" "${CMAKE_SOURCE_DIR}/disc/files"
