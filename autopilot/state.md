@@ -44,7 +44,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/psx_sky_cut.h",
         "src/platform/common/sky_cut.c",
         "tests/sky_cut/",
-        "tests/pres/"
+        "tests/pres/",
+        "src/platform/vita/gpu_thread.c"
       ],
       "started_at": "2026-12-28T22:52+0000",
       "reported": false
@@ -1302,3 +1303,4 @@ continue.
 - 2026-12-29T07:27Z rehearsal done: e1, t5, t6 and t7 run to the end in Vita3K with 8f0a3ffc's program and #404's defaults. It found a fault of the results reader (read.py stopped at t5, whose log names no draw distance at NORMAL), fixed and tried with seven runs. Vita3K is the worker's again.
 - 2026-12-29T07:37Z #404: ThreadSanitizer names one flag of #357 (s_noted); harmless by reading the code (worker and main), left for #411 because the fix would change the measured program. The polygon comparison of 23-4 and 32-4 isn't clean yet: main set the rule before the counts (tmp/loop-details.md). Passed: the three linux32 checks, pres_thread=0, two of the sweep's rows, the PS4 and macOS builds. Head c3c07205.
 - 2026-12-29T07:59Z tick: #404's checks run on: four of the sweep's five rows passed on the Mac, the PS4 and macOS builds too; the 32-bit sweep row holds the Docker queue (since 07:32), the repeated save state test and the corrected tests wait behind it. The nine Vita3K routes against develop have begun. No answer from the owner on #405 yet.
+- 2026-12-29T08:24Z #404: a fault of the new default found by reading the Vita's renderer: a late present in the middle of a list loses the ground's depth, the rest is drawn over the ground for one picture. Main's decision: it blocks the release (late presents are common on a Vita), fixed in #404 in src/platform/vita only, proved by a forced case first. ThreadSanitizer's six variables are harmless on the Vita by reading (#411). The Vita3K runs are repeated with the new program, the host results stay valid.
