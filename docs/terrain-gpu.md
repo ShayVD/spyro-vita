@@ -505,7 +505,7 @@ Artisans' records are still under the 45% aim: its near and wall faces are step 
 
 **Against the game's own primitives** (`tests/terrain/test_terrain_env.c`, 35 levels, 30 random cameras a sector, walls at the camera among them): 18,413 near faces. The packet has every one the game shows and cuts each the same way. Of 30,929 pieces inside the picture all have the game's texels, colours and corners (to 1.5 pixels, but for the points the game moves on the screen); 272 are one slot off, as in the 0.7% of whole faces. No piece of the game's is missing.
 
-**Two things differ on purpose.** `GridCorrect` moves the inner points of a cut quad on the screen to make up for affine textures; the GPU's textures are in perspective, so its points stay where they are. And a corner behind the camera counts as depth 0 in the game but by its true, negative depth here, so a piece across the camera's plane can be a slot or so nearer.
+**Two things differ on purpose.** `GridCorrect` moves the inner points of a cut quad on the screen to make up for affine textures; the GPU's textures are in perspective, so its points stay where they are. And a corner behind the camera counts as depth 0 in the game but by its true, negative depth here, so a piece across the camera's plane can be a slot or so nearer. That one can be seen when the camera stands in a wall: the wall covers a part of Spyro that the game draws in front of it, and single pieces of him can stick out (Gnorc Cove; #404's report, left for #411).
 
 **Counters, game frame**, as in 5d (host, 60 Hz logic, 4x held, 269 lists a level):
 
