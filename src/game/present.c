@@ -553,6 +553,7 @@ int port_present_frame_is_wide(void) {
 /* ---------- DrawOTag's pre and post (libgpu.c) ---------- */
 
 static int s_suppress_ot; /* logic pass under faithful widescreen */
+int port_present_hidden(void) { return s_suppress_ot; }
 #if SPYRO_PRESENTER
 /* --pres-check (stage 7e, D125; since D129 against the logic draw): 2
  * while the logic draw runs (its list recorded and walked; the

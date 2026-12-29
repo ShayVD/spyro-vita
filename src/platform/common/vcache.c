@@ -7943,7 +7943,7 @@ static void hand_lines(int window) {
   }
 }
 
-/* ---- #381: a portal's sky, from the clipper's own lists (psx_sky_cut.h) ---- */
+/* ---- #381: a portal's sky, and #404: its face, from the clipper's own lists (psx_sky_cut.h) ---- */
 
 /* the id of the list being walked, for psx_vcache_frame_use's walk; the game
  * thread's walk in place and the presenter's take it from their own cursor */
@@ -7961,13 +7961,14 @@ void psx_vcache_rules_line(char *out, size_t len) {
            g_vc_grid ? "the ground's corners its grids moved are drawn at their own points" : "off", s_sky_want,
            !s_sky_want ? "off"
            : g_psyxRtpHook && !g_sky_cut && !VH_MUTANT(76) ? "no memory for its lists: off"
-                                                           : "the sky behind a portal is drawn with its clipper's own corners",
+                                                           : "a portal's sky and face are drawn with their clipper's own corners",
            g_psyxRtpHook ? "" : ": not used, the wobble fix is off");
 }
 
-/* A portal's sky's triangle: answered as poly_handed answers, and 1. Else 0, and
- * it is looked up. The mark is of the three words the walk reads (out of walk.c's
- * copy, when it walks one) */
+/* A triangle of a portal's sky or of its face: answered as poly_handed answers, and
+ * 1. Else 0, and it is looked up. A face's corners have a place and no depth (w 0),
+ * so it is drawn flat, as before. The mark is of the three words the walk reads (out
+ * of walk.c's copy, when it walks one) */
 static __attribute__((noinline)) int poly_sky(GrVertex *vertex, short *const *xy, VCacheVert *side) {
   const PsxGpuWalk *const g = psx_gpu_game_walk();
   const GrVertex *const gvb = s_pres ? NULL : g->vb; /* (as poly_found's) */
@@ -7990,8 +7991,10 @@ static __attribute__((noinline)) int poly_sky(GrVertex *vertex, short *const *xy
   if (!p)
     return 0;
   for (i = 0; i < 3; i++)
-    if (p->v[i].w == 0 && !VH_MUTANT(68)) /* behind the eye */
+    if (p->v[i].w == 0 && !VH_MUTANT(68)) /* behind the eye, or a face's */
       persp = 0;
+  if (p->v[0].w == 0 && p->v[1].w == 0 && p->v[2].w == 0 && VH_MUTANT(81)) /* (as before #404: by their pixels) */
+    return 0;
   if (async && !VH_MUTANT(70))
     side = side && s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
   for (i = 0; i < 3; i++) {

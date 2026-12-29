@@ -173,11 +173,12 @@ static void near_whole(void) {
 
 /* The pools and the atlases: once, with the first mesh, and kept */
 static int once(void) {
+  static int ready;
   int k;
-  if (s_px)
+  if (ready)
     return 1;
-  if (!(s_px = calloc(ATLAS_BYTES, 1)))
-    return 0;
+  if (s_px || !(s_px = calloc(ATLAS_BYTES, 1)))
+    return 0; /* no room for them all, now or with an earlier mesh: no level's are drawn (#404) */
   glActiveTexture(GL_TEXTURE1);
   for (k = 0; k < ATLASES; k++) {
     glGenTextures(1, &s_atlas[k].tex);
@@ -203,7 +204,7 @@ static int once(void) {
            (unsigned)((TERRAIN_POOL_HP * sizeof(TerrainHpVertex) + TERRAIN_POOL_LP * sizeof(TerrainLpVertex)) >> 10),
            s_atlas[0].mem ? ATLASES : 1, (unsigned)(ATLAS_BYTES >> 10), (unsigned)(NEAR_BYTES >> 10),
            s_atlas[0].mem ? "written tile by tile" : "whole uploads");
-  return 1;
+  return ready = 1;
 }
 
 /* The mesh into the buffers, in place of the one there. 0: no room, and what

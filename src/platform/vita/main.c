@@ -247,13 +247,17 @@
  *                       rect anyway; the same pixels). 1: the fills only.
  *                       3: 2's audit, poison where 2 writes nothing (a
  *                       picture that differs shows a reader; diagnostic)
- *       terrain_gpu=1   with gpu=1, native_draw 1 or 2, subpixel=1 and
- *                       tex_filter=0: the GPU draws the far and middle opaque
- *                       terrain from the level's own buffers, and the CPU
- *                       skips those faces (#357, docs/terrain-gpu.md step 3;
- *                       a trial, default 0, not in the options menu). A mesh
- *                       with no room, a sector the game animates and near
- *                       faces stay the CPU's
+ *       terrain_gpu=0   the opaque terrain projected, fogged and linked by the
+ *                       CPU again. Default 1 (#404): with gpu=1,
+ *                       native_draw=1, subpixel=1 and tex_filter=0 the GPU
+ *                       draws it from the level's own buffers, near faces and
+ *                       moving sectors too, and the CPU skips those faces
+ *                       (#357 to #360, docs/terrain-gpu.md). See-through
+ *                       faces, loads, the title and its 16:9 demos, cutscenes
+ *                       and the credits stay the CPU's, and so does everything
+ *                       while one of those settings is another (the menu's
+ *                       WOBBLE FIX OFF): the picture is then the one with 0,
+ *                       and the log says so. Not in the options menu
  *       terrain_check=1 with terrain_gpu=1: each level's vertices through the
  *                       real vertex shader and through the C stage it copies,
  *                       the differences logged (diagnostic; default 0)
@@ -317,15 +321,15 @@
  *                       read up front, 1 the short path alone, 0 the full
  *                       body for every polygon (as before #233; D226; the
  *                       same pictures; #274)
- *       handover=1      with persp or subpixel and native_draw=1, Spyro's
- *                       vertices given to the walk at their exact places
- *                       with his records, not recorded in the vertex cache
- *                       and looked up by their pixels (#375,
- *                       docs/moby-gpu.md; a trial, default 0, not in the
- *                       options menu); 2 the regular and specular mobys' too
- *                       (#376); 3 the shadows', the glows' and the dragon
- *                       ring's too (#329, #348); 4 the lit mobys' too (#380).
- *                       A vcache handover line with 1 to 4
+ *       handover=0      the models' corners recorded in the vertex cache and
+ *                       looked up by their pixels again. Default 4 (#404):
+ *                       with persp or subpixel and native_draw=1 their
+ *                       renderers give them to the walk at their exact places
+ *                       with their records (docs/moby-gpu.md). 1 only Spyro's
+ *                       (#375); 2 the regular and specular mobys' too (#376);
+ *                       3 the shadows', the glows' and the dragon ring's too
+ *                       (#329, #348); 4 the lit mobys' too (#380). Not in the
+ *                       options menu. A vcache handover line with 1 to 4
  *       grid_corner=0   with persp or subpixel, a corner of the ground that
  *                       the game moved on the screen close to the camera
  *                       looked up by its pixel again, where it can get a
@@ -516,8 +520,9 @@ extern int g_nd_ab; /* D91 */
 extern int g_nd_direct; /* D99 */
 extern int g_gpu_clear; /* gpu_soft.c, D111 */
 int psx_terrain_gpu(int mode); /* gpu_walk.c (#355) */
+extern int g_terrain_gpu, g_terrain_exact; /* gpu_walk.c, terrain_mesh.c */
 extern int g_terrain_check;    /* terrain_gl.c (#357) */
-static int s_terrain_gpu;      /* terrain_gpu= (#355, #357): 0 to 3 */
+static int s_terrain_gpu = 1;  /* terrain_gpu= (#355, #357; on since #404): 0 to 3 */
 extern int g_vita_pres_prio; /* pres_thread.c, pres_prio= (#195) */
 static int s_vc_lazy = 0;    /* vc_lazy= (#195): psx_vcache_set_lazy (#193); off since #198 */
 static int s_vc_lazy_logic = 1; /* vc_lazy_logic= (#196): psx_vcache_set_lazy_logic (D188) */
@@ -525,7 +530,7 @@ static int s_vc_repeat = 2;     /* vc_repeat= (#228, #259): psx_vcache_set_repea
 static int s_vc_fast_rec = 7;   /* vc_fast_rec= (#259, D281): psx_vcache_set_fast_record */
 static int s_found_fast = 2;    /* found_fast= (#274): psx_vcache_set_found_fast (D226) */
 static int s_vc_helper = 0;     /* vc_helper= (#272, D270): psx_vcache_set_helper */
-static int s_handover = 0;      /* handover= (#375): psx_vcache_set_handover */
+static int s_handover = 4;      /* handover= (#375; on since #404): psx_vcache_set_handover */
 static int s_near_split = 0;    /* near_split= (#400): psx_vcache_set_near_split */
 int vita_vchelp_init(void);     /* pres_thread.c (#272) */
 void nd_init(void (*log)(const char *fmt, ...));
@@ -1299,10 +1304,18 @@ int main(int argc, char **argv) {
       vita_log("cd: no worker thread for cd_native=1: the sector reads as before");
     }
   }
+  /* #404. 1's land is what EnvDraw leaves out of its records (env_hand.c
+   * GpuBegin); 2 and 3 only sort a walk that has some */
+  if (s_terrain_gpu && !(g_vita_gpu && (s_terrain_gpu == 1 ? g_native_draw == 1 && !g_nd_ab
+                                                          : g_native_draw == 1 || g_native_draw == 2))) {
+    vita_log("terrain_gpu=%d: off, it needs gpu=1 and %s", s_terrain_gpu,
+             s_terrain_gpu == 1 ? "native_draw=1 without nd_ab" : "native_draw 1 or 2");
+    s_terrain_gpu = 0;
+  }
   if (s_terrain_gpu) /* before the shaders and the first list */
     vita_log("terrain_gpu=%d: %s (#355)", s_terrain_gpu,
              !psx_terrain_gpu(s_terrain_gpu) ? "not a mode: off"
-             : s_terrain_gpu == 1 ? "far and middle opaque terrain from the GPU's own buffers"
+             : s_terrain_gpu == 1 ? "the opaque terrain from the GPU's own buffers"
                                   : "the opaque terrain first, with a depth from its "
                                     "place in the OT walk (2) or its OT slot (3)");
   if (vita_video_init() != 0) {
@@ -1318,6 +1331,10 @@ int main(int argc, char **argv) {
   psx_vcache_set_fast_record(s_vc_fast_rec); /* #259 */
   psx_vcache_set_found_fast(s_found_fast);   /* #233 (D226), #274 */
   psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
+  if (s_handover && !(g_vita_gpu && g_native_draw == 1)) { /* #404 */
+    vita_log("handover=%d: off, it needs gpu=1 and native_draw=1", s_handover);
+    s_handover = 0;
+  }
   psx_vcache_set_handover(s_handover);        /* #375 */
   { /* #386, #381: read_config has set them, else vcache.c's default (#401) */
     char line[320];
@@ -1340,6 +1357,14 @@ int main(int argc, char **argv) {
              : s_handover > 2 ? ", the regular and specular mobys', the shadows', the glows' and the dragon ring's"
              : s_handover > 1 ? " and the regular and specular mobys'"
                               : "", g_vc_hand_pins ? "" : "; handover_pins=0: with cracks");
+  vita_log("the ground: terrain_gpu=%d, %s; the models' corners: handover=%d, %s (#404)", g_terrain_gpu,
+           g_terrain_gpu != 1 ? "drawn by the CPU"
+           : g_terrain_exact  ? "drawn by the GPU"
+                              : "off until subpixel=1 and tex_filter=0",
+           g_vc_handover,
+           !g_vc_handover                              ? "looked up"
+           : g_vita_opts.persp || g_vita_opts.subpixel ? "handed over"
+                                                       : "off until the wobble fix is on");
   if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
     s_vc_helper = 0;
     psx_vcache_set_helper(0);

@@ -550,6 +550,25 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
       whole windows in the level; the fullest of the other 6 had 7,709 entries. In Artisans at 2x none
       refused, at most 3,959 entries, 7 ranges and 12,305 pool words.
     - A report's figures are its window's; the host's lines at exit are the whole run's.
+  - `vita the ground: terrain_gpu=1, drawn by the GPU; the models' corners: handover=4, handed over
+    (#404)`, once at the start: both are on without a line in `config.txt` since #404 (DNNN).
+    `terrain_gpu=0` and `handover=0` there turn them off one by one, and the line then says `drawn by
+    the CPU` and `looked up`.
+    - **What each needs.** `terrain_gpu=1`: `gpu=1`, `native_draw=1` without `nd_ab`,
+      `subpixel=1` and `tex_filter=0`. `handover=4`: `gpu=1`, `native_draw=1`, and `persp` or
+      `subpixel`. Without `gpu` or `native_draw` a line of its own says `off, it needs ...` before it.
+    - **A list cut after the ground.** With `terrain_gpu=1` the `gpu N: terrain_gpu=1:` line ends with
+      three counts. `N went on without the ground's depth` has to be 0: in those lists something was
+      drawn over the hills for one picture. The counts before it, `lists cut after the GPU's ground`,
+      say why a list went to the GPU in more than one part once its ground was sent (the first cause
+      only). `by a late frame shown`, `by one shown while idle` and `by another present` cost the
+      depth, so they are 0 too; `by a VRAM upload` keeps it since #404. `N vblanks kept back until
+      such a list's end` counts the vblanks at which a picture would have been shown in the middle of
+      such a list. One that was a vblank late by then is shown right after the list. One that was only
+      due waits for the next boundary, where the list's own picture may take its place.
+    - **The menu's WOBBLE FIX row** turns both off and on again in the middle of a level. The log
+      says `gpu: terrain_gpu=1: off, it needs subpixel=1 and tex_filter=0`, and later `on`;
+      with the fix off no `vcache handover:` line comes.
   - `wobble fix: grid_corner=1 (...), sky_cut=1 (...)`, once at the start (#401): what these two
     rules are in this run. Both are on without a line in `config.txt`; `grid_corner=0` or
     `sky_cut=0` there turns one off, and the line then says `=0 (off`. `sky_cut` takes 0.35 MB, and
@@ -557,14 +576,15 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
     What they cost on a Vita isn't measured yet. An A/B run names both values itself.
   - `vita near_split=1: ...`, once at the start (#400, D349; `near_split=` is 0 by default): the ground's
     nearest pieces keep their corners in 3D. It needs `gpu=1`, `persp=1` and `subpixel=1`; without one of
-    them the line says it is off. It is for `terrain_gpu=0`: with `terrain_gpu=1` the GPU draws these
-    pieces itself. A mirrored piece of wall over the picture means that this GPU doesn't cut a corner
+    them the line says it is off. It is for `terrain_gpu=0`: with `terrain_gpu=1`, the default since
+    #404, the GPU draws these pieces itself. A mirrored piece of wall over the picture means that this GPU doesn't cut a corner
     behind the camera as Vita3K's and the Mac's do.
   - `vcache grid corners:` and `vcache grid corners in-between:` (with `grid_corner=1`, D345): the
     ground's corners the game moved on the screen, the quads with one on such a pixel, those asked
     of the frame's order, and those drawn at their own point.
-  - `vcache sky cut:` (with `sky_cut=1`, D346): the portals' skies, their corners made by a cut and
-    the triangles answered from the clipper's lists.
+  - `vcache sky cut:` (with `sky_cut=1`, D346): the portals' skies, their corners made by a cut,
+    the portals' flat faces (#404) and how many of them were left to the vertex table, and the
+    triangles answered from the clipper's lists.
   Since #181 (D178) each report takes the counters since the last one (`psx_vcache_stats_take`)
   instead of resetting them, so a window no longer carries over another's polygons.
 - `mixer N: M vblanks mixed, X ms each, worst Y ms; game thread waited W ms in K waits; E position

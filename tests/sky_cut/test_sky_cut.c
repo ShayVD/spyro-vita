@@ -1,4 +1,4 @@
-/* A portal's sky, its corners at their own places (#381, sky_cut.c): the rules
+/* A portal's sky and its face, their corners at their own places (#381, #404, sky_cut.c): the rules
  * that keep one corner in one place, and which list a walk is answered from.
  * test_sky_cut_env.c runs the clipper itself.
  *
@@ -16,7 +16,14 @@
  * the place at the clipper's fraction of the exact side, not by its pixel; 18 a crossing
  * just 8 pixels away not taken; 19 the clipper's pixel from the side's other end, where
  * the triangle has it the other way round; 20 no crossing: the clipper's pixel itself,
- * not the line's point by it; 21 the same by a line of no length. */
+ * not the line's point by it; 21 the same by a line of no length.
+ * The face's: 22 a point off its pixel not noticed; 23 the half that waits lies on the
+ * other half's lines; 24 a corner on two sides that meet goes to the nearest point of
+ * one; 25 the rule's first form, where a side ends before the border: always its end;
+ * 26 the faces left to the vertex table (test_sky_cut_env.c); 27 the rule's first form,
+ * where two sides don't meet: the middle, however much they leave open;
+ * 28 a face stays though its polygons leave the outline open; 29 a polygon turned
+ * over counts as if it covered some of it. */
 #include "clip.h"
 #include "psx_sky_cut.h"
 
@@ -508,6 +515,154 @@ static void neighbours(void) {
          "the two triangles), at most %.4f pixels from it and %.1e off the line\n", n, own, turned, moved, most);
 }
 
+/* ---- a portal's face (#404) ---- */
+
+/* an outline's points on screen, the sides that start from its first ones */
+static void outline(SkyFace *f, const double (*p)[2], int n, int sides, int turn) {
+  int i;
+  memset(f, 0, sizeof *f);
+  f->points = n, f->sides = sides, f->turn = turn;
+  for (i = 0; i < n; i++)
+    f->x[i] = p[i][0], f->y[i] = p[i][1];
+  for (i = 0; i < sides; i++)
+    f->from[i] = (uint8_t)i;
+}
+static void placed(const char *what, const SkyFace *f, uint32_t on, int px, int py, double x, double y) {
+  double gx, gy;
+  psx_sky_face_place(f, on, word(px, py), &gx, &gy);
+  CHECK(fabs(gx - x) < 1e-3 && fabs(gy - y) < 1e-3, "%s: %d %d at %.3f %.3f, not %.3f %.3f", what, px, py, gx, gy, x, y);
+}
+static void face_places(void) {
+  /* a door 7 pixels wide, as the 4,000 draws of test_sky_cut_env.c had it */
+  static const double door[13][2] = {{403.41, 116.73}, {410.63, 115.18}, {410.27, 101.92}, {409.86, 97.64}, {409.14, 94.12},
+                                     {408.24, 91.71},  {407.23, 90.53},  {406.16, 90.61},  {405.19, 91.94}, {404.38, 94.28},
+                                     {403.75, 97.42},  {403.32, 101.16}, {403.18, 105.18}};
+  /* ... and one whose right side ends 11 pixels under the picture's upper border */
+  static const double tall[5][2] = {{219.07, 71.05}, {411.91, 87.30}, {415.71, 10.67}, {413.22, -18.77}, {234.30, -133.09}};
+  static const double flat[5][2] = {{100, 50}, {200, 60}, {205, 1.2}, {150, -5}, {90, -4}};
+  static const double wide[4][2] = {{-20, 30}, {600, 60}, {590, 300}, {-10, 280}};
+  SkyFace f;
+  int i;
+  outline(&f, door, 13, 13, 1);
+  /* two sides that meet, however far off the pixel is: their point */
+  placed("face, two sides that meet", &f, 1u << 0 | 1u << 1, 412, 117, 410.63, 115.18);
+  placed("face, two sides that meet", &f, 1u << 0 | 1u << 12, 402, 109, 403.41, 116.73);
+  placed("face, two sides that meet", &f, 1u << 0 | 1u << 1 | 1u << 3, 409, 114, 410.63, 115.18);
+  /* one side: its point nearest the pixel, not past its end */
+  placed("face, one side", &f, 1u << 1, 409, 107, 410.4208, 107.4750);
+  placed("face, one side", &f, 1u << 1, 409, 90, 410.27, 101.92);
+  /* a side cut off between the two (in whole pixels it is upright, and the next one's line runs down through the door's
+   * foot): the outline's point by the pixel, not the middle of the 18 pixels between them */
+  placed("face, an opening", &f, 1u << 0 | 1u << 3, 409, 114, 410.6111, 114.4703);
+  placed("face, an opening", &f, 1u << 11 | 1u << 0, 402, 114, 403.3653, 114.4829);
+  /* ... a short one: the middle */
+  placed("face, a short opening", &f, 1u << 5 | 1u << 7, 407, 90, (407.23 + 406.16) / 2, (90.53 + 90.61) / 2);
+  /* the same outline the other way round */
+  {
+    double back[13][2];
+    for (i = 0; i < 13; i++)
+      back[i][0] = door[12 - i][0], back[i][1] = door[12 - i][1];
+    outline(&f, back, 13, 13, -1);
+    placed("face, turned: two sides that meet", &f, 1u << 12 | 1u << 11, 412, 117, 410.63, 115.18);
+    placed("face, turned: an opening", &f, 1u << 12 | 1u << 9, 409, 114, 410.6111, 114.4703);
+  }
+  outline(&f, tall, 5, 3, 1);
+  placed("face, a side that ends before the border", &f, 1u << 1 | SKY_FACE_TOP, 414, 0, 414.8075, 0);
+  placed("face, the border", &f, 1u << 2 | SKY_FACE_TOP, 414, 0, 414.8075, 0);
+  /* ... its end, when the outline crosses the border further off */
+  outline(&f, flat, 5, 3, 1);
+  placed("face, a side's end by the border", &f, 1u << 1 | SKY_FACE_TOP, 205, 0, 205, 1.2);
+  outline(&f, wide, 4, 4, 1);
+  placed("face, the border", &f, 1u << 0 | SKY_FACE_LEFT, 0, 31, 0, 30.9677);
+  placed("face, the border", &f, 1u << 0 | SKY_FACE_RIGHT, 512, 55, 512.5, 55.7661);
+  placed("face, the picture's corner", &f, SKY_FACE_RIGHT | SKY_FACE_BOTTOM, 512, 240, 512.5, 240.5);
+  placed("face, the picture's corner", &f, SKY_FACE_LEFT | SKY_FACE_TOP, 0, 0, 0, 0);
+}
+
+/* a face of so many polygons in the list of id, at i on; its outline: 4 points 300 units away, and what is wrong with it */
+enum { FACE_RIGHT, FACE_BEHIND, FACE_CLAMPED, FACE_OTHER, FACE_SIDES, FACE_WAIT, FACE_OPEN, FACE_FOLD };
+static void face(SkyCut *s, uint32_t id, uint32_t at, uint32_t n, int wrong) {
+  static const int k[4][2] = {{-60, -50}, {60, -50}, {60, 50}, {-60, 50}};
+  const uint32_t xy[3] = {word(100, 20), word(300, 20), word(300, 200)};
+  uint32_t w[4], i;
+  const int sides = wrong == FACE_SIDES ? SKY_FACE_SIDES + 1 : 4;
+  for (i = 0; i < 4; i++)
+    w[i] = word((int)floor(256.25 + k[i][0] * 341 / 300.), (int)floor(120.25 + k[i][1] * 341 / 300.));
+  if (psx_sky_face_outline(s, sides, sides)) {
+    for (i = 0; i < 4; i++) {
+      s->f.m[i][0] = k[i][0] * 4096, s->f.m[i][1] = k[i][1] * 4096, s->f.m[i][2] = 300 * 4096;
+      s->f.from[i] = (uint8_t)i;
+    }
+    s->f.turn = 1;
+  }
+  if (wrong == FACE_BEHIND) { /* (mirrored on screen, as the plain sum has it) */
+    for (i = 0; i < 3; i++)
+      s->f.m[2][i] = -s->f.m[2][i];
+  }
+  if (wrong == FACE_CLAMPED)
+    s->f.m[1][0] *= 40, w[1] = word(1023, 63);
+  psx_sky_face_begin(s, now(id), prim(at), (int)(256.25 * 65536), (int)(120.25 * 65536), 341,
+                     wrong == FACE_OTHER ? 3 : sides);
+  for (i = 0; i < 4; i++)
+    psx_sky_face_side(s, (int)i, w[i], w[(i + 1) & 3]);
+  psx_sky_face_tri(s, xy);
+  if (wrong == FACE_WAIT)
+    psx_sky_face_split(s, 0x08, 1, SKY_CUT_WAIT), psx_sky_face_half(s, SKY_CUT_WAIT);
+  if (wrong == FACE_OPEN) /* all on one side: nothing of the outline is covered */
+    s->f.on[0] = s->f.on[1] = s->f.on[2] = 1;
+  if (wrong == FACE_FOLD) { /* seven tenths of the outline, and two tenths turned over */
+    const uint32_t two[2][3] = {{word(100, 60), word(290, 60), word(290, 174)}, {word(100, 60), word(100, 114), word(215, 114)}};
+    for (n = 2, i = 0; i < 2; i++)
+      psx_sky_face_put(s, prim(at + i), two[i]);
+  }
+  for (i = at; i < at + n && wrong != FACE_FOLD; i++)
+    psx_sky_face_put(s, prim(i), xy);
+  psx_sky_face_end(s);
+}
+static uint32_t face_answered(SkyCut *s, uint32_t id, uint32_t from, uint32_t to) {
+  const uint32_t mark = psx_sky_cut_mark(word(100, 20), word(300, 20), word(300, 200));
+  uint32_t i, n = 0;
+  for (i = from; i < to; i++) {
+    const SkyCutPoly *const p = psx_sky_cut_find(s, id, ofs(i), mark);
+    n += p && p->v[0].w == 0 && p->v[1].w == 0 && p->v[2].w == 0;
+  }
+  return n;
+}
+static void face_lists(void) {
+  static const char *const k_what[] = {"", "a point behind the eye", "a point the GTE clamped", "another outline's sides",
+                                       "too many sides", "no room for the half that waits", "its outline open", "a fold"};
+  SkyCut *const s = g_sky_cut;
+  uint32_t id = 0x4E4000u, wrong = 0, a, b, c, kept = s->made.faces, old = s->made.face_old;
+  int i;
+  /* each before its own sky, as they are drawn */
+  face(s, id, 0, 6, FACE_RIGHT);
+  portal(s, id, 1, 7, 60);
+  face(s, id, 61, 9, FACE_RIGHT);
+  a = face_answered(s, id, 0, 6), b = face_answered(s, id, 61, 70), c = answered(s, id, 1, 7, 60, &wrong);
+  CHECK(a == 6 && b == 9 && c == 53 && !wrong && s->made.faces == kept + 2 && s->made.face_old == old,
+        "faces: %u of 6, %u of 9 and %u of the sky's 53 answered", a, b, c);
+  /* all or none */
+  for (i = FACE_BEHIND; i <= FACE_FOLD; i++) {
+    id = next_id(id);
+    old = s->made.face_old;
+    portal(s, id, 1, 0, 20);
+    face(s, id, 21, 8, i);
+    portal(s, id, 1, 30, 50);
+    a = face_answered(s, id, 21, 29), b = answered(s, id, 1, 0, 20, &wrong) + answered(s, id, 1, 30, 50, &wrong);
+    CHECK(a == 0 && b == 40 && !wrong && s->made.face_old == old + 1,
+          "face, %s: %u of 8 answered, %u of the skies' 40, %u faces left to the table", k_what[i], a, b, s->made.face_old - old);
+  }
+  /* a full list: none of the face that doesn't fit, all of what was there and of the next that does */
+  id = next_id(id);
+  portal(s, id, 1, 0, SKY_CUT_POLYS - 10);
+  face(s, id, SKY_CUT_POLYS, 20, FACE_RIGHT);
+  face(s, id, SKY_CUT_POLYS + 30, 10, FACE_RIGHT);
+  a = answered(s, id, 1, 0, SKY_CUT_POLYS - 10, &wrong);
+  b = face_answered(s, id, SKY_CUT_POLYS, SKY_CUT_POLYS + 20);
+  c = face_answered(s, id, SKY_CUT_POLYS + 30, SKY_CUT_POLYS + 40);
+  CHECK(a == SKY_CUT_POLYS - 10 && b == 0 && c == 10 && !wrong, "face, a full list: %u, %u and %u answered", a, b, c);
+}
+
 /* ---- the threads ----
  * As the game has them (psx_sky_cut.h): the game thread draws a list, links it
  * (its id moves on), waits for the walk before, hands the list over with its id,
@@ -589,7 +744,7 @@ static void threads(void) {
 }
 
 int main(int argc, char **argv) {
-  char line[600];
+  char line[640];
   if (argc > 2 && !strcmp(argv[1], "-m"))
     g_sky_cut_mutant = atoi(argv[2]);
   psx_sky_cut_set(0);
@@ -605,6 +760,8 @@ int main(int argc, char **argv) {
   neighbours();
   corners();
   lists();
+  face_places();
+  face_lists();
   threads();
   psx_sky_cut_line(&g_sky_cut->made, &g_sky_cut->read, line, sizeof line);
   puts(line);

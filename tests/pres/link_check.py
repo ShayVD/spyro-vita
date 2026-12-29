@@ -18,7 +18,8 @@ functions name from outside must be one of:
     onto present.c's presenter versions (pres_*), so it runs beside the
     logic draw on a core of its own;
   - a function of the game's that names no writable data at all, itself
-    or through what it calls ("shared"), found in GAME_OBJ.
+    or through what it calls ("shared"), found in GAME_OBJ. A static
+    function is looked for in the object that calls it only.
 What the presenter's object defines itself must be functions, constant
 data, or a local the list below names (PRIVATE). A common symbol (the
 decomp's uninitialised globals, -fcommon) is the game's, so an outside
@@ -77,7 +78,8 @@ PRIVATE = set()
 
 FN_RE = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 REL_RE = re.compile(r"^\s+[0-9a-f]+: (R_\w+)\s+(\S+?)(?:[-+]0x[0-9a-f]+)?$")
-CALL_RE = re.compile(r"\b(?:call|bl|blx|b)\s+[0-9a-f]+ <([^>+]+)>")
+# (a jump to a function's start is a call too: the last act of its caller)
+CALL_RE = re.compile(r"\b(?:call|j[a-z]+|bl|blx|b(?:[a-z]{2})?)\s+[0-9a-f]+ <([^>+]+)>")
 # an indirect call (x86 call *..., ARM blx through a register): a function
 # pointer the by-name check can't follow
 INDIRECT_RE = re.compile(r"\bcall\s+\*|\bblx\s+(?:r\d+|ip|sl|fp|lr)\b")
@@ -140,31 +142,36 @@ def main():
     pt = symtab(nm, pres)
     if "GamestateDraw_pres" not in pf:
         sys.exit("pres_link: no GamestateDraw_pres in %s" % pres)
-    # the game's functions and what they name, for the shared ones
-    gf, gt = {}, {}
+    # the game's functions and what they name, for the shared ones: gf by name,
+    # and the static ones, sf, by (object, name), as two files can have one each
+    gf, sf, gt = {}, {}, {}
     for o in game_objs:
         t = symtab(nm, o)
         for fn, names in functions(objdump, o).items():
             if t.get(fn, "t").isupper():
                 gf.setdefault(fn, (names, t, o))
+            else:
+                sf[o, fn] = (names, t, o)
         for s, ty in t.items():
             if ty != "U":
                 gt.setdefault(s, ty)
 
-    def shared(fn, seen):
-        """'' if fn (a game function) names no writable data, else why not"""
-        if fn in seen:
+    def shared(fn, seen, by=None):
+        """'' if fn (a game function, called from the object by) names no
+        writable data, else why not"""
+        own = (by, fn) in sf
+        if ((by, fn) if own else fn) in seen:
             return ""
-        seen.add(fn)
-        if fn not in gf:
+        seen.add((by, fn) if own else fn)
+        if not own and fn not in gf:
             return "" if ro.match(fn) else "not found"
-        names, t, o = gf[fn]
-        for s in names:
+        names, t, o = sf[by, fn] if own else gf[fn]
+        for s in sorted(names):
             ty = t.get(s, gt.get(s, "U"))
             if s.startswith(".rodata") or ty in "rR":
                 continue
             if s.startswith(".text") or ty in "tT":
-                why = shared(s, seen) if not s.startswith(".") else ""
+                why = shared(s, seen, o) if not s.startswith(".") else ""
                 if why:
                     return "%s -> %s" % (s, why)
                 continue

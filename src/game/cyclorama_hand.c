@@ -59,6 +59,7 @@ extern Vector3D D_80078DD8[];      /* its points on screen: x, y and depth */
 /* The sky renderers (asm/renderers/r_cyclorama.s, mips2c units). */
 void func_8004FEA0(Color *pColor);
 void func_80050240(PortalDataSky *pSky, MATRIX *pView, MATRIX *pSkyView);
+void PortalOutline(const int *point, int n, int facing, const u_char *from, int sides); /* sky_clip_hand.c (#404) */
 void func_8004F4BC(PortalDataSky *pSky, MATRIX *pView, MATRIX *pSkyView);
 int func_80016D08(int pValue); /* math_hand.c: the leading sign bits */
 
@@ -135,11 +136,13 @@ static void SetEdge(PortalEdge *e, const Vector3D *c, const Vector3D *q) {
   e->m_C = MulLo(-e->m_Dy, c->x) - MulLo(e->m_Dx, c->y);
 }
 
+enum { OUTLINE_SIDES = 64 };
 /* The outline's screen box and what it found. */
 typedef struct {
   int minX, minY, maxX, maxY;
   int found; /* bit 0: a point on screen; bit 1: the portal is seen */
   int edges;
+  u_char from[OUTLINE_SIDES]; /* the points its sides start from (#404), the first pass's */
 } Outline;
 
 /* Seen: the box overlaps the screen with a side crossing it, or covers the
@@ -273,6 +276,8 @@ static void Portals(void) {
         thinX = 0;
       if (Abs(c->y - q->y) >= 3)
         thinY = 0;
+      if (o.edges < OUTLINE_SIDES)
+        o.from[o.edges] = (u_char)j;
       SetEdge(&D_80077EA0[o.edges++], c, q);
     }
     D_80075934 = (int)sumZ;
@@ -303,6 +308,7 @@ static void Portals(void) {
         } else
           fill = (Color *)&P32_GET(portal->m_Skybox)->copyBgColor;
       }
+      PortalOutline(&PortalPoint(portal, 0)->x, n, facing, o.from, o.edges);
       func_8004FEA0(fill);
     }
     if (dist >= 0x4000)

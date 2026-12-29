@@ -39,8 +39,8 @@ set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
 # for that the pieces don't need, 24 the triangles along the edges of a part
 # that faces away, 25 a moved sector's version without its top bits. The parts
 # of terrain_check=1 (#388, psx_terrain.h): 26 all in one draw, 27 a vertex
-# left out after each part
-foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14 15 16 19 20 21 22 23 24 25 26 27)
+# left out after each part. 28 a mesh for a draw nobody will see (#404)
+foreach(m 1 2 3 4 5 6 8 9 10 11 12 13 14 15 16 19 20 21 22 23 24 25 26 27 28)
   add_test(NAME terrain_synth_mutant${m} COMMAND test_terrain synth -m ${m})
 endforeach()
 spyro_mutant_test(terrain_synth_mutant1 "terrain FAIL: winding: .*terrain synth: [0-9]+ checks, [1-9]")
@@ -68,6 +68,7 @@ spyro_mutant_test(terrain_synth_mutant24 "terrain FAIL: near: bent: face .: a li
 spyro_mutant_test(terrain_synth_mutant25 "terrain FAIL: near: bent: face .: an open edge.*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant26 "terrain FAIL: check's parts: 16385 vertices: a draw of 16385.*terrain synth: [0-9]+ checks, [1-9]")
 spyro_mutant_test(terrain_synth_mutant27 "terrain FAIL: check's parts: 16385 vertices: 1 in no part.*terrain synth: [0-9]+ checks, [1-9]")
+spyro_mutant_test(terrain_synth_mutant28 "terrain FAIL: hidden: 1 demos: the level after them has no mesh.*terrain synth: [0-9]+ checks, [1-9]")
 
 # As tests/m2c_diff: the game's libraries, which refer to each other
 add_executable(test_terrain_env test_terrain_env.c "${TERRAIN_C}")

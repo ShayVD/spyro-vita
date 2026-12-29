@@ -1,4 +1,5 @@
-/* A portal's sky, its corners at their own places (#381, sky_cut.c).
+/* A portal's sky and its face, their corners at their own places (#381, #404,
+ * sky_cut.c).
  *
  * The sky behind a portal is cut at the portal's outline on screen
  * (src/game/sky_clip_hand.c). A corner made by a cut has no projection of its
@@ -10,8 +11,8 @@
  * With sky_cut=1 the clipper keeps each corner's exact place and depth itself,
  * through all of its cuts, and puts the finished polygon's three into a list, by
  * the address of its primitive. The primitives, and what the clipper hands to
- * the vertex table, are the same with 0 and 1. The default is 0: nothing is
- * kept, worked out or allocated.
+ * the vertex table, are the same with 0 and 1. The default is 1 (#401); with 0
+ * nothing is kept, worked out or allocated.
  *
  * The walk's look-up (vcache.c psx_vcache_poly) asks the list first, and answers a
  * polygon it finds there from it. Any other goes the old way.
@@ -59,11 +60,69 @@ extern "C" {
  * flight, #381), so a list has room for 69% more. A sector's triangles name its
  * vertices with 8 bits. The clipper's stack has 292 places (0x2000 bytes of 0x1C)
  * before the fog's colours start. On the Vita a list is 90,124 bytes, and the
- * three lists and the two contexts are 355,508, allocated when the switch is
+ * three lists and the two contexts are 364,932, allocated when the switch is
  * turned on. */
 enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SETS = 2 };
 #define SKY_CUT_SET(id) ((id) >> 11 & 1u) /* native_draw.h: the pool in a list's id */
 #define SKY_CUT_NO_T INT_MIN              /* the clipper's cut has no fraction (its divisor was 0) */
+
+/* A portal's face (#404), the flat polygon that is all a far portal has.
+ *
+ * It starts as two triangles as large as the picture, so its first cuts lie far
+ * from the portal: there half a pixel in the outline moves a cut by many pixels.
+ * The vertex table took each cut on its own, by its pixel. One further than 8
+ * pixels from its pixel was left on the pixel, the other end of the same side was
+ * not, and every later cut went by that askew side: the portal's foot was drawn up
+ * to 12 of a picture's 544 rows too high, with the ground in the gap. Now and then
+ * another point on the pixel gave its place, too.
+ *
+ * So no corner of a face is placed by its cuts. Each carries along which lines it
+ * lies on, a bit for each side of the outline and for each border of the picture,
+ * and gets its place at the end (psx_sky_face_place):
+ *  - on one side: the point of that side nearest the clipper's pixel;
+ *  - on two sides that meet: the outline's point there;
+ *  - on two sides that don't, because in whole pixels those between them are cut
+ *    off: the middle of what they leave open, or when that is over 4 pixels, the
+ *    outline's point there nearest the pixel;
+ *  - on a side and a border: where they cross; when the side ends before it, its
+ *    end or where the outline crosses the border, whichever is nearer the pixel;
+ *  - on borders only: the picture's corner.
+ * Where the outline turns one way only, a triangle with its corners on it has nothing
+ * outside it; and they are on it in the pixels' own order, so they cover it. A face is
+ * flat: its corners have a place and no depth. The limits of that (#411), in PS1 pixels:
+ *  - the portals to levels 21 to 25 have points up to 68 units off their plane: seen
+ *    nearly from the side their outline turns both ways, and the face can reach up to 11
+ *    pixels past it. (In the walk of #404 past them the arch hid the face there.)
+ *  - a face with the picture's corner can lie outside the outline there: 1.7 pixels were
+ *    seen on random views.
+ *  - what the clipper's whole pixels leave out stays open: in the walks at most 3 of 544
+ *    rows, once 4 at the border of a 4:3 picture; on random views up to 3 pixels (6.8
+ *    rows), and more for an outline with many points, which the disc doesn't have.
+ *
+ * The outline's points come from Portals() (cyclorama_hand.c), which projects them.
+ * A face goes to the vertex table as a whole, as before, when a point has no
+ * place by its pixel (behind the eye, or clamped by the GTE: the clipper then cuts
+ * at other lines than the outline's), when the outline has more than SKY_FACE_SIDES
+ * sides or points, or when a list or the queue is full. And when its polygons leave
+ * more than a fifth of the outline open: seen from the side, a few pixels wide, its
+ * sides can lie on the pixels in another order than their own (16 in 1,000 faces of
+ * tests/sky_cut's random portals). In the ten walks of #404 149 of 28,370 faces went to
+ * the table, for any of these reasons. */
+enum { SKY_FACE_SIDES = 28 };
+#define SKY_FACE_LEFT (1u << 28)
+#define SKY_FACE_RIGHT (1u << 29)
+#define SKY_FACE_TOP (1u << 30)
+#define SKY_FACE_BOTTOM (1u << 31)
+typedef struct SkyFace {
+  int points, sides;          /* of this outline; sides 0: none was handed over */
+  long long m[SKY_FACE_SIDES][3]; /* its points as the GTE would sum them, / 4096 (Portals) */
+  int turn;                   /* 1 or -1: the way from one point to the next, as the sides run */
+  uint8_t from[SKY_FACE_SIDES]; /* the point each side runs from */
+  double x[SKY_FACE_SIDES], y[SKY_FACE_SIDES]; /* the points' places, in PS1 pixels */
+  uint32_t on[3];             /* the lines the triangle being cut has its corners on */
+  double drawn;               /* twice the area of the polygons put so far, one turned over off it: they all go the way
+                               * round of the two they come from, and a fold would else hide a hole */
+} SkyFace;
 
 /* A corner on its way through the cuts */
 typedef struct SkyCorner {
@@ -94,12 +153,14 @@ typedef struct SkyCutMade { /* the writer's counts */
   uint32_t own_t;       /* ... of those, by the clipper's own pixel */
   uint32_t full;        /* polygons left to the vertex table: their portal had no room */
   uint32_t odd;         /* ... or a corner kept wasn't the primitive's (never) */
+  uint32_t faces, face_polys; /* portals' faces kept, and their polygons */
+  uint32_t face_old;    /* faces left to the vertex table */
 } SkyCutMade;
 typedef struct SkyCutRead { /* the reader's */
   uint32_t id;       /* the list asked last */
   uint32_t lists, none; /* lists asked; those with no portal in them */
   uint32_t found;    /* polygons answered */
-  uint32_t absent;   /* between a list's first and last, and not in it: a portal's face, or one left out */
+  uint32_t absent;   /* between a list's first and last, and not in it: one left out */
 } SkyCutRead;
 
 typedef struct SkyCut {
@@ -107,12 +168,15 @@ typedef struct SkyCut {
   SkyCutList *l;      /* the one being written */
   const uint32_t *id; /* where the draw's id is (NdCursor id); NULL until the first portal */
   uint32_t first;     /* where the portal being drawn starts in it */
-  int out;            /* no room: this portal isn't kept */
+  int face;           /* ... its face, not its sky */
+  int out;            /* this one isn't kept: no room (or a face the table has to answer) */
   double ox, oy, h;   /* the portal's projection */
   long long m[SKY_CUT_VERTS][3]; /* the sector's vertices as the GTE summed them (NgteRtp m1-3) */
   SkyCorner v[SKY_CUT_VERTS];    /* ... and worked out, when a triangle first needs one */
   SkyCorner t[3];                /* the triangle being cut */
   SkyCorner wait[SKY_CUT_WAIT][3]; /* the halves on the clipper's stack, by their place there */
+  SkyFace f;                     /* the face being cut */
+  uint32_t face_wait[SKY_CUT_WAIT][3]; /* ... and its halves in the queue: SkyFace.on */
   SkyCutMade made;
   SkyCutRead read;
 } SkyCut;
@@ -159,6 +223,35 @@ void psx_sky_cut_end(SkyCut *s);
  * it has none */
 int psx_sky_cut_side(SkyCorner *o, const SkyCorner *from, const SkyCorner *to, uint32_t e0, uint32_t e1, int t,
                      uint32_t key);
+
+/* ---- a portal's face (sky_clip_hand.c), in the order they are called ---- */
+
+/* the outline: how many points and sides it has; then the way the sides run, each
+ * point's sums (the projection's rows times the point less the camera), and the point
+ * each of the clipper's sides starts from. 0: more than there is room for, no face */
+static inline int psx_sky_face_outline(SkyCut *s, int points, int sides) {
+  const int ok = points <= SKY_FACE_SIDES && sides <= SKY_FACE_SIDES;
+  s->f.points = ok ? points : 0;
+  s->f.sides = ok ? sides : 0;
+  return ok;
+}
+/* a face begins (as psx_sky_cut_begin), then each of the clipper's sides with its two
+ * words: a point whose place isn't at its pixel leaves the face to the table */
+SkyCut *psx_sky_face_begin(SkyCut *s, const uint32_t *id, const void *prim, int ofx, int ofy, int h, int sides);
+void psx_sky_face_side(SkyCut *s, int side, uint32_t from, uint32_t to);
+/* one of its two triangles begins, of these screen words: the picture's corners */
+void psx_sky_face_tri(SkyCut *s, const uint32_t *xy);
+/* ... or the half that waited at that place in the queue */
+void psx_sky_face_half(SkyCut *s, uint32_t place);
+/* the triangle is cut at that side of the outline: the corners outside it, as
+ * OutsideEdge gives them; place: where the half that waits lies in the queue */
+void psx_sky_face_split(SkyCut *s, uint32_t out, int side, uint32_t place);
+/* what is left of it is drawn (as psx_sky_cut_put) */
+void psx_sky_face_put(SkyCut *s, const void *xy0, const uint32_t *xy);
+void psx_sky_face_end(SkyCut *s);
+
+/* The place of a corner on those lines, whose pixel is key */
+void psx_sky_face_place(const SkyFace *f, uint32_t on, uint32_t key, double *x, double *y);
 
 /* ---- the walk's (vcache.c) ---- */
 

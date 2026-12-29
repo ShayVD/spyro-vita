@@ -15,7 +15,8 @@
 
 enum { MUT_WINDING = 1, MUT_BIAS, MUT_COLOUR, MUT_CENTRE, MUT_ROTATION, MUT_BOUNDS, MUT_CUT, MUT_MARKS,
        MUT_STALE, MUT_FENCE, MUT_EARLY, MUT_NEAR, MUT_RECORD, MUT_RUNS, MUT_CORNERS,
-       MUT_CUT4, MUT_ORIENT, MUT_PIECE, MUT_PLACE, MUT_EDGE, MUT_NOSUB, MUT_BACK, MUT_ROOM, MUT_SLIVER, MUT_KEY };
+       MUT_CUT4, MUT_ORIENT, MUT_PIECE, MUT_PLACE, MUT_EDGE, MUT_NOSUB, MUT_BACK, MUT_ROOM, MUT_SLIVER, MUT_KEY,
+       MUT_HIDDEN = 28 /* (26 and 27: psx_terrain.h's terrain_check_part) */ };
 #if TERRAIN_TEST
 extern int g_terrain_mutant;
 #define MUTANT(m) (g_terrain_mutant == (m))
@@ -1305,6 +1306,27 @@ static void sector_check(const TerrainLevel *lv, const uint8_t *table, TerrainLe
   for (lp = 0; lp < 2; lp++)
     if (!l->moved[lp][i] && sector_diff(&s, l->base + l->base_at[i], lp, &d))
       l->moved[lp][i] = 1;
+}
+
+/* A mesh reaches the renderer in a list that is shown, and the one before it
+ * can't go until then. So a hidden draw starts none: two attract demos, whose
+ * lists nobody walks, left two meshes the renderer never took, and no level
+ * after them could have one (#404). The mesh there is kept, but another
+ * level's or an earlier moment's data has been seen, so it counts for nothing
+ * more: the next shown draw builds. */
+int terrain_frame_hidden(const TerrainLevel *lv, uint32_t textures, int level, int tick) {
+  const uint8_t *const table = sector_table(lv);
+  uint32_t sig[8];
+  if (MUTANT(MUT_HIDDEN))
+    return 1;
+  if (!g_terrain_exact || !table || !texture_table(lv, textures) || !lv->count || lv->count > TERRAIN_SECTORS)
+    return 0;
+  level_sig(lv, table, textures, level, sig);
+  if (memcmp(sig, s_lv.sig, sizeof sig) || tick < s_lv.tick) {
+    s_lv.sig[0] = ~0u; /* no level's */
+    return 0;
+  }
+  return !s_lv.refused && __atomic_load_n(&s_lm[s_lm_cur].state, __ATOMIC_ACQUIRE) == TERRAIN_READY;
 }
 
 TerrainPacket *terrain_frame(const TerrainLevel *lv, uint32_t textures, int level, int tick, int *claim) {

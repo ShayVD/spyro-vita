@@ -35,7 +35,9 @@
  *
  * With sky_cut=1 (#381, psx_sky_cut.h) each triangle's exact corners go through
  * the same cuts beside it, and the finished polygon's into a list for the walk.
- * What the asm made, its stack and primitives, is the same with 0 and 1. */
+ * What the asm made, its stack and primitives, is the same with 0 and 1.
+ * The face's corners get their places from the outline's exact points, which
+ * Portals() hands over first (PortalOutline, #404). */
 #define RENDER_READABLE 1 /* render_hand.h: no GTE data registers, scratchpad or spill area (D124) */
 #include "render_hand.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
@@ -649,13 +651,39 @@ static u32 PortalSkyFog(u32 a0, u32 a1, u32 a2, u32 a3) {
 
 /* ------------------------------------------------------------ a portal's face */
 
+/* The outline of the face drawn next (cyclorama_hand.c Portals), for its corners'
+ * places (#404): its n points in the world (three words each), which way round the
+ * camera sees them, and the points its sides on screen start from, as many as
+ * D_80077EA0 has. The game has nothing of the kind. */
+void PortalOutline(const s32 *point, int n, int facing, const u8 *from, int sides) {
+  SkyCut *const s = g_sky_cut && g_psyxRtpDeriveHook ? g_sky_cut : NULL;
+  const s16 *const r = (const s16 *)g_Camera; /* the projection's rows, as func_80017B48 has them */
+  const s32 *const eye = (const s32 *)(g_Camera + 0x28);
+  int i, k;
+  if (!s || !psx_sky_face_outline(s, n, sides))
+    return;
+  for (i = 0; i < n; i++, point += 3) {
+    const long long x = (long long)eye[1] - point[1], y = (long long)eye[2] - point[2], z = (long long)point[0] - eye[0];
+    for (k = 0; k < 3; k++)
+      s->f.m[i][k] = r[3 * k] * x + r[3 * k + 1] * y + r[3 * k + 2] * z;
+  }
+  s->f.turn = facing > 0 ? 1 : -1; /* (NextPoint) */
+  for (i = 0; i < sides; i++)
+    s->f.from[i] = from[i];
+}
+
 typedef struct {
   u32 prim;   /* s2: the next primitive */
   u32 slot;   /* s3: the OT slot */
   u32 colour; /* t1: the face's colour with POLY_F3's command byte */
   u32 queue;  /* s1: the queue's end */
   CutRegs r;  /* a2, a3: whatever the cuts leave, passed to the next */
+  SkyCut *cut; /* the corners' own places (#404), or NULL */
 } Face;
+
+/* the outline's side at that place in its list, and a place in the queue, as numbers */
+static int EdgeNumber(u32 edge) { return (int)((edge - (u32)(uintptr_t)P32_ENC(D_80077EA0)) / EDGE_SIZE); }
+static u32 QueuePlace(u32 at) { return (at - P32_ENC(CLIP_STACK)) / 0x10; }
 
 /* A POLY_F3, linked at the OT slot's tail by itself. */
 static void EmitFace(Face *f, u32 xy0, u32 xy1, u32 xy2) {
@@ -694,10 +722,12 @@ static void Queue(Face *f, u32 xy0, u32 xy1, u32 xy2, u32 edge) {
 static void ClipFace(Face *f, u32 p0, u32 p1, u32 p2, u32 edge) {
   for (;;) {
     const u32 *e = HPTR(const u32, edge);
-    u32 q0, q1, junk;
+    const u32 waits = QueuePlace(f->queue); /* where a half that waits goes */
+    u32 q0, q1, junk, out;
     if (!e[EDGE_SET])
       break;
-    switch (OutsideEdge(e, p0, p1, p2, 1)) {
+    out = OutsideEdge(e, p0, p1, p2, 1);
+    switch (out) {
     case 0x00:
       break;
     case 0x08: /* (q0, p1, p2) goes on, (q0, p2, q1) waits */
@@ -736,9 +766,31 @@ static void ClipFace(Face *f, u32 p0, u32 p1, u32 p2, u32 edge) {
     default: /* every corner off */
       return;
     }
+    if (f->cut && out)
+      psx_sky_face_split(f->cut, out, EdgeNumber(edge), waits);
     edge += EDGE_SIZE;
   }
+  if (f->cut) {
+    const u32 xy[3] = {p0, p1, p2};
+    psx_sky_face_put(f->cut, (const void *)P32_DEC((uintptr_t)(MIPS_KUSEG(f->prim) + 0x8)), xy);
+  }
   EmitFace(f, p0, p1, p2);
+}
+
+/* The face's own list, when the outline's points came with it: its sides are the
+ * clipper's, whose words the points must fit */
+static SkyCut *FaceBegin(const Face *f) {
+  const u32 *e = (const u32 *)D_80077EA0;
+  const NgteProj P = ngte_proj_get();
+  SkyCut *s;
+  int n = 0, i;
+  while (e[n * EDGE_WORDS + EDGE_SET])
+    n++;
+  s = psx_sky_face_begin(g_sky_cut, &g_nd.id, (const void *)P32_DEC((uintptr_t)(MIPS_KUSEG(f->prim) + 0x8)), P.ofx, P.ofy,
+                         P.h, n);
+  for (i = 0; i < n; i++, e += EDGE_WORDS)
+    psx_sky_face_side(s, i, e[EDGE_XY0], e[EDGE_XY1]);
+  return s;
 }
 
 /* func_8004FEA0: a portal's face, the two triangles at D_8006CB8C in pColor
@@ -756,12 +808,21 @@ static u32 PortalFace(u32 a0, u32 a1, u32 a2, u32 a3) {
   f.prim = *(u32 *)D_800757B0;
   f.slot = PortalSlot();
   f.r.a2 = a2, f.r.a3 = a3;
-  for (k = 0; k < 2; k++, tri += 3)
+  /* (only while the vertex cache records, as its own hand-overs) */
+  f.cut = g_sky_cut && g_psyxRtpDeriveHook ? FaceBegin(&f) : NULL;
+  for (k = 0; k < 2; k++, tri += 3) {
+    if (f.cut)
+      psx_sky_face_tri(f.cut, tri);
     ClipFace(&f, tri[0], tri[1], tri[2], (u32)(uintptr_t)P32_ENC(D_80077EA0));
+  }
   for (next = P32_ENC(CLIP_STACK); next != f.queue; next += 0x10) {
     const u32 p = MIPS_KUSEG(next);
+    if (f.cut)
+      psx_sky_face_half(f.cut, QueuePlace(next));
     ClipFace(&f, AT32(p), AT32(p + 4), AT32(p + 8), AT32(p + 0xC));
   }
+  if (f.cut)
+    psx_sky_face_end(f.cut);
   *(u32 *)D_800757B0 = f.prim;
   return 0; /* void at every caller (cyclorama_hand.c) */
 }

@@ -12,6 +12,15 @@ target_include_directories(spyro_platform_linux32 PRIVATE
   "${CMAKE_SOURCE_DIR}/src/game") # present.h only
 target_link_libraries(spyro_platform_linux32 PUBLIC spyro_platform_common)
 target_compile_options(spyro_platform_linux32 PRIVATE ${SPYRO_HOST_FLAGS})
+if(SPYRO_HOST STREQUAL "linux32")
+  # With terrain_gpu=1 gpu_soft.c draws the ground in float, pixel by pixel
+  # (soft_tri). The i686 default is the x87 unit, which qemu-i386 works out in
+  # software: the sweep's owner rows (tests/sweep) were on their way to over
+  # three hours, from 17 minutes. That work alone runs 2 to 3.6 times faster there with SSE
+  # (#404). This file only; the other hosts have no x87 code.
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/gpu_soft.c" PROPERTIES
+    COMPILE_OPTIONS "-msse2;-mfpmath=sse")
+endif()
 
 add_executable(spyro main.c)
 target_link_libraries(spyro PRIVATE spyro_game spyro_platform_linux32
