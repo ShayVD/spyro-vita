@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. **On the Vita it is on by default since #404 (DNNN)**, with `handover=4` (`docs/moby-gpu.md`); `terrain_gpu=0` in `config.txt` turns it off. The Vita has measured the two together in Toasty and Ice Cavern, the longest distance included (section 6, "Measured on the Vita"), with the US disc and on one Vita; the PAL disc isn't measured. On the PC and the PS4, where nothing is measured, it stays 0. Below, "off by default" and "not measured" are what was true when each step was built.
+**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. **On the Vita it is on by default since #404 (DNNN)**, with `handover=4` (`docs/moby-gpu.md`); `terrain_gpu=0` in `config.txt` turns it off. The Vita has measured the two together in Artisans, Toasty and Ice Cavern, the longest distance included (section 6, "Measured on the Vita"), with the US disc and on one Vita; the PAL disc isn't measured. On the PC and the PS4, where nothing is measured, it stays 0. Below, "off by default" and "not measured" are what was true when each step was built.
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -719,7 +719,7 @@ The thresholds are my judgement. 11 ms leaves about 5 ms of a 16.7 ms frame. Bet
 
 ### Measured on the Vita (2026-12-29, #404)
 
-One Vita, the US disc, real time, the same walk with the camera turned; windows of 300 vblanks in play. Logs: `logs/hw-rel2-t1` to `t7`, read by the autopilot's `release-2/read.py`. "Both" is `terrain_gpu=1` with `handover=4`; neither was measured alone here.
+One Vita, the US disc, real time, the same walk with the camera turned; windows of 300 vblanks in play. Logs: `logs/hw-rel2-t1` to `t7`, read by the autopilot's `release-2/read.py`. "Both" is `terrain_gpu=1` with `handover=4`; neither was measured alone in this table.
 
 | | Both off (2 runs) | Both on (2 runs) | On, no setting at all | On, `draw_distance=400` | On, `draw_distance=400` |
 |---|---|---|---|---|---|
@@ -733,6 +733,7 @@ One Vita, the US disc, real time, the same walk with the camera turned; windows 
 | Least free video memory, KB | 14,087 | 9,240 | 9,240 | 9,240 | 8,838 |
 
 - **Every line of the table above is met:** 11.8 ms less where 2.0 was asked, the dearest window under 11 ms, fewer late vblanks. With both on, the late ones are all in windows with a respawn or Game Over.
+- **All four settings in one place:** Artisans, `dd_budget=0`, the means of the seven windows from vblank 6,900 to 8,700 (`logs/hw-rel-b1`, `c1`, `d1` and `d2`, `e1` and `e2`, 2026-12-28). Game thread and walk took 20.97 ms a vblank with both off, 16.86 with `handover=4` alone, 14.50 with `terrain_gpu=1` alone and 10.22 with both; the GPU 7.12, 7.12, 5.18 and 5.17 ms a picture. These runs had virtual vblanks, so they can't say how many are late. An older build three days before (`logs/hw-vh382a1` to `a6`, `terrain_gpu=0`) gave 20.44 with `handover=0`, 17.00 with 3 and 16.42 with 4.
 - **Not measured:** the PAL disc, and the video memory in Sunny Flight, which has the largest mesh.
 
 ## 7. Risks

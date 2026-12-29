@@ -51,8 +51,8 @@ typedef struct {
 #endif
 /* What that terrain may cost the GPU, the one number that keeps a longer
  * distance from taking the GPU's part of a frame: from 7/8 of it on no
- * distance grows, over it they come back. NOT MEASURED on hardware: it is
- * where docs/terrain-gpu.md section 6 gives the design up. */
+ * distance grows, over it they come back. The Vita has room for it (#404,
+ * docs/terrain-gpu.md section 6, whose line for giving the design up it is). */
 #ifndef LOD_GPU_VERTS
 #define LOD_GPU_VERTS 20000
 #endif

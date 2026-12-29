@@ -1,6 +1,6 @@
 # Mobys, Spyro, shadows, glows, particles and the sky on the GPU: the design (#373)
 
-**Status:** a design (D338). Its hand-over is built (#375, #376, #329, #380: `handover=1` to `4`), and **`handover=4` is on by default on the Vita since #404 (DNNN)**, with `terrain_gpu=1`; `handover=0` in `config.txt` turns it off. On the PC and the PS4 it stays 0. Step 1, the level sky (#377), isn't built. The Vita has measured the two together (`docs/terrain-gpu.md`, section 6), not `handover` alone. Below, "off by default" and "not measured yet" are what was true when each part was built. It follows `docs/terrain-gpu.md` (#340).
+**Status:** a design (D338). Its hand-over is built (#375, #376, #329, #380: `handover=1` to `4`), and **`handover=4` is on by default on the Vita since #404 (DNNN)**, with `terrain_gpu=1`; `handover=0` in `config.txt` turns it off. On the PC and the PS4 it stays 0. Step 1, the level sky (#377), isn't built. The Vita has measured `handover=4` alone (Artisans) and together with `terrain_gpu=1` (Artisans, Toasty, Ice Cavern): `docs/terrain-gpu.md`, section 6. Below, "off by default" and "not measured yet" are what was true when each part was built. It follows `docs/terrain-gpu.md` (#340).
 
 Each claim is marked: **read** (in code or a document), **measured** (hardware log or host count, named) or **inferred** (my estimate). No speed gain here is proven.
 
