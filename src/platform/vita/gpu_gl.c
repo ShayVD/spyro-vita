@@ -4326,7 +4326,7 @@ static unsigned vdm_ring_kb(void) {
 static void terrain_exact(void) {
   const int on = s_subpixel && !s_filter;
   if (g_terrain_gpu == 1 && s_swaps && on != g_terrain_exact) /* (the menu's row, #404) */
-    vita_log("gpu: terrain_gpu=1: %s", on ? "on again" : "off, it needs subpixel=1 and tex_filter=0");
+    vita_log("gpu: terrain_gpu=1: %s", on ? "on" : "off, it needs subpixel=1 and tex_filter=0");
   g_terrain_exact = on;
 }
 

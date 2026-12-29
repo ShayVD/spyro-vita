@@ -247,7 +247,7 @@
  *                       rect anyway; the same pixels). 1: the fills only.
  *                       3: 2's audit, poison where 2 writes nothing (a
  *                       picture that differs shows a reader; diagnostic)
- *       terrain_gpu=1   with gpu=1, native_draw 1 or 2, subpixel=1 and
+ *       terrain_gpu=1   with gpu=1, native_draw=1, subpixel=1 and
  *                       tex_filter=0: the GPU draws the far and middle opaque
  *                       terrain from the level's own buffers, and the CPU
  *                       skips those faces (#357, docs/terrain-gpu.md step 3;
@@ -516,6 +516,7 @@ extern int g_nd_ab; /* D91 */
 extern int g_nd_direct; /* D99 */
 extern int g_gpu_clear; /* gpu_soft.c, D111 */
 int psx_terrain_gpu(int mode); /* gpu_walk.c (#355) */
+extern int g_terrain_gpu, g_terrain_exact; /* gpu_walk.c, terrain_mesh.c */
 extern int g_terrain_check;    /* terrain_gl.c (#357) */
 static int s_terrain_gpu;      /* terrain_gpu= (#355, #357): 0 to 3 */
 extern int g_vita_pres_prio; /* pres_thread.c, pres_prio= (#195) */
@@ -1299,14 +1300,18 @@ int main(int argc, char **argv) {
       vita_log("cd: no worker thread for cd_native=1: the sector reads as before");
     }
   }
-  if (s_terrain_gpu && !(g_vita_gpu && (g_native_draw == 1 || g_native_draw == 2))) { /* #404 */
-    vita_log("terrain_gpu=%d: off, it needs gpu=1 and native_draw 1 or 2", s_terrain_gpu);
+  /* #404. 1's land is what EnvDraw leaves out of its records (env_hand.c
+   * GpuBegin); 2 and 3 only sort a walk that has some */
+  if (s_terrain_gpu && !(g_vita_gpu && (s_terrain_gpu == 1 ? g_native_draw == 1 && !g_nd_ab
+                                                          : g_native_draw == 1 || g_native_draw == 2))) {
+    vita_log("terrain_gpu=%d: off, it needs gpu=1 and %s", s_terrain_gpu,
+             s_terrain_gpu == 1 ? "native_draw=1 without nd_ab" : "native_draw 1 or 2");
     s_terrain_gpu = 0;
   }
   if (s_terrain_gpu) /* before the shaders and the first list */
     vita_log("terrain_gpu=%d: %s (#355)", s_terrain_gpu,
              !psx_terrain_gpu(s_terrain_gpu) ? "not a mode: off"
-             : s_terrain_gpu == 1 ? "far and middle opaque terrain from the GPU's own buffers"
+             : s_terrain_gpu == 1 ? "the opaque terrain from the GPU's own buffers"
                                   : "the opaque terrain first, with a depth from its "
                                     "place in the OT walk (2) or its OT slot (3)");
   if (vita_video_init() != 0) {
@@ -1348,6 +1353,14 @@ int main(int argc, char **argv) {
              : s_handover > 2 ? ", the regular and specular mobys', the shadows', the glows' and the dragon ring's"
              : s_handover > 1 ? " and the regular and specular mobys'"
                               : "", g_vc_hand_pins ? "" : "; handover_pins=0: with cracks");
+  vita_log("the ground: terrain_gpu=%d, %s; the models' corners: handover=%d, %s (#404)", g_terrain_gpu,
+           g_terrain_gpu != 1 ? "drawn by the CPU"
+           : g_terrain_exact  ? "drawn by the GPU"
+                              : "off until subpixel=1 and tex_filter=0",
+           g_vc_handover,
+           !g_vc_handover                              ? "looked up"
+           : g_vita_opts.persp || g_vita_opts.subpixel ? "handed over"
+                                                       : "off until the wobble fix is on");
   if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
     s_vc_helper = 0;
     psx_vcache_set_helper(0);
