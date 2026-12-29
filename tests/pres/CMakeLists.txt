@@ -44,8 +44,13 @@ add_test(NAME pres_link
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/link_check.py" "${CMAKE_OBJDUMP}" "${CMAKE_NM}"
                  "${CMAKE_BINARY_DIR}/pres_draw.o" "$<TARGET_OBJECTS:spyro_game_port>"
                  "$<TARGET_OBJECTS:spyro_platform_common>" "$<TARGET_OBJECTS:spyro_game_main>")
+# The flags of the game's objects (cmake/game.cmake): without them the cross
+# compiler makes position-independent code, which names _GLOBAL_OFFSET_TABLE_;
+# the check refuses that name and should. -O2: link_tail's last call is a jump.
+set(link_flags ${SPYRO_ARCH_FLAGS} ${SPYRO_OPT_FLAGS} ${SPYRO_PIC_FLAGS} -fno-stack-protector -O2)
 foreach(part 1 2)
   add_library(test_link_${part} OBJECT test_link.c)
+  target_compile_options(test_link_${part} PRIVATE ${link_flags})
   target_compile_definitions(test_link_${part} PRIVATE LINK_PART=${part})
 endforeach()
 foreach(t static:link_good mutant_1:link_bad mutant_2:link_tail)
@@ -53,6 +58,7 @@ foreach(t static:link_good mutant_1:link_bad mutant_2:link_tail)
   list(GET t 0 name)
   list(GET t 1 calls)
   add_library(test_link_${name} OBJECT test_link.c)
+  target_compile_options(test_link_${name} PRIVATE ${link_flags})
   target_compile_definitions(test_link_${name} PRIVATE LINK_PART=0 LINK_CALLS=${calls})
   add_test(NAME pres_link_${name}
            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/link_check.py" "${CMAKE_OBJDUMP}" "${CMAKE_NM}"
