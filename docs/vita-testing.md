@@ -543,6 +543,16 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
       whole windows in the level; the fullest of the other 6 had 7,709 entries. In Artisans at 2x none
       refused, at most 3,959 entries, 7 ranges and 12,305 pool words.
     - A report's figures are its window's; the host's lines at exit are the whole run's.
+  - `vita the ground: terrain_gpu=1, drawn by the GPU; the models' corners: handover=4, handed over
+    (#404)`, once at the start: both are on without a line in `config.txt` since #404 (DNNN).
+    `terrain_gpu=0` and `handover=0` there turn them off one by one, and the line then says `drawn by
+    the CPU` and `looked up`.
+    - **What each needs.** `terrain_gpu=1`: `gpu=1`, `native_draw=1` without `nd_ab`,
+      `subpixel=1` and `tex_filter=0`. `handover=4`: `gpu=1`, `native_draw=1`, and `persp` or
+      `subpixel`. Without `gpu` or `native_draw` a line of its own says `off, it needs ...` before it.
+    - **The menu's WOBBLE FIX row** turns both off and on again in the middle of a level. The log
+      says `gpu: terrain_gpu=1: off, it needs subpixel=1 and tex_filter=0`, and later `on`;
+      with the fix off no `vcache handover:` line comes.
   - `wobble fix: grid_corner=1 (...), sky_cut=1 (...)`, once at the start (#401): what these two
     rules are in this run. Both are on without a line in `config.txt`; `grid_corner=0` or
     `sky_cut=0` there turns one off, and the line then says `=0 (off`. `sky_cut` takes 0.35 MB, and
@@ -550,8 +560,8 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
     What they cost on a Vita isn't measured yet. An A/B run names both values itself.
   - `vita near_split=1: ...`, once at the start (#400, D349; `near_split=` is 0 by default): the ground's
     nearest pieces keep their corners in 3D. It needs `gpu=1`, `persp=1` and `subpixel=1`; without one of
-    them the line says it is off. It is for `terrain_gpu=0`: with `terrain_gpu=1` the GPU draws these
-    pieces itself. A mirrored piece of wall over the picture means that this GPU doesn't cut a corner
+    them the line says it is off. It is for `terrain_gpu=0`: with `terrain_gpu=1`, the default since
+    #404, the GPU draws these pieces itself. A mirrored piece of wall over the picture means that this GPU doesn't cut a corner
     behind the camera as Vita3K's and the Mac's do.
   - `vcache grid corners:` and `vcache grid corners in-between:` (with `grid_corner=1`, D345): the
     ground's corners the game moved on the screen, the quads with one on such a pixel, those asked

@@ -495,8 +495,9 @@ typedef struct {
   uint32_t top[VCH_N];
 } VcHandStats;
 extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
-extern int g_vc_handover;      /* handover= (default 0; 1 Spyro's, 2 the regular and specular mobys' too, 3 the
-                                  shadows', the glows' and the dragon ring's too, 4 the lit mobys' too) */
+extern int g_vc_handover;      /* handover= (default 0, on the Vita 4 since #404; 1 Spyro's, 2 the regular and specular
+                                  mobys' too, 3 the shadows', the glows' and the dragon ring's too, 4 the lit
+                                  mobys' too) */
 extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
 void psx_vcache_set_handover(int mode); /* before the cache records */
 /* #400: near_split= (default 0): the ground's nearest pieces, those the renderer's

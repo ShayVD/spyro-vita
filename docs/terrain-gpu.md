@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. Its cost on the Vita isn't measured, so the switch stays 0 by default. **Verdict (D337): keep it, off by default, until the Vita has measured it.**
+**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. **On the Vita it is on by default since #404 (DNNN)**, with `handover=4` (`docs/moby-gpu.md`); `terrain_gpu=0` in `config.txt` turns it off. The Vita has measured the two together in Artisans only (the US disc, `dd_budget=0`, which holds the land at 2x), not in a fuller level, not at the longest distance (`dd_budget=auto`) and not with the PAL disc. On the PC and the PS4, where nothing is measured, it stays 0. Below, "off by default" and "not measured" are what was true when each step was built.
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -8,7 +8,7 @@
 - **Order comes from a depth buffer that holds the PS1's own painter's order**, not distance. A face's depth is its place in the ordering table (OT). Terrain writes it; everything else is drawn as today and only tests it.
 - **Step 1 needs no terrain data at all.** It draws today's terrain triangles through that depth buffer. The picture must be identical to today's, so it tests the riskiest idea alone, pixel for pixel.
 - **The GPU takes the middle and far faces first.** Near faces, semi-transparent faces and sectors at the camera stay on today's path until a later step. That first cut removes about half of the terrain's CPU work, not all of it (section 3).
-- **No speed gain is proven.** Only a hardware run can show one, and the switch stays off until then.
+- **The speed gain was open here.** Only a hardware run could show one, so the switch stayed off until #404.
 - **Step 1 on the real Vita (D332, 2026-12-23): the depth order costs the GPU nothing.** A picture takes 6.88 ms with `terrain_gpu=0`, 6.61 with 2 and 6.60 with 3 in Artisans (three runs each, within 0.01), and 6.37, 6.09, 6.09 in Toasty (one run each). Late vblanks in Toasty were 45, 54 and 64: one run each, so not yet told from chance.
 
 Units: "HP units" are world/4, the high-poly transform's units. Function and line claims are for develop at 8f6ecf8. Numbers marked *estimate* were not measured.
@@ -244,6 +244,7 @@ Each is its own merge. With `terrain_gpu=0` every step must give the same answer
 - `func_80016784` notes each filled bucket's first packet and slot while it chains the buckets (`OtSlots`).
 - The walk (`gpu_walk.c`, `walk_keyed`) follows the chain against that table, so it knows each packet's slot, whether it is terrain, and whether it went in before the terrain.
 - A list whose table doesn't match its head is walked without keys and drawn as with 0. The `terrain_gpu=` log line counts those.
+- With mode 1 a list with none of the GPU's terrain in it goes the same way since #404: the wobble fix off, a texture filter, a level that loads, the title, an attract demo in 16:9 (5d), cutscenes, the credits. Before, it was drawn with mode 3's keys, which can swap two terrain faces in one slot when one is see-through. `tests/walk` compares such lists with mode 0's, alone and beside a keyed one.
 
 **The key** is 16 bits, larger is nearer, and bit 0 is 0 for opaque terrain and 1 for everything else. So a primitive in the terrain's own slot is half a step nearer than the terrain, and rounding can't turn the tie.
 
@@ -388,7 +389,7 @@ What is left has these causes: faces drawn affine by the CPU and in perspective 
 - **2 to 8 steps: the fog palettes' rounding.** With the fog's palette row held at 0 on both sides, 284,590 such pixels become 12,655.
 - **One step:** 207,184 pixels keep it without the fog. By the code it is the vertex colours, which the CPU cuts to whole numbers after fading and the shader doesn't. Not tested on its own.
 
-Where nothing is claimed (the title, menus) mode 1 isn't identical to mode 0 either: 4 to 624 pixels of a Vita3K grab differ along edges between two terrain faces. That is mode 3's tie (5a), because mode 1 keeps the CPU's terrain in the same depth pass: all 18 such grabs of the Artisans route equal mode 3's, bit for bit. Two runs of mode 0 are identical (30 grabs), so none of it is noise.
+Where nothing is claimed (the title, menus) mode 1 is mode 0 since #404: a list without a packet goes out without keys. Until then 4 to 624 pixels of a Vita3K grab differed there along edges between two terrain faces: mode 3's tie (5a), because the CPU's terrain went through the same depth pass. What is left of it are the few lists that bring a new mesh to the renderer: they have a packet, nothing is claimed in them yet, and they are still keyed (on the PC one for each mesh, on the Vita 3 to 4).
 
 **The draw-distance limiter can hold a longer distance with `terrain_gpu=1`.** It measures the primitive bytes and records of a draw, and there are fewer (Stone Hill in Vita3K with `dd_budget=1`: 1.09x against 1.57x in one window). So compare pictures with `dd_budget=0`. The game's state doesn't see it: traces and saves are the same.
 
@@ -417,6 +418,8 @@ The check draws each vertex three times with `glDrawArrays`, and vitaGL's own in
 - The game thread checks before the presenter starts that the mesh is this level's and ready. The presenter then claims sectors with its own camera, from its snapshot, and keeps its own packets, notes and counters.
 - Moving vertices are drawn at the game tick's place, as on the CPU path.
 - Both frames share the pools. A version is sent once, so the game's frame after an in-between one usually sends nothing.
+- **A logic draw whose list nobody sees builds no mesh** (#404, `terrain_frame_hidden`). In an attract demo at 16:9 the picture is the presenter's and the logic draw is hidden (D129), so its packet reaches no renderer. A mesh was built there all the same, and a level's mesh is only replaced once the renderer has taken it: after two demos, or a level and a demo, the GPU drew no land until the program ended, without a word in the log. Now the demos' land is the CPU's, as it always was on the screen, and the first shown draw after them builds.
+- `pal50=1` on a 60 Hz display hides the logic draw too (D148). There the GPU draws the land of a level only after a cut in it has shown a logic draw: in the host's walk through Stone Hill's portal it never did, before #404 or since. The picture is right; it only costs what it did. The PAL disc as it runs by default (US timing) isn't concerned.
 
 **Counters, game frame**, as in 5c (host, 60 Hz logic, 4x held, 270 lists a level). "Sent" counts the uploads as cost too.
 

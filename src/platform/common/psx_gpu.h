@@ -163,9 +163,10 @@ typedef struct PsxGpuWalk {
   int noted; /* the list being walked has a packet for the GPU (psx_vcache.h's notes); the game's walk's */
 } PsxGpuWalk;
 
-/* terrain_gpu=1, 2 and 3 (#355, docs/terrain-gpu.md; config, default 0): each
- * vertex a list's walk makes carries its triangle's depth key, 16 bits in
- * the two bytes no GPU renderer reads: dither (high) and a (low). The low
+/* terrain_gpu=1, 2 and 3 (#355, docs/terrain-gpu.md; config: the Vita's default
+ * is 1 since #404, 0 everywhere else): each vertex a list's walk makes carries
+ * its triangle's depth key, 16 bits in the two bytes no GPU renderer reads:
+ * dither (high) and a (low). The low
  * bit is 0 for an opaque terrain triangle, 1 for any other, and a larger key
  * is nearer. A renderer draws the opaque terrain first, with a depth of
  * 1 - key / 65536 tested (less or equal) and written, then the rest in
@@ -178,8 +179,8 @@ typedef struct PsxGpuWalk {
  *     level's buffers (#357, psx_terrain.h). Such a list begins with a split
  *     of texture PSX_TERRAIN_TEXTURE: one triangle, a point, whose r, g and
  *     b are the packet's number, low byte first.
- * Vertices the walk left without keys (mode 0, a list it can't key) have
- * a = 255: not terrain. */
+ * Vertices the walk left without keys (mode 0, a list it can't key, with 1 a
+ * list without a packet) have a = 255: not terrain. */
 #define PSX_KEY_OF(v) ((unsigned)(v)->dither << 8 | (v)->a)
 #define PSX_KEY_TERRAIN(v) (!((v)->a & 1))
 #define PSX_TERRAIN_TEXTURE ((TextureID)0x7E22A115u)
