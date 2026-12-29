@@ -91,7 +91,7 @@ Built on the owner's Mac, never by CI: the shader binaries (`disc/ps4-shaders/`)
 - archives `build/release-ps4/<APP_VER>-<commit>/`: the pkg, its `.sha256`, `SHA256SUMS`, the unstripped `spyro.elf` and `spyro.map` (for crash reports, never attached) and `manifest.txt` (commit, versions, toolchain, the shaders by name and hash, `runtime_validation`). An existing folder is refused;
 - `--upload vX.Y.Z`: HEAD must be that tag and its release a draft (CI's tag run makes it); it attaches the pkg and `.sha256` and never publishes.
 
-The release and test fpkgs have different title IDs, so both can be installed; they share `/data/spyro/`. A release goes the Vita's way (encore-playbooks `vita-release`): a version-bump PR changing `cmake/version.cmake`, an annotated tag, CI's draft release with the VPKs, `release.sh --upload` for the fpkg, the owner installs that exact file and plays it, then publishes.
+The release and test fpkgs have different title IDs, so both can be installed; they share `/data/spyro/`. A release goes the Vita's way (encore-playbooks `vita-release`): a version-bump PR changing `cmake/version.cmake`, an annotated tag that is that version (v1.3.0 is `01.30`: CI makes no draft otherwise, #406), CI's draft release with the VPKs once every job, this `ps4` check too, has passed, `release.sh --upload` for the fpkg, the owner installs that exact file and plays it, then publishes.
 
 ### The renderers (P4, D245)
 
