@@ -45,7 +45,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/sky_cut.c",
         "tests/sky_cut/",
         "tests/pres/",
-        "src/platform/vita/gpu_thread.c"
+        "src/platform/vita/gpu_thread.c",
+        "src/game/lod.h"
       ],
       "started_at": "2026-12-28T22:52+0000",
       "reported": false
