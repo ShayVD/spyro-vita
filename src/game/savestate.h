@@ -17,6 +17,12 @@ extern "C" {
 void savestate_request(int load, int slot);
 int savestate_pending(void); /* a request is waiting */
 
+/* Ask for the next main loop top where a state could be saved, without
+ * saving one (a bug report, #405: a state holds the disc's data). The
+ * outcome is a message as a save's, "STATE READY"; in the tick hook of that
+ * loop top savestate_hash gives the hashes the state's chunks would have. */
+void savestate_request_ready(void);
+
 /* PortPresentBeforeUpdate (present.c): the main loop top. */
 void savestate_point(void);
 
@@ -30,6 +36,7 @@ typedef struct {
   int vblank, gamestate, level;
 } SaveStateInfo;
 int savestate_info(int slot, SaveStateInfo *info, const char **msg);
+void savestate_now(SaveStateInfo *info); /* what a state saved now would say */
 
 /* Where a state is, for the menu: "STONE HILL", "ARTISANS", "TITLE". */
 const char *savestate_label(const SaveStateInfo *info);
@@ -40,9 +47,18 @@ void savestate_set_dir(const char *dir);
 /* Called at the end of every savestate_point (tests on the linux32 host). */
 extern void (*g_savestate_tick_hook)(void);
 
-/* Tests (linux32 --state-hash): the state's chunks hashed now, without
- * writing a file: tag and 32-bit hash per chunk, then the whole. */
+/* The state's chunks hashed now, in memory, without writing a file: tag and
+ * 32-bit hash per chunk, then the whole (linux32 --state-hash, and a bug
+ * report's hashes). max: SAVESTATE_HASHES holds them all; with less, the
+ * last chunks are left out. */
+#define SAVESTATE_HASHES 20
 int savestate_hash(char tags[][5], uint32_t *hashes, int max);
+
+/* The VRAM's hash in four parts: the game's two pictures (x 0-511, y 0-239 and
+ * 240-479), where the pause keeps its copy of one (x 512-767, y 0-223) and the
+ * rest, the textures. A difference in the pictures alone is one of drawing,
+ * and a bug report has no state to find that out from. */
+void savestate_vram_hash(uint32_t h[4]);
 
 #ifdef __cplusplus
 }

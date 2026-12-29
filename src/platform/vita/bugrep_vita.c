@@ -11,8 +11,11 @@
  *               Vita's pad=); steps.txt the late VSyncs (real time) as --hitch
  *               (both as in format 1; with a state loaded, session.txt only)
  *   last.txt    the last bug_report_secs seconds of it (default 60)
- *   state1.bin  a save state of that moment (src/game/savestate.c)
- *   card0, card1  the memory cards as they were at boot
+ *   state1.bin  only with bug_report_state=1 (config.txt, for a developer; no
+ *               menu row): a save state of that moment (src/game/savestate.c).
+ *               It holds the disc's data, so a player's report has none, only
+ *               its chunks' hashes in report.txt (#405)
+ *   card0/, card1/  the memory cards' files as they were at boot
  *   spyro.log, config.txt  copies
  * The input log is psx_bugrep.h's, filled from pad.c each vblank and from
  * vblank.c's real-time catch-up. bug_report=0 turns it off (the menu's
@@ -23,6 +26,8 @@
 #include "psx_bugrep.h"
 #include "psx_region.h"
 #include "psx_state.h"
+#include "psx_gpu.h"     /* g_terrain_gpu */
+#include "psx_terrain.h" /* g_terrain_exact */
 #include "psx_vcache.h"
 #include "../../game/savestate.h"
 #include "../../game/present.h"
@@ -33,6 +38,7 @@
 
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,19 +53,26 @@ extern int g_native_draw, g_nd_fast, g_nd_direct; /* src/game/native_draw.c (D82
 #define B_R1 0x0800
 #define COMBO (B_SELECT | B_L1 | B_R1)
 #define STATS_EVERY 1800 /* a "bugrep:" line every 30 s */
-#define CARD_BYTES (128 * 1024)
+#define CARD_BLOCKS 15 /* libmcrd.c: a card is a folder, a save in it a file of 8 KB blocks */
+#define CARD_BYTES (CARD_BLOCKS * 8192)
 
 int g_vita_bugrep_on = 1; /* bug_report= (savestate_vita.c's BUG REPORTS row) */
 static int s_secs = 60;   /* bug_report_secs= */
 static int s_kb = 4096;   /* bug_report_kb= */
 static int s_test = -1;   /* bug_report_test=V */
+static int s_state;       /* bug_report_state=1: state1.bin too (#405) */
 static int s_want;        /* a report asked for, not yet begun */
-static int s_saving;      /* its state asked for: report_saved() finishes it */
-static int s_req_vblank;  /* the loop top that asked for the state */
+static int s_saving;      /* its loop top asked for: vita_bugrep_saved finishes it */
+static int s_req_vblank;  /* the loop top that asked for it */
 static uint16_t s_prev;   /* the buttons the vblank before (the combo's edge) */
 static char s_dir[400];   /* the report's folder */
-static unsigned char *s_cards[2]; /* the cards at boot (NULL: none) */
-static unsigned s_card_len[2];
+typedef struct {
+  char name[64];
+  unsigned char *p;
+  unsigned n;
+} CardFile;
+static CardFile s_cards[2][CARD_BLOCKS]; /* the cards' files at boot */
+static int s_card_files[2] = {-1, -1};   /* how many; -1: no folder, so no card */
 static int s_loaded;      /* a state of another session was loaded: no replay past it */
 static int s_pend;        /* a save state request waited at the last vblank */
 static int s_pend_vblank = -1; /* the vblank whose pad first saw it */
@@ -80,6 +93,8 @@ enum {
   L_TICK60 = L_HOST, L_CD_NATIVE, L_SPU_NATIVE, L_PAL50,
   L_NATIVE_DRAW, L_ND_FAST, L_ND_DIRECT, /* what the renderers write to the primitive buffers */
   L_VCACHE, /* the vertex cache's mode (persp/subpixel: 2, tex_filter alone: 1; it marks primitives) */
+  L_TERRAIN_GPU, /* in effect: with 1 the CPU writes no primitives for the GPU's terrain (#405) */
+  L_HANDOVER,
   L_N
 };
 static const char *const k_names[L_N] = {
@@ -87,6 +102,7 @@ static const char *const k_names[L_N] = {
     "widescreen", "ws_logic", "ws_exact", "interp", "interp_mobys", "interp_anim",
     "lod_scale", "lod_budget", "lod_free", "skip_logos",
     "tick60", "cd_native", "spu_native", "pal50", "native_draw", "nd_fast", "nd_direct", "vcache",
+    "terrain_gpu", "handover",
 };
 
 typedef struct {
@@ -123,6 +139,8 @@ static void logic_now(Logic *l) {
   v[L_ND_FAST] = g_nd_fast;
   v[L_ND_DIRECT] = g_nd_direct;
   v[L_VCACHE] = g_psyxRtpDeriveHook ? 2 : psx_vcache_polys ? 1 : 0; /* psx_vcache_enable's */
+  v[L_TERRAIN_GPU] = g_terrain_gpu == 1 && !g_terrain_exact ? 0 : g_terrain_gpu; /* terrain_frame's rule */
+  v[L_HANDOVER] = g_vc_handover;
 }
 
 static void host_args(FILE *f, const Logic *logic) {
@@ -243,6 +261,8 @@ int vita_bugrep_config(const char *key, const char *v) {
     s_kb = atoi(v) > 0 ? atoi(v) : 4096;
   else if (!strcmp(key, "bug_report_test"))
     s_test = atoi(v);
+  else if (!strcmp(key, "bug_report_state"))
+    s_state = atoi(v) != 0;
   else
     return 0;
   return 1;
@@ -298,20 +318,46 @@ void vita_bugrep_steps(int vblank, int n) {
 
 /* ---- the report ---- */
 
-static void read_card(int i) {
-  char path[300];
-  FILE *f;
+static void read_card_file(const char *path, CardFile *c) {
+  FILE *f = fopen(path, "rb");
   long n;
-  snprintf(path, sizeof path, "%s/card%d", psx_mcrd_root(), i);
-  if (!(f = fopen(path, "rb")))
+  if (!f)
     return;
   fseek(f, 0, SEEK_END);
   n = ftell(f);
   fseek(f, 0, SEEK_SET);
-  if (n > 0 && n <= CARD_BYTES && (s_cards[i] = malloc((size_t)n)) &&
-      fread(s_cards[i], 1, (size_t)n, f) == (size_t)n)
-    s_card_len[i] = (unsigned)n;
+  if (n > 0 && n <= CARD_BYTES && (c->p = malloc((size_t)n)) != NULL) {
+    if (fread(c->p, 1, (size_t)n, f) == (size_t)n) {
+      c->n = (unsigned)n;
+    } else {
+      free(c->p);
+      c->p = NULL;
+    }
+  }
   fclose(f);
+}
+
+static void read_card(int i) {
+  char dir[300], path[600];
+  struct dirent *e;
+  DIR *d;
+  snprintf(dir, sizeof dir, "%s/card%d", psx_mcrd_root(), i);
+  s_card_files[i] = -1;
+  if (!(d = opendir(dir)))
+    return;
+  s_card_files[i] = 0;
+  while (s_card_files[i] < CARD_BLOCKS && (e = readdir(d)) != NULL) {
+    CardFile *c = &s_cards[i][s_card_files[i]];
+    if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof c->name)
+      continue;
+    snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+    read_card_file(path, c);
+    if (c->n) {
+      snprintf(c->name, sizeof c->name, "%s", e->d_name);
+      s_card_files[i]++;
+    }
+  }
+  closedir(d);
 }
 
 static int write_file(const char *name, const void *p, size_t n) {
@@ -323,6 +369,22 @@ static int write_file(const char *name, const void *p, size_t n) {
     return -1;
   ok = fwrite(p, 1, n, f) == n;
   return fclose(f) == 0 && ok ? 0 : -1;
+}
+
+/* The card's folder in the report, as at boot (port B has a card only when
+ * its folder is there). */
+static int write_card(int i) {
+  char path[600];
+  int k, bad = 0;
+  if (s_card_files[i] < 0)
+    return 0;
+  snprintf(path, sizeof path, "%s/card%d", s_dir, i);
+  sceIoMkdir(path, 0777);
+  for (k = 0; k < s_card_files[i]; k++) {
+    snprintf(path, sizeof path, "card%d/%.63s", i, s_cards[i][k].name);
+    bad |= write_file(path, s_cards[i][k].p, s_cards[i][k].n);
+  }
+  return bad;
 }
 
 static int copy_file(const char *from, const char *name) {
@@ -349,12 +411,14 @@ static FILE *open_in_dir(const char *name) {
   return fopen(path, "w");
 }
 
-/* Right after the state's save, at the same loop top: nothing has run
- * since, so the hashes are the state's. */
+/* At the loop top where a state can be saved (or was, bug_report_state=1):
+ * nothing has run since, so the hashes, worked out in memory, are the
+ * state's. */
 static int write_report(int vblank) {
-  char tags[16][5], path[300];
-  uint32_t hashes[16];
+  char tags[SAVESTATE_HASHES][5], path[300];
+  uint32_t hashes[SAVESTATE_HASHES], vram[4];
   PsxBugrepStats st;
+  SaveStateInfo now;
   Logic l;
   FILE *f;
   int i, n, from;
@@ -385,10 +449,8 @@ static int write_report(int vblank) {
   psx_bugrep_write_pad(f, from, vblank);
   fclose(f);
   for (i = 0; i < 2; i++)
-    if (s_card_len[i]) {
-      snprintf(path, sizeof path, "card%d", i);
-      write_file(path, s_cards[i], s_card_len[i]);
-    }
+    if (write_card(i) != 0)
+      vita_log("bugrep: cannot write card %d into the report", i);
   vita_log("bugrep: report at vblank %d in %s", vblank, s_dir);
   vita_log_flush();
   snprintf(path, sizeof path, "%s/spyro.log", vita_data_dir());
@@ -413,15 +475,23 @@ static int write_report(int vblank) {
   fprintf(f, "pad_types=%d\n", st.pad_types);
   fprintf(f, "changes=%u\nsaves=%u\nloads=%u\nloads_other=%u\ncheats=%u\n", st.changes, st.saves,
           st.loads, st.loads_other, st.cheats);
-  fprintf(f, "cards=%d%d\n", s_card_len[0] > 0, s_card_len[1] > 0);
+  fprintf(f, "cards=%d%d\n", s_card_files[0] > 0, s_card_files[1] > 0);
   fprintf(f, "session=session.txt\n");
   fprintf(f, "vcache=%d\n", s_have_boot ? s_boot.v[L_VCACHE] : l.v[L_VCACHE]); /* 1: no host option */
+  /* no host options: the replay gives them as SPYRO_TERRAIN_GPU and VC_HANDOVER */
+  fprintf(f, "terrain_gpu=%d\nhandover=%d\n", (s_have_boot ? &s_boot : &l)->v[L_TERRAIN_GPU],
+          (s_have_boot ? &s_boot : &l)->v[L_HANDOVER]);
   host_args(f, s_have_boot ? &s_boot : &l); /* the settings at boot: session.txt has the changes */
   fprintf(f, "now_");
   host_args(f, &l);
-  n = savestate_hash(tags, hashes, 16);
+  savestate_now(&now);
+  fprintf(f, "gamestate=%d\nlevel=%d\n", now.gamestate, now.level);
+  n = savestate_hash(tags, hashes, SAVESTATE_HASHES);
   for (i = 0; i < n; i++)
     fprintf(f, "hash.%s=%08x\n", tags[i], (unsigned)hashes[i]);
+  savestate_vram_hash(vram);
+  fprintf(f, "vram.picture0=%08x\nvram.picture1=%08x\nvram.copy=%08x\nvram.textures=%08x\n",
+          (unsigned)vram[0], (unsigned)vram[1], (unsigned)vram[2], (unsigned)vram[3]);
   fprintf(f, "[notes]\n");
   psx_bugrep_write_notes(f);
   return fclose(f) == 0 ? 0 : -1;
@@ -457,9 +527,10 @@ const char *vita_bugrep_saved(const char *msg, int vblank) {
     return NULL;
   }
   s_saving = 0;
-  restore_dir();
-  if (!strstr(msg, "SAVED")) {
-    vita_log("bugrep: the report's state failed (%s)", msg);
+  if (s_state)
+    restore_dir();
+  if (strcmp(msg, s_state ? "STATE 1 SAVED" : "STATE READY")) {
+    vita_log("bugrep: the report's %s failed (%s)", s_state ? "state" : "loop top", msg);
     return "BUG REPORT FAILED";
   }
   if (write_report(vblank) != 0) {
@@ -495,9 +566,14 @@ void vita_bugrep_tick(int vblank) {
   }
   s_req_vblank = vblank;
   s_saving = 1;
-  savestate_set_dir(s_dir);
-  savestate_request(0, 1); /* at the next loop top: state1.bin */
-  vita_log("bugrep: report asked at vblank %d", vblank);
+  if (s_state) {
+    savestate_set_dir(s_dir);
+    savestate_request(0, 1); /* at the next loop top: state1.bin */
+  } else {
+    savestate_request_ready(); /* the same loop top, no file (#405) */
+  }
+  vita_log("bugrep: report asked at vblank %d%s", vblank,
+           s_state ? ", with a save state (bug_report_state=1)" : "");
 }
 
 static void restore_dir(void) {
@@ -515,6 +591,8 @@ void vita_bugrep_init(void) {
   }
   read_card(0);
   read_card(1);
+  vita_log("bugrep: the memory cards at boot: %d and %d files", s_card_files[0] > 0 ? s_card_files[0] : 0,
+           s_card_files[1] > 0 ? s_card_files[1] : 0);
   vita_log("bugrep: recording the pad (L1+R1+SELECT or the menu's SAVE BUG REPORT writes "
            "a report; %d s in last.txt, at most %d KB)",
            s_secs, s_kb);
