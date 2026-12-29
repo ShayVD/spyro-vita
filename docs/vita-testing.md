@@ -33,7 +33,9 @@ The result is `build/vita/spyro-vita.vpk` (title "Spyro Vita", title ID `SPYV000
 01.22). Besides `eboot.bin` and `param.sfo` it holds the bubble icon and LiveArea (drawn at build
 time by `tools/vita/make_livearea.py`, decisions D55, or, as now, converted from `assets/livearea/` (the committed official art), or from your own art in the gitignored `disc/livearea/` when that holds `icon0.png`, `bg.png` and `startup.png`: `tools/vita/livearea_local.sh LOGO TITLE [GATE]` makes them, then re-run cmake; D59), `README.md` and `licenses/`. CI builds the
 same VPK for every pull request and push to `main` (`.github/workflows/build.yml`; locally:
-`docker run --rm -v "$PWD:/work" -w /work vitasdk/vitasdk:latest tools/ci/build_vpk.sh`, D57). Notes:
+`docker run --rm -v "$PWD:/work" -w /work IMAGE tools/ci/build_vpk.sh`, with the
+`vitasdk/vitasdk@sha256:...` that `build.yml` names; with another image the script stops when a library
+isn't the version `THIRD_PARTY_NOTICES.md` names, D57, D350). Notes:
 
 - The VPK is a safe app (`-DSPYRO_UNSAFE=OFF`, the default; D157): it plays a disc image, the extracted files, or the
   PlayStation Store copy's `EBOOT.PBP` from `ux0:data/spyro/`. `-DSPYRO_UNSAFE=ON` (or
