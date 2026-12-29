@@ -66,23 +66,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-28T23:39+0000",
       "reported": false
-    },
-    {
-      "issue": 406,
-      "attempt": 1,
-      "agent": "aaf1351298c78313e",
-      "branch": "feat/406-release-ci-the-tested-vitagl-not",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-406",
-      "files": [
-        ".github/workflows/build.yml",
-        "tools/ci/",
-        "THIRD_PARTY_NOTICES.md",
-        "cmake/version.cmake",
-        "tests/platform/",
-        "docs/ps4-build.md"
-      ],
-      "started_at": "2026-12-28T23:39+0000",
-      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1307,3 +1290,5 @@ continue.
 - 2026-12-29T04:48Z The gates of #406 and #405 now queue for Docker first and take the build and the test lock only at their turn (runtime/autopilot/tmp/gate.sh): before, a waiting gate kept every build of ours waiting.
 - 2026-12-29T05:12Z #404: the corrected counter passes its check on all ten walks (a portal is seen in the same pictures but for level 30's cracks one pixel wide and a few in level 10), recounted by main. Without the fix both on has fewer gaps than both off but deeper ones (8 px or more: 21 pictures against 6; deepest 12.0 against 9.1), nearly all in level 30: the fix of the portals' faces goes into the release if both on passes all ten walks with it. Both off and handover alone pass with it but for one picture (level 50, 8282 in between: 17 pixels in the top two rows, the same in every setting, before and with the fix), a named exception.
 - 2026-12-29T05:37Z #404: with the fix of the portals' faces (8f0a3ffc) all four settings pass all ten walks, recounted by main from the 40 count files: no gap and no overlap of 4 px or more, deepest 3.0 and 1.0, but for the named exception (level 50, 8282 in between; its reason corrected: the clipper's polygon there has no height). Window grabs of the Vita build in Vita3K, level 30, both on, 31 pairs without and with the fix: the arch's open foot is closed, nothing outside the portals changed. A review of the fix's code by four readers and four verifiers runs. Still open: the other settings' and levels' grabs, 4:3, PAL, sky_cut=0 to the byte, linux32's tests, the sweep, the polygon comparison over 35 levels.
+- 2026-12-29T06:29Z #406 is merged (D350): gate PASS (tests ran 1,796 s), a release is built with the tested libraries and only from a tag that is the version. cmake/version.cmake still says 01.22: it has to say the release's version before the tag. The image named by digest and the draft step run for the first time at the release PR and the tag. #405's gate is next.
+- 2026-12-29T06:29Z The review of #404's fix (four readers, four verifiers, 15 findings, all confirmed) found nothing that blocks the release or has to change before the merge; the rare cases and test gaps are #411, for after the release. Level 20's portals aren't flat and no counted walk saw one: they are counted before the merge.
