@@ -201,6 +201,17 @@ static GLuint s_bound_fbo = (GLuint)-1;
 /* terrain_gpu=2, 3 (#355): the bound target's depth buffer holds nothing
  * but this vertex buffer's terrain (s_dok), or nothing at all (s_dclean) */
 static int s_dok, s_dclean;
+/* terrain_gpu=1 (#404): the ground is its list's first draw and the rest is
+ * tested against its depth, so the two belong in one part. s_gsent: 0 while
+ * this vertex buffer's ground isn't sent, then 1 + what sent it, then -1 once
+ * more of the buffer went out after it, counted in s_cut by what sent it.
+ * s_nodepth: buffers of which something went out when that depth was gone */
+enum { CUT_OTHER, CUT_SHOWN, CUT_LATE, CUT_IDLE, CUT_UPLOAD, CUT_FULL, CUT_COUNT };
+static int s_why, s_gsent, s_lost; /* s_lost: this buffer is in s_nodepth */
+static unsigned s_part = 1; /* for the logs: the draws that share one depth */
+static unsigned s_cut[CUT_COUNT], s_nodepth;
+int g_gl_show_why; /* gpu_thread.c: who shows a frame: 1 rt_look, 2 an idle moment, 0 another */
+unsigned g_gl_kept; /* gpu_thread.c: display vblanks at which 1 or 2 would have shown a frame but for such a list */
 static unsigned s_gen, s_use;
 
 /* ---- GL state shadow (issue #169, D171) ----
@@ -1618,7 +1629,9 @@ static void upload_vram(void) {
   int i;
   if (!s_vram_dirty)
     return;
+  s_why = CUT_UPLOAD;
   batch_flush();
+  s_why = CUT_OTHER;
   t0 = now_us();
   gs_active(0);
   gs_bind_tex(s_vram_tex);
@@ -3097,6 +3110,8 @@ static void terrain_in(const GrVertex *v, int count) {
     s_nterr += s_tterr[i / 3] = PSX_KEY_TERRAIN(&v[i]);
   if (!s_dclean) /* the depths there are the last vertex buffer's */
     s_dok = 0;
+  s_gsent = s_lost = 0;
+  s_part++;
 }
 
 void gl_vertices(const GrVertex *vertices, const VCacheVert *side, int count,
@@ -3586,6 +3601,7 @@ static void terrain_issue(const Batch *b) {
     fill_terrain(b->terrain, hw - b->xf[0], hh - b->xf[1], hw, -hh);
   gs_forget();
   s_xattr = 1; /* arrays 3 to 5 may be on */
+  s_gsent = 1 + s_why;
   s_st.gl_draws += st->draws - draws;
   vita_pc(VPC_GL_DRAWS, st->draws - draws);
   vita_pc(VPC_GL_TRIS, (st->indices - indices) / 3);
@@ -3725,7 +3741,9 @@ static void batch_issue(const Batch *b) {
  * from one vertex buffer; the last one is s_batch, which can still grow.
  * What is sent together stands alone: a later part's keys are all nearer
  * than an earlier's, so depths lost between two (a new scene) aren't
- * missed. */
+ * missed. Not so with terrain_gpu=1, where the ground goes first: there the
+ * rest needs the depth it left. A part keeps it over a VRAM upload
+ * (deferred_issue), and gpu_thread.c lets no due present in between (#404). */
 enum { MAX_DEFERRED = 1024 };
 static Batch s_def[MAX_DEFERRED];
 static int s_ndef;
@@ -3770,6 +3788,15 @@ static void deferred_pass(int terrain) {
 
 static void deferred_issue(void) {
   int i, t, terrain = 0;
+  if (s_gsent) { /* the GPU's ground of this list went out before (#404) */
+    bind_fbo(s_def[0].t->fbo);
+    if (s_gsent > 0)
+      s_cut[s_gsent - 1]++;
+    s_gsent = -1;
+    if (!s_dok && !s_lost)
+      s_nodepth++, s_lost = 1;
+    terrain = s_dok; /* still there, as after a VRAM upload: the rest keeps its test */
+  }
   if (s_nterr)
     for (i = 0; i < s_ndef && !terrain; i++)
       if (s_def[i].blend == BM_NONE)
@@ -3799,14 +3826,12 @@ static void deferred_issue(void) {
   s_ndef = 0;
 }
 
-static unsigned s_part = 1; /* for the logs: the draws until the next flush */
 
 static void batch_flush(void) {
   Batch b = s_batch;
   uint64_t t0;
   if (!b.n && !s_ndef)
     return;
-  s_part++;
   s_batch.n = 0;
   t0 = g_vita_opts.gpu_parts || g_vita_opts.gpu_fused == 2 ? now_us() : 0;
   if (g_terrain_gpu) {
@@ -3816,6 +3841,8 @@ static void batch_flush(void) {
   } else {
     batch_issue(&b);
   }
+  if (!s_gsent || !s_dok) /* else the next draws still test against this one's ground */
+    s_part++;
   if (!t0)
     return;
   t0 = now_us() - t0;
@@ -3950,7 +3977,9 @@ static void draw_triangles(int start_vertex, int triangles) {
         s_def[s_ndef++] = s_batch; /* kept for its two passes (#355) */
         s_batch.n = 0;
       } else {
+        s_why = s_ndef >= MAX_DEFERRED - 1 ? CUT_FULL : CUT_OTHER;
         batch_flush();
+        s_why = CUT_OTHER;
       }
       s_batch.t = t, s_batch.x0 = x0, s_batch.y0 = y0, s_batch.x1 = x1, s_batch.y1 = y1;
       s_batch.ox = s_org_x, s_batch.oy = s_org_y, s_batch.blend = s_blend;
@@ -4899,7 +4928,9 @@ static void present_display(void) {
  * (widescreen, 60 fps; wide: drawn 16:9), or with slot -1 the display rect.
  * hd_shot: also a 960x544 PNG for that vblank (shot_hd=1). */
 void gl_present(int slot, int wide, int hd_shot) {
+  s_why = CUT_SHOWN + g_gl_show_why;
   batch_flush();
+  s_why = CUT_OTHER;
   enc_begin();
   gprof_enter(PROF_PRESENT);
   dynres_picture(s_ovl != NULL); /* the scale the next frames' targets take (D75) */
@@ -5011,10 +5042,17 @@ void gl_report(int vblank) {
     vita_log("gpu %d: terrain_gpu=%d: %u lists keyed, %u not; triangles: %u opaque terrain, %u "
              "semi-transparent terrain, %u others; %u packets put in before the terrain, %u on "
              "the tie rule's other side; %u parts in two passes, %u runs, %u depth clears of "
-             "their own, %u ranges (#355)",
+             "their own, %u ranges (#355); lists cut after the GPU's ground: %u by a late frame shown, "
+             "%u by one shown while idle, %u by another present, %u by a VRAM upload, %u by a full "
+             "list of batches, %u by anything else; %u went on without the ground's depth; %u vblanks "
+             "kept back until such a list's end (#404)",
              vblank, g_terrain_gpu, k.lists, k.plain, k.terrain, k.semi, k.other, k.before, k.ties,
-             s_dst3.parts, s_dst3.runs, s_dst3.clears, s_dst3.ranges);
+             s_dst3.parts, s_dst3.runs, s_dst3.clears, s_dst3.ranges, s_cut[CUT_LATE], s_cut[CUT_IDLE],
+             s_cut[CUT_SHOWN], s_cut[CUT_UPLOAD], s_cut[CUT_FULL], s_cut[CUT_OTHER],
+             s_nodepth, g_gl_kept);
+    s_nodepth = g_gl_kept = 0;
     memset(&s_dst3, 0, sizeof s_dst3);
+    memset(s_cut, 0, sizeof s_cut);
   }
   if (g_terrain_gpu == 1) {
     char line[1024];

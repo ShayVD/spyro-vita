@@ -268,6 +268,7 @@ Each is its own merge. With `terrain_gpu=0` every step must give the same answer
 | In-between frame | the presenter has a table of its own (`g_pres_ot_slots`) |
 | Title, credits, no terrain | nothing is terrain, so nothing is held to two passes |
 | A second list, or the same one again, over the first | keyed nearer than everything before it, with no terrain |
+| A picture due in the middle of a list (Vita, `present_due=1`) | modes 2 and 3: a later part's keys are all nearer, so the depth lost with the scene isn't missed. Mode 1 sends the whole ground first and needs its depth until the list's end, so the picture waits for that end (#404, `s_ground` in `gpu_thread.c`; section 5e) |
 
 ### 5b. The draw path for step 3 (#367)
 
@@ -535,6 +536,11 @@ No faces were noted, so net of the notes is the same.
 - **A picture's index list always fits** its buffer, even with every sector in view, some moved, and a full near atlas (`check_room`, mutant 23). Were it ever refused, the picture would have no terrain, so the renderers count it as a lost packet, and the CPU draws the next ones.
 - **Vertices over 12,000 in a picture** (1x / 2x / 4x): Ice Cavern 14,346 (2x) and **17,107** (4x), Lofty Castle 12,972 / 15,208 / 15,361, Sunny Flight 13,826 (2x) and 14,593 (4x), Gnasty's Loot 13,510 / 13,526 / 13,429, Dream Weavers 13,340 (2x) and 12,966 (4x), Crystal Flight 13,548 (4x).
 - **Memory in the worst level** (Sunny Flight): 1,431 KB of vertices and indices, 1,168 KB of pools, 2 MB of atlases and 1 MB for the near atlas: 5.5 MB of video memory.
+
+**A list is one part on the GPU** (#404). The ground is the first draw, and everything after it is tested against its depth. Two things could come in between on the Vita, and what followed was then drawn over the hills:
+- **A picture shown in the middle of the list.** The render thread looks for a picture that is due after every few commands, and when it has nothing to run. Showing one ends the GPU's scene, and the depth goes with it. Now it waits from the ground's split to the last draw of that vertex buffer, and the render thread looks again right after that draw (`ground_over`). Without that look the list's own picture was filed first, and as only the newest picture that is due is shown, the one kept back could be dropped. Nothing can starve: a new picture only comes with the end of a list, and any command that isn't part of a list ends the wait too.
+- **A VRAM upload.** It is sent before the first textured draw that needs it, which can be the one after the ground. It ends no scene, so the draws after it keep their test (`deferred_issue`), and the CPU's replay of the picture does the same.
+- The `gpu N: terrain_gpu=1:` line counts the lists that were cut, those that went on without the ground's depth (that number has to be 0) and the vblanks at which a picture was kept back (`docs/vita-testing.md`). The PC has no render thread, but there too a list that goes out in more than one part loses its test. `terrain_gpu` is 0 there; #411.
 
 **Pictures**, mode 0 against 1 at a held 2x, on the PC, only pairs of the same vblank. Pixels over 32 of 2,088,960, and those left when a pixel may lie 2 pixels off:
 

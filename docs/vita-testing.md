@@ -550,6 +550,14 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
     - **What each needs.** `terrain_gpu=1`: `gpu=1`, `native_draw=1` without `nd_ab`,
       `subpixel=1` and `tex_filter=0`. `handover=4`: `gpu=1`, `native_draw=1`, and `persp` or
       `subpixel`. Without `gpu` or `native_draw` a line of its own says `off, it needs ...` before it.
+    - **A list cut after the ground.** With `terrain_gpu=1` the `gpu N: terrain_gpu=1:` line ends with
+      three counts. `N went on without the ground's depth` has to be 0: in those lists something was
+      drawn over the hills for one picture. The counts before it, `lists cut after the GPU's ground`,
+      say why a list went to the GPU in more than one part once its ground was sent (the first cause
+      only). `by a late frame shown`, `by one shown while idle` and `by another present` cost the
+      depth, so they are 0 too; `by a VRAM upload` keeps it since #404. `N vblanks kept back until
+      such a list's end` counts the vblanks at which a picture would have been shown in the middle of
+      such a list; it is shown right after the list instead.
     - **The menu's WOBBLE FIX row** turns both off and on again in the middle of a level. The log
       says `gpu: terrain_gpu=1: off, it needs subpixel=1 and tex_filter=0`, and later `on`;
       with the fix off no `vcache handover:` line comes.
