@@ -38,7 +38,12 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/terrain_mesh.c",
         "src/platform/common/psx_gpu.h",
         "src/game/present.h",
-        "src/platform/common/psx_terrain.h"
+        "src/platform/common/psx_terrain.h",
+        "src/game/sky_clip_hand.c",
+        "src/game/cyclorama_hand.c",
+        "src/platform/common/psx_sky_cut.h",
+        "src/platform/common/sky_cut.c",
+        "tests/sky_cut/"
       ],
       "started_at": "2026-12-28T22:52+0000",
       "reported": false
@@ -1295,3 +1300,4 @@ continue.
 - 2026-12-29T03:05Z #404, the portals' faces (level 30 at 1x, 484 to 493 pictures with a face in view, recounted by main): gaps of 4 px or more in 75 pictures with both off, 69 with handover=4, 55 with terrain_gpu=1, 41 with both; of 8 px or more in 1, 2, 3 and 12, the deepest 8.0, 8.0, 8.1 and 12.0 px; the longest run 4, 4, 5 and 4 shown pictures. Main's rule (no run over 2 pictures) isn't met, so: a small fix in a commit of its own, only if the trace shows #381's cause for the face (its cut corners looked up by their pixel); conditions fixed before the numbers (sent to the worker, in tmp/loop-details.md); else one setting off or the owner's choice. The Vita's VPK waits for it. Save states: every crossed load passes on the Vita build in Vita3K (the last one too, 21 of 21 shots the same after the load).
 - 2026-12-29T03:24Z The pieces with another texture in Vita3K's window are Vita3K's own (runs/vita/release-2/eye/diag.sh, outcomes fixed beforehand): with a test build that writes one texel back with its own value after each decode 6 of 6 runs are clean, without that write 7 of 10 are not. Vita3K copies the atlas and protects its pages only afterwards, so a CPU write in between is lost; the Vita's GPU reads the atlas in place. The Vita session gets two picture runs instead of four, about 55 minutes in all; another texture there would still block the release.
 - 2026-12-29T03:24Z #404's gaps at far portals: the wobble fix takes no exact place more than 8 pixels from the clipper's (vcache.c hk_place) and the face's first cuts lie far outside the portal, so one end of a side stays behind and the side runs askew (200 of 206 wrong corners in the worker's trace; the other 6 by another point on the pixel). All four settings have it. A remedy is worked out on paper before any code. #405: its replays end in a mismatch, a report with both settings off is replayed as the control; not #349's words.
+- 2026-12-29T03:31Z #404, the portals' faces: the fix is approved by main on paper numbers (level 30 at 1x: gaps of 4 px or more 75 to 2, of 8 or more 1 to 0; level 10 at 1x 8 to 0, at 4x 10 to 1; no overlap). Each corner of the face keeps which sides of the outline and of the picture it lies on and gets its place from those, not cut by cut; behind sky_cut, nothing in the vertex table's rules changes. Paths added to the entry and the issue. The proof is pictures with the arch in them: the paper tool measures against the outline the rule uses. Then a review that tries to break it, and the sweep again.
