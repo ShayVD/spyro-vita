@@ -1,6 +1,6 @@
 # Terrain in float on the GPU: the design (#340, stage 1)
 
-**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. **On the Vita it is on by default since #404 (DNNN)**, with `handover=4` (`docs/moby-gpu.md`); `terrain_gpu=0` in `config.txt` turns it off. The Vita has measured the two together in Artisans only (the US disc, `dd_budget=0`, which holds the land at 2x), not in a fuller level, not at the longest distance (`dd_budget=auto`) and not with the PAL disc. On the PC and the PS4, where nothing is measured, it stays 0. Below, "off by default" and "not measured" are what was true when each step was built.
+**Status:** steps 1 to 6 are built (#355, section 5a; #356; #357, section 5c; #358, section 5d; #359, section 5e; #360, section 5f). With `terrain_gpu=1` the GPU draws all opaque terrain of a level from buffers, near faces, moving terrain and the in-between frame included, at a distance of its own. **On the Vita it is on by default since #404 (DNNN)**, with `handover=4` (`docs/moby-gpu.md`); `terrain_gpu=0` in `config.txt` turns it off. The Vita has measured the two together in Toasty and Ice Cavern, the longest distance included (section 6, "Measured on the Vita"), with the US disc and on one Vita; the PAL disc isn't measured. On the PC and the PS4, where nothing is measured, it stays 0. Below, "off by default" and "not measured" are what was true when each step was built.
 
 **The idea.** Today the game's code projects each terrain vertex to a whole pixel, and the wobble fix (`src/platform/common/vcache.c`) looks up the exact position afterwards. Here the terrain's static data goes into GPU buffers once per level, and the vertex shader transforms it in float. OpenPete does this (`github.com/tyscorp/openpete` at f5ec9f6f, MIT).
 
@@ -624,7 +624,7 @@ No faces were noted, so net of the notes is the same.
 | **Fog levels, a level that loads, a demo's hidden draws, a new level** | 1x, as before. A new gamestate in the same level (a pause, a dialogue) keeps the terrain's distance |
 | **Steps** | Up 1/32 of 1x a draw, down 1/16. Never by halves |
 
-- **`LOD_GPU_VERTS` is 20,000 and isn't measured.** It is section 6's drop line, in one place (`src/game/lod.h`). No level reaches it. The hardware run gives it its value.
+- **`LOD_GPU_VERTS` is 20,000, and the Vita has room for it** (2026-12-29, section 6). It is section 6's drop line, in one place (`src/game/lod.h`). On the host's routes no level reached it; on the Vita's walk in Ice Cavern a picture had up to 23,683 and the distance came back, as it should. The 300 vblanks with the most (19,657 on average) took the GPU 4.70 ms a picture, at most 6.78 ms between two pictures, with no late vblank.
 - **`LOD_GPU_OWN` 0** (same place) ties the terrain back to the mobys' distance.
 - **One distance per sector.** The faces the CPU still draws of it (water and glass in 6 levels, a sector the packet has no room for) use the terrain's distance too, so they end where the land around them ends. They cost 11.7 KB a draw at most (Crystal Flight); the other five levels stay under 5.2 KB.
 - **When the GPU stops** (a lost packet, a load, `subpixel=0`), the CPU's terrain is at the mobys' distance in that same draw, and the GPU's starts from there again.
@@ -716,6 +716,24 @@ Passing these means "worth a hardware run". It doesn't mean faster.
 | Step 3, frame rate | No more late vblanks than with 0 | More, on either route |
 
 The thresholds are my judgement. 11 ms leaves about 5 ms of a 16.7 ms frame. Between two columns, the pictures decide.
+
+### Measured on the Vita (2026-12-29, #404)
+
+One Vita, the US disc, real time, the same walk with the camera turned; windows of 300 vblanks in play. Logs: `logs/hw-rel2-t1` to `t7`, read by the autopilot's `release-2/read.py`. "Both" is `terrain_gpu=1` with `handover=4`; neither was measured alone here.
+
+| | Both off (2 runs) | Both on (2 runs) | On, no setting at all | On, `draw_distance=400` | On, `draw_distance=400` |
+|---|---|---|---|---|---|
+| Level | Toasty | Toasty | Toasty | Toasty | Ice Cavern |
+| Distance budget | `dd_budget=0` | `dd_budget=0` | `auto` | `auto` | `auto` |
+| Game thread and walk, ms a vblank | 22.50, 21.28 | 10.04, 10.09 | 9.52 | 10.09 | 8.86 |
+| GPU, ms a picture, the dearest window | 8.34, 8.36 | 5.92, 5.96 | 5.84 | 6.09 | 4.96 |
+| Late vblanks | 154, 124 | 42, 43 | 40 | 42 | 46 |
+| Lists that went on without the ground's depth | - | 0, 0 | 0 | 0 | 0 |
+| Most vertices of the GPU's land | - | 8,426 | 8,851 | 8,412 | 23,683 |
+| Least free video memory, KB | 14,087 | 9,240 | 9,240 | 9,240 | 8,838 |
+
+- **Every line of the table above is met:** 11.8 ms less where 2.0 was asked, the dearest window under 11 ms, fewer late vblanks. With both on, the late ones are all in windows with a respawn or Game Over.
+- **Not measured:** the PAL disc, and the video memory in Sunny Flight, which has the largest mesh.
 
 ## 7. Risks
 
