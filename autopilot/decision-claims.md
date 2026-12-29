@@ -88,3 +88,4 @@ before its entry is in the decisions log. One line a number: the number, what it
 - D348 #401: grid_corner and sky_cut on by default, before their Vita run (2026-12-28T17:22:36Z)
 - D349 #400: near_split, a wall beside the camera keeps its texture straight, 0 by default (2026-12-28T22:16:49Z)
 - D350 #406: a release is built with the tested libraries, and only from a tag that is the version (2026-12-29T06:29:06Z)
+- D351 #405: a bug report holds no save state, and says which renderer modes it was made with (2026-12-29T10:59:24Z)
