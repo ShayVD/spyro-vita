@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       tag:
-        description: "Tag for the draft release (e.g. v1.00)"
+        description: "Tag for the draft release: the program's version (e.g. v1.3.0)"
         type: string
         default: ""
 
@@ -46,7 +46,13 @@ jobs:
   vita:
     name: Vita VPK
     runs-on: ubuntu-latest
-    container: vitasdk/vitasdk:latest
+    # The image v1.2.2 was built in: vitaGL r1488, as in every test of the game
+    # (#406). `latest` moves on: on 2026-12-17 it had r1574. To move this one,
+    # here and in vita-unsafe: install the new image's libraries on the
+    # developer's machine too, repeat the Vita3K and Vita tests with them, and
+    # change the versions in THIRD_PARTY_NOTICES.md (build_vpk.sh stops when
+    # the two don't agree).
+    container: vitasdk/vitasdk@sha256:6623e256583436f2877bb9f54d2c1cf797f5c648d0b08a40876da17fc3254c2a
     steps:
       - uses: actions/checkout@v7
         with:
@@ -83,7 +89,7 @@ jobs:
   vita-unsafe:
     name: Vita VPK (unsafe)
     runs-on: ubuntu-latest
-    container: vitasdk/vitasdk:latest
+    container: vitasdk/vitasdk@sha256:6623e256583436f2877bb9f54d2c1cf797f5c648d0b08a40876da17fc3254c2a # as vita's
     steps:
       - uses: actions/checkout@v7
         with:
@@ -288,13 +294,18 @@ jobs:
 
   draft-release:
     name: Draft release
-    needs: [no-game-data, vita, vita-unsafe, host-tests]
+    # every job: no draft from a commit on which one of them fails (#406)
+    needs: [no-game-data, vita, vita-unsafe, host-tests, pc, pc-arm64, pc-windows-smoke, ps4]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.draft_release)
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v7
+      - name: The tag is the program's version (cmake/version.cmake)
+        run: tools/ci/check_tag.sh "$TAG"
       - uses: actions/download-artifact@v8
         with:
           name: spyro-vita-vpk
@@ -306,9 +317,7 @@ jobs:
       - name: Attach the VPKs to a draft release (never published here)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
         run: |
-          [ -n "$TAG" ] || { echo "no tag: push a v* tag or give one" >&2; exit 1; }
           if gh release view "$TAG" >/dev/null 2>&1; then
             [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] \
               || { echo "$TAG is already published; not touching it" >&2; exit 1; }

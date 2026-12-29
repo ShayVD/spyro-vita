@@ -975,3 +975,16 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Whole polygons with a wrong depth (#402).
   - 23 at 1x and 2x: 261,707 missing pixels in one standing scene, the same with 0 and 1. The game's own order draws a farther polygon over the ground there.
   - Level 60 (881,653 pixels at 1x) and 51 (158,302): the same with 0 and 1, not looked into.
+
+### D350. A release is built with the libraries it was tested with, and only from a tag that is the version (#406)
+
+- **Why:** the tag's VPKs were built in `vitasdk/vitasdk:latest`. That had vitaGL r1488 for v1.2.0 to v1.2.2, the version every test here ran with, and r1574 (86 commits newer) by 2026-12-14. A release would have shipped a graphics library nobody had run the game with, and a notice naming another version and another LGPL source commit. Nothing compared the tag with the program's version either, which was still 01.22.
+- **The image:** both Vita jobs name the one v1.2.2 was built in by its digest, `sha256:6623e256...` (run 44064239044's log). What `latest` would have changed on 2026-12-17 (run 50103688231): vitaGL only. vitaShaRK, math-neon, SceShaccCgExt, SDL2 and taiHEN were the same versions.
+- **To move it:** install the new image's libraries on the developer's machine too, repeat the Vita3K and Vita tests with them, then change the digest (twice in `build.yml`) and the versions in `THIRD_PARTY_NOTICES.md`.
+- **The check:** `tools/ci/build_vpk.sh` stops before CMake when one of the six libraries isn't the version the notices name (`tools/ci/notice_versions.py`). It still matters with a fixed image, because the script installs plain `sdl2` from vdpm's server at build time.
+  - The versions are written once, in the notices' table, as ``vdpm `PACKAGE VERSION` ``. A library without a row, a row the build doesn't check, and a vitaGL source commit that isn't its version's are faults too.
+  - vdpm's build number (the `-1`) isn't compared.
+- **The tag:** the draft job's first step is `tools/ci/check_tag.sh`: `v1.3.0` needs `SPYRO_APP_VER "01.30"`. Anything that isn't `vX.Y.Z` of that version is refused, `-rc1` too.
+- **The draft waits for every job,** the PC and PS4 ones too.
+- **The notices:** a row for Encore; tiny-AES-c's text in full (its folder isn't in the VPK); players no longer extract the files; the comparison with psxrecomp run again (102 shared lines beside licence texts, all read: idioms, GL and SDL calls, GTE register lists); and that SceShaccCgExt's library brings 11 KB of text with a Sony copyright line into `eboot.bin`.
+- **Checked:** `tests/platform/test_ci_checks.py` (ctest `ci_checks`) runs all of it on made-up input, without Docker or a network: the workflow's last step too, with a made-up `gh` (no release: a draft; a draft: the files again; a published one: untouched). Twelve faults put in on purpose are each caught. No CI run: that comes with the release's pull request.

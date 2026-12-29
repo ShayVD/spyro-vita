@@ -14,3 +14,8 @@ target_compile_options(test_platform_linux32 PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_platform_linux32 PRIVATE -m32 -no-pie)
 add_test(NAME platform_linux32
   COMMAND test_platform_linux32 "${CMAKE_CURRENT_BINARY_DIR}")
+
+# The release CI's checks (tools/ci, .github/workflows/build.yml) on made-up
+# input, without Docker or a network (#406).
+add_test(NAME ci_checks
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_ci_checks.py" "${CMAKE_SOURCE_DIR}")
