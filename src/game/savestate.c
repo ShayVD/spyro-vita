@@ -565,3 +565,16 @@ int savestate_hash(char tags[][5], uint32_t *hashes, int max) {
   hashes[n++] = all;
   return n;
 }
+
+void savestate_vram_hash(uint32_t h[4]) {
+  const uint16_t *v = savestate_plat_vram(PSX_STATE_SAVE);
+  int y;
+  h[0] = h[1] = h[2] = h[3] = 0x811C9DC5u;
+  for (y = 0; y < 512; y++, v += 1024) {
+    const int left = y < 240 ? 0 : y < 480 ? 1 : 3, mid = y < 224 ? 2 : 3;
+    h[left] = hash32((const unsigned char *)v, 1024, h[left]);
+    h[mid] = hash32((const unsigned char *)(v + 512), 512, h[mid]);
+    h[3] = hash32((const unsigned char *)(v + 768), 512, h[3]);
+  }
+  savestate_plat_vram_done(PSX_STATE_SAVE);
+}

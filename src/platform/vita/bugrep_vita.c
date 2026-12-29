@@ -416,7 +416,7 @@ static FILE *open_in_dir(const char *name) {
  * state's. */
 static int write_report(int vblank) {
   char tags[SAVESTATE_HASHES][5], path[300];
-  uint32_t hashes[SAVESTATE_HASHES];
+  uint32_t hashes[SAVESTATE_HASHES], vram[4];
   PsxBugrepStats st;
   SaveStateInfo now;
   Logic l;
@@ -489,6 +489,9 @@ static int write_report(int vblank) {
   n = savestate_hash(tags, hashes, SAVESTATE_HASHES);
   for (i = 0; i < n; i++)
     fprintf(f, "hash.%s=%08x\n", tags[i], (unsigned)hashes[i]);
+  savestate_vram_hash(vram);
+  fprintf(f, "vram.picture0=%08x\nvram.picture1=%08x\nvram.copy=%08x\nvram.textures=%08x\n",
+          (unsigned)vram[0], (unsigned)vram[1], (unsigned)vram[2], (unsigned)vram[3]);
   fprintf(f, "[notes]\n");
   psx_bugrep_write_notes(f);
   return fclose(f) == 0 ? 0 : -1;

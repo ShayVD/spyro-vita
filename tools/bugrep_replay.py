@@ -17,8 +17,8 @@ the moment would have. The state itself (state1.bin) holds the disc's data, so
 only a report made with bug_report_state=1 in config.txt has it (#405), and
 those made before that. The host plays the session from boot with those
 settings and the cards, asks for a save state where the Vita asked
-(vblank_request), so it is written at the next loop top as the Vita's was, and
-hashes every chunk there (--state-hash).
+(vblank_request), so it is written at the next loop top as the Vita's was; its
+chunks are hashed here.
 
 SPYRO must be a native-memory host build (-DSPYRO_NATIVE_MEM=ON,
 docs/host-build.md: build/linux32-native), whose states are format 2 as the
@@ -31,8 +31,15 @@ no build loads the other's state. The check instead:
     are an address in both builds: the same offset into the game's memory
     block (BLCK) or the data labels (LABL), or a code or other image address
     in each. Without it these can't be compared, and the tool names them.
-Exit 0 when the replay reached the same state, 1 when it didn't, 2 when it
-couldn't run (a bad report, a report the host can't replay).
+Two differences are named and let through, because they are known not to be
+the game's: in the pause and the inventory (which the report's own L1+R1+SELECT
+opens) the picture from before that screen (picture_before), and with
+terrain_gpu=1 what older drawings left in memory that is free (unused).
+A difference in the pictures alone gets its own verdict, NOT REPLAYED EXACTLY:
+with terrain_gpu=1 a few pixels differ from one machine to the next.
+Exit 0 when the replay reached the same state, 1 when it didn't (NOT REPLAYED
+EXACTLY too), 2 when it couldn't run (a bad report, a report the host can't
+replay).
 
 What the host can't follow, named with the vblank where the replay stops
 matching: a state loaded that was saved before the session (load-other), a
@@ -48,6 +55,7 @@ lines the host can't follow (its state will then differ)."""
 import argparse
 import collections
 import os
+import re
 import shlex
 import shutil
 import struct
@@ -57,6 +65,22 @@ import sys
 HDR = struct.Struct("<8sII64s6I3iI")  # src/game/savestate.c's Header
 # chunks that hold no address of the build (savestate.c k_chunks)
 NO_ADDRESSES = {"SCRP", "KRAM", "VRAM", "SPU ", "XA  ", "MCRD", "PLAT", "T60 ", "REGN"}
+STACK = slice(0x10000, 0x20000)  # of BLCK: the original's stack, hashed apart as STAK (STACK_LO, STACK_HI)
+# VRAM's four parts (savestate_vram_hash), and the screens that keep a copy of
+# the game's picture over the level's textures while they are open: the pause,
+# the inventory and a flight's results (gamestates/draw.c func_8001A40C, flight.c)
+VRAM_PARTS = ("picture0", "picture1", "copy", "textures")
+VRAM_NAMES = ("the picture at y 0", "the picture at y 240", "the pause's copy of a picture (x 512-767, y 0-223)",
+              "the textures")
+PICTURE_SCREENS = {2, 3, 7}
+# LABL's first label and its size (psx_arena.h PSX_LABELS_PSX), and in it: the
+# game's pointers to the next free byte for primitives and to the end of that
+# room (PortPolySpace), g_Buffers, and the terrain's three 0-ended lists of
+# sectors and polygons (env_hand.c LIST_HIGH, LIST_4X4, LIST_LOW)
+LABELS, LABELS_BYTES = 0x8006BBE0, 61016
+PRIM_NEXT, PRIM_END, BUFFERS = 0x800757B0, 0x80075780, 0x800785D8
+CUR_DB, DB, SCREEN_DRAWS = 0x80075888, 0x80076EE0, 0x800758B8  # g_CurDB, g_DB, how often the pause was drawn
+LISTS = [(0x8006FCF4 + a, 0x8006FCF4 + a + 0x200) for a in (0x1C00, 0x1E00, 0x2000)]
 # where the PAL and the Japanese disc's saves are under --save (region.c save_dir)
 SAVE_DIRS = {"SCES-01438": "pal", "SCPS-10083": "jp"}
 # the settings the host's --schedule changes during a run (schedule.c k_set)
@@ -136,11 +160,99 @@ def explain(a, b, ra, rb):
     return None
 
 
-def compare(path_a, path_b, out=sys.stdout, show=12):
-    """0 when the two states (two builds) are the same but for addresses."""
+def vram_part(x, y):
+    """Which of VRAM_PARTS a pixel is in."""
+    if x < 512:
+        return 0 if y < 240 else 1 if y < 480 else 3
+    return 2 if x < 768 and y < 224 else 3
+
+
+def vram_parts(d):
+    """The four hashes of savestate_vram_hash."""
+    h = [0x811C9DC5] * 4
+    for y in range(512):
+        for x, n in ((0, 512), (512, 256), (768, 256)):
+            k = vram_part(x, y)
+            h[k] = hash32(d[(y * 1024 + x) * 2:(y * 1024 + x + n) * 2], h[k])
+    return h
+
+
+def vram_pixels(xa, xb):
+    """How many pixels of each part differ, and how many of the pictures' by
+    one step of red, green and blue at most."""
+    n = {}
+    for y in range(512):
+        if xa[y * 2048:y * 2048 + 2048] == xb[y * 2048:y * 2048 + 2048]:
+            continue
+        for x, (a, b) in enumerate(zip(struct.unpack_from("<1024H", xa, y * 2048),
+                                       struct.unpack_from("<1024H", xb, y * 2048))):
+            if a != b:
+                k = n.setdefault(vram_part(x, y), [0, 0])
+                k[0] += 1
+                k[1] += a >> 15 == b >> 15 and max(abs((a >> s & 31) - (b >> s & 31)) for s in (0, 5, 10)) == 1
+    return ", ".join(f"{t} pixels of {VRAM_NAMES[k]}" + (f" ({one} by one step of colour)" if k < 2 else "")
+                     for k, (t, one) in sorted(n.items()))
+
+
+def label(chunks, at):
+    return struct.unpack_from("<I", chunks["LABL"], at - LABELS)[0]
+
+
+def picture_before(hdr, chunks):
+    """The picture (0, 1) from before the pause, the inventory or a flight's
+    results opened, at the one loop top where VRAM still has it, or None. The
+    Vita's VRAM gets a picture when somebody reads it: the renderer draws the
+    picture's log again, with the textures of that moment (gpu_gl.c replay).
+    That screen has put its copy of the newer picture over the level's
+    textures, so the older one comes out with wrong ones, in a report and in
+    a save state. The host draws into its VRAM at once and has it right."""
+    if (hdr["gamestate"] not in PICTURE_SCREENS or len(chunks.get("LABL", b"")) != LABELS_BYTES
+            or label(chunks, SCREEN_DRAWS) != 1):
+        return None
+    return 1 if label(chunks, CUR_DB) - hdr["layout"][1] == DB - LABELS else 0
+
+
+def vram_differs(a, b, before):
+    """For two VRAMs (their parts' hashes) that differ: whether only the
+    picture `before` does, whether only pictures do, and what to say."""
+    d = [i for i in range(4) if a[i] != b[i]]
+    text = "only in " + " and ".join(VRAM_NAMES[i] for i in d)
+    known = before is not None and d == [before]
+    if before in d:
+        text += (f". {VRAM_NAMES[before]} is the one from before this screen opened, which the Vita draws again "
+                 "for a report with this screen's textures: it can't be compared")
+    return known, 3 not in d and (2 not in d or before is not None), text
+
+
+def unused(hdr, chunks):
+    """[(chunk, start, end)]: the memory that is free by the game's own books,
+    where only older drawings' leftovers are: the primitives' room past what
+    the last draw wrote, and the terrain's lists past their end's 0. Every
+    draw writes both again from their starts before it reads them."""
+    blk = chunks.get("BLCK", b"")
+    if len(chunks.get("LABL", b"")) != LABELS_BYTES:
+        return []
+    word = lambda at: label(chunks, at)
+    lower, hud = (word(BUFFERS + 4 * i) - hdr["layout"][0] for i in (4, 6))  # m_LowerPolyBuffer, m_HudOTStart
+    lo, hi = (word(at) - hdr["layout"][0] for at in (PRIM_NEXT, PRIM_END))
+    if hdr["gamestate"] in PICTURE_SCREENS:  # they keep the textures under their picture there
+        hi = min(hi, hud - 0x1C200)
+    found = [("BLCK", lo, hi)] if 0 <= lower <= lo < hi <= hud <= len(blk) else []
+    for start, end in LISTS:
+        while start < end and word(start):
+            start += 4
+        found.append(("LABL", start - LABELS, end - LABELS))
+    return found
+
+
+def compare(path_a, path_b, out=sys.stdout, show=12, leftovers=""):
+    """0 when the two states (two builds) are the same but for addresses, the
+    picture of picture_before, and what unused() memory holds when `leftovers`
+    says why that may differ. Both of these are named. 1 when more differs, 2
+    when all of that is in the pictures (VRAM's, and the pause's copies)."""
     ha, ca = read_state(path_a)
     hb, cb = read_state(path_b)
-    ok = True
+    ok, pictures = True, False
     print(f"A {path_a}: build {ha['build']!r}, vblank {ha['vblank']}, gamestate {ha['gamestate']}, "
           f"level {ha['level']}", file=out)
     print(f"B {path_b}: build {hb['build']!r}, vblank {hb['vblank']}, gamestate {hb['gamestate']}, "
@@ -152,9 +264,12 @@ def compare(path_a, path_b, out=sys.stdout, show=12):
     if list(ca) != list(cb):
         print(f"chunks: {list(ca)} / {list(cb)}: differ", file=out)
         return 1
-    ra, rb = regions(ha, ca), regions(hb, cb)
+    ra, rb, but = regions(ha, ca), regions(hb, cb), []
+    fa, fb = unused(ha, ca), unused(hb, cb)
+    free = [(t, max(s, u), min(e, f)) for (t, s, e), (_, u, f) in zip(fa, fb)] if len(fa) == len(fb) else []
+    before = picture_before(ha, ca) if picture_before(ha, ca) == picture_before(hb, cb) else None
     for tag in ca:
-        xa, xb = ca[tag], cb[tag]
+        xa, xb, rest = ca[tag], cb[tag], ""
         if len(xa) != len(xb):
             print(f"chunk {tag}: length {len(xa)} / {len(xb)}", file=out)
             ok = False
@@ -178,16 +293,46 @@ def compare(path_a, path_b, out=sys.stdout, show=12):
         if xa[n4:] != xb[n4:]:
             bad.append((n4, -1, -1))
         desc = ", ".join(f"{n} {k}" for k, n in kinds.most_common())
-        if bad:
+        for t, start, end in free:
+            left = [w for w in bad if t == tag and start <= w[0] < end]
+            if left:
+                print(f"chunk {tag}: {len(left)} words differ in {start:#x}-{end:#x} ({left[0][0]:#x} to "
+                      f"{left[-1][0] + 3:#x}), which is free: what earlier drawings left there"
+                      + (f". {leftovers}" if leftovers else ""), file=out)
+                if leftovers:
+                    but.append(f"{len(left)} words of free memory in {tag}")
+                    bad, rest = [w for w in bad if w not in left], "the rest "
+        if tag == "BLCK" and before is not None:  # the picture as the pause read it, before it made its copy
+            at = label(ca, BUFFERS + 16) - ha["layout"][0]
+            left = [w for w in bad if at <= w[0] < at + 0xE000]
+            if left:
+                print(f"chunk {tag}: {len(left)} words differ in the picture the pause read back "
+                      f"({at:#x}-{at + 0xE000:#x}): " + ", ".join(f"{o:#x} {a:#010x} / {b:#010x}" for o, a, b in left[:show]),
+                      file=out)
+                bad, rest, pictures = [w for w in bad if w not in left], "the rest ", True
+        known, text = False, ""
+        if tag == "VRAM" and len(xa) == 1 << 20:
+            known, only, text = vram_differs(vram_parts(xa), vram_parts(xb), before)
+            text += ". " + vram_pixels(xa, xb)
+            if only and not known:
+                pictures = True
+                print(f"chunk VRAM: {len(xa)} bytes, {len(bad)} words differ, {text}", file=out)
+                continue
+        if known:
+            but.append("one picture in VRAM")
+            print(f"chunk VRAM: {len(xa)} bytes, {len(bad)} words differ, {text}", file=out)
+        elif bad:
             ok = False
             print(f"chunk {tag}: {len(xa)} bytes, {len(bad)} words differ that are not addresses"
-                  + (f" ({desc} addresses)" if desc else ""), file=out)
+                  + (f" ({desc} addresses)" if desc else "")
+                  + (f": {text}" if text else ""), file=out)
             for o, a, b in bad[:show]:
                 print(f"  {tag}+{o:#x}: {a:#010x} / {b:#010x}", file=out)
         else:
-            print(f"chunk {tag}: {len(xa)} bytes, the same but for addresses ({desc})", file=out)
-    print("SAME: the two states differ only in addresses" if ok else "DIFFERENT: see above", file=out)
-    return 0 if ok else 1
+            print(f"chunk {tag}: {len(xa)} bytes, {rest}the same but for addresses ({desc or 'none'})", file=out)
+    print("SAME: the two states differ only in " + ", ".join(["addresses"] + but) + (" (see above)" if but else "")
+          if ok and not pictures else "DIFFERENT: only the pictures, see above" if ok else "DIFFERENT: see above", file=out)
+    return 2 if ok and pictures else 0 if ok else 1
 
 
 def padded(tag):
@@ -202,33 +347,42 @@ def host_env(kv):
             f"VC_HANDOVER={int(kv.get('handover', '0'))}"]
 
 
+def waited(path):
+    """The lists whose terrain the CPU drew because the GPU's buffers weren't
+    ready (terrain_gpu=1), by a log's "terrain1:" lines; None without any."""
+    if not os.path.exists(path):
+        return None
+    n = re.findall(r"terrain1: .*, waited (\d+),", open(path, errors="replace").read())
+    return sum(map(int, n)) if n else None
+
+
 def judge(rep, kv, replay, host_state, out=sys.stdout):
     """0 when the host's replay (its folder, its save state) reached the
     report's state: the hashes, and the states themselves when the report has
     its own."""
-    vstate = int(kv["vblank_state"])
     rep_state = os.path.join(rep, "state1.bin")
     full = os.path.exists(rep_state)
     hdr, chunks = read_state(host_state)
-    # the chunks' hashes at the state's loop top
     want = {padded(k[5:]): v for k, v in kv.items() if k.startswith("hash.")}
-    got = None
-    for line in open(os.path.join(replay, "hash.tsv")):
-        f = line.rstrip("\n").split("\t")
-        if int(f[0]) == vstate:
-            got = dict(x.split("=", 1) for x in f[1:])  # the last line at that vblank: after the save
-    ok, unknown = True, []
-    if got is None:
-        print(f"bugrep_replay: the host had no loop top at vblank {vstate}", file=out)
-        ok, got = False, {}
-        want = {}
-    else:
-        got = {padded(k): v for k, v in got.items()}
-        for tag, x in chunks.items():  # what --state-hash leaves out (REGN)
-            got.setdefault(tag, f"{hash32(x):08x}")
+    got = {}
+    for tag, x in chunks.items():  # as savestate_hash
+        if tag == "BLCK":
+            got["STAK"] = f"{hash32(x[STACK]):08x}"
+            x = x[:STACK.start] + x[STACK.stop:]
+        got[tag] = f"{hash32(x):08x}"
+    ok, pictures, unknown, but = True, False, [], ""
     for tag, h in want.items():
         same = got.get(tag) == h
-        if tag in NO_ADDRESSES:
+        if tag == "VRAM" and not same and full:
+            print(f"hash {tag}: {h} / {got.get(tag)}: DIFFERS: compared below", file=out)
+        elif tag == "VRAM" and not same and all("vram." + p in kv for p in VRAM_PARTS) and tag in chunks:
+            known, only, text = vram_differs([int(kv["vram." + p], 16) for p in VRAM_PARTS],
+                                             vram_parts(chunks[tag]), picture_before(hdr, chunks))
+            print(f"hash {tag}: {h} / {got[tag]}: DIFFERS, {text}", file=out)
+            ok &= known or only
+            pictures |= only and not known
+            but = ", but for one picture in VRAM (see above)"
+        elif tag in NO_ADDRESSES:
             print(f"hash {tag}: {h} / {got.get(tag)}: {'same' if same else 'DIFFERS'}", file=out)
             ok &= same
         elif same or full:
@@ -238,28 +392,39 @@ def judge(rep, kv, replay, host_state, out=sys.stdout):
             print(f"hash {tag}: holds addresses: can't be compared without state1.bin", file=out)
             unknown.append(tag.strip())
     for tag, x in chunks.items():
-        if tag in NO_ADDRESSES and tag not in want and got and x and not full:
+        if tag in NO_ADDRESSES and tag not in want and x and not full:
             print(f"hash {tag}: not in the report", file=out)
             if tag == "REGN":  # reports before #405 have none: PAL's language and slots
                 unknown.append(tag.strip())
             else:
                 ok = False
     if full:
+        why = ""
+        if kv.get("terrain_gpu", "0") == "1":
+            n = [waited(p) for p in (os.path.join(rep, "spyro.log"), os.path.join(replay, "host.txt"))]
+            why = ("With terrain_gpu=1 the CPU draws a level's terrain until the GPU has its buffers, which "
+                   "takes each machine its own time: by the logs {} lists in the report, {} in the replay"
+                   .format(*("?" if x is None else x for x in n)))
         with open(os.path.join(replay, "compare.txt"), "w") as f:
-            rc = compare(rep_state, host_state, out=f)
+            rc = compare(rep_state, host_state, out=f, leftovers=why)
         print(open(os.path.join(replay, "compare.txt")).read(), end="", file=out)
-        ok &= rc == 0
+        ok &= rc != 1
+        pictures |= rc == 2
     else:
-        for k, v in (("vblank", vstate), ("gamestate", kv.get("gamestate")), ("level", kv.get("level"))):
+        for k, v in (("vblank", kv["vblank_state"]), ("gamestate", kv.get("gamestate")), ("level", kv.get("level"))):
             if v is not None and int(v) != hdr[k]:
                 print(f"{k}: {v} / {hdr[k]}: differs", file=out)
                 ok = False
     if not ok:
         print("NOT REPLAYED: the host's state differs (see above)", file=out)
+    elif pictures:
+        print("NOT REPLAYED EXACTLY: the pictures differ (see above), all else that can be compared is the same"
+              + (f"; not compared (the report has no state1.bin): {', '.join(unknown)}" if unknown else ""), file=out)
+        ok = False
     elif full:
-        print("REPLAYED: the host reached the report's state", file=out)
+        print(f"REPLAYED: the host reached the report's state{but}", file=out)
     else:
-        print("REPLAYED: the host reached the report's state as far as its hashes tell; not compared "
+        print(f"REPLAYED: the host reached the report's state as far as its hashes tell{but}; not compared "
               f"(the report has no state1.bin): {', '.join(unknown) or 'nothing'}", file=out)
     return 0 if ok else 1
 
@@ -269,9 +434,9 @@ def judge_self_test():
     import io
     import tempfile
 
-    def state(blk, lab, f1, chunks, vblank=100, level=10):
+    def state(blk, lab, f1, chunks, gamestate):
         h = HDR.pack(b"SPYVSTAT", 2, HDR.size, b"test", blk, lab, f1 + 0x2FFF00, f1 + 0x4FFF00, f1,
-                     f1 + 0x100, vblank, 4, level, len(chunks))
+                     f1 + 0x100, 100, gamestate, 10, len(chunks))
         return h + b"".join(struct.pack("<4sI", t.encode(), len(d)) + d for t, d in chunks)
 
     def chunks(blk, lab, vram=(1, 2, 3, 4), word=0x1234, regn=b""):
@@ -286,7 +451,7 @@ def judge_self_test():
         ("no state, BLCK named", {}, False, {}, 0, "hash BLCK: holds addresses: " + CANT),
         ("no state, VRAM differs", {"vram": (1, 2, 3, 5)}, False, {}, 1, "DIFFERS"),
         ("no state, another level", {}, False, {"level": "11"}, 1, "level: 11 / 10: differs"),
-        ("no state, another vblank", {}, False, {"vblank_state": "101"}, 1, "no loop top at vblank 101"),
+        ("no state, another vblank", {}, False, {"vblank_state": "101"}, 1, "vblank: 101 / 100: differs"),
         ("no state, no level in the report", {}, False, {"level": None, "gamestate": None}, 0, "REPLAYED"),
         ("no state, no hash of VRAM", {}, False, {"hash.VRAM": None}, 1, "hash VRAM: not in the report"),
         ("no state, no hashes", {}, False, "nohash", 1, "NOT REPLAYED"),
@@ -301,17 +466,16 @@ def judge_self_test():
             a, b = chunks(*vita[:2], **change), chunks(*host[:2])
             kv = {"vblank_state": "100", "gamestate": "4", "level": "10"}
             kv.update({"hash." + t: f"{hash32(d):08x}" for t, d in a + [("ALL ", b"a")]})
+            kv.update({"vram." + p: f"{h:08x}" for p, h in zip(VRAM_PARTS, vram_parts(a[2][1]))})
             if edits == "nohash":
                 kv = {k: v for k, v in kv.items() if not k.startswith("hash.")}
             else:
                 kv.update(edits)
                 kv = {k: v for k, v in kv.items() if v is not None}
+            gs = int(kv.get("gamestate", "4"))
             if full:
-                open(os.path.join(rep, "state1.bin"), "wb").write(state(*vita, a))
-            open(os.path.join(rep, "host.bin"), "wb").write(state(*host, b))
-            with open(os.path.join(rep, "hash.tsv"), "w") as f:  # REGN left out, as the host does
-                for v in (99, 100):
-                    f.write(f"{v}\t" + "\t".join(f"{t}={hash32(d):08x}" for t, d in b[:3]) + "\tALL =0\n")
+                open(os.path.join(rep, "state1.bin"), "wb").write(state(*vita, a, gs))
+            open(os.path.join(rep, "host.bin"), "wb").write(state(*host, b, gs))
             out = io.StringIO()
             got = judge(rep, kv, rep, os.path.join(rep, "host.bin"), out=out)
             good = got == want and text in out.getvalue()
@@ -326,6 +490,85 @@ def judge_self_test():
         got = host_env(kv)
         print(f"self-test: {what}: {'ok' if got == want else 'WRONG'} ({' '.join(got)})")
         fails += got != want
+    return fails
+
+
+def places_self_test():
+    """judge() on states that differ in memory the game's books call free, and
+    in the pictures (#405): what is let through, and what beside it isn't."""
+    import io
+    import tempfile
+    LOWER, NEXT, END, HUD = 0x1000, 0x11000, 0x2E000, 0x2E600  # in the block; the pause keeps its textures from 0x12400
+
+    def state(blk, lab, f1, at, gamestate, draws):  # at: (chunk, offset) of the words to change
+        B, L, V = bytearray(0x2F000), bytearray(LABELS_BYTES), bytearray(1 << 20)
+        for lb, v in ((PRIM_NEXT, NEXT), (PRIM_END, END), (BUFFERS + 16, LOWER), (BUFFERS + 24, HUD)):
+            struct.pack_into("<I", L, lb - LABELS, blk + v)
+        struct.pack_into("<I", L, CUR_DB - LABELS, lab + DB - LABELS)  # y 8 was drawn last, y 248 before it
+        struct.pack_into("<I", L, SCREEN_DRAWS - LABELS, draws)
+        struct.pack_into("<2I", L, LISTS[2][0] - LABELS, 5, 6)  # two entries, the end's 0
+        for tag, o in at:
+            struct.pack_into("<H", {"BLCK": B, "LABL": L, "VRAM": V}[tag], o, 0x21)
+        d = ((b"BLCK", B), (b"LABL", L), (b"VRAM", V))
+        h = HDR.pack(b"SPYVSTAT", 2, HDR.size, b"test", blk, lab, f1 + 0x2FFF00, f1 + 0x4FFF00, f1,
+                     f1 + 0x100, 100, gamestate, 10, len(d))
+        return h + b"".join(struct.pack("<4sI", t, len(x)) + bytes(x) for t, x in d)
+
+    px = lambda x, y: ("VRAM", (y * 1024 + x) * 2)
+    low = LISTS[2][0] - LABELS
+    OLD, ONLY = "is the one from before this screen opened", "NOT REPLAYED EXACTLY"
+    cases = [  # what, the words changed, the game state, its draws, terrain_gpu, the state's too, the result, in the output
+        ("free: the first word after the last draw's", [("BLCK", NEXT)], 0, 0, 1, 1, 0, "3 lists in the report, 1 in the replay"),
+        ("free: the last word", [("BLCK", END - 4)], 0, 0, 1, 1, 0, "1 words of free memory in BLCK"),
+        ("the word before the free ones", [("BLCK", NEXT - 4)], 0, 0, 1, 1, 1, "BLCK+0x10ffc: 0x00000021"),
+        ("the word after the free ones", [("BLCK", END)], 0, 0, 1, 1, 1, "BLCK+0x2e000: 0x00000021"),
+        ("a free word and the one before it", [("BLCK", NEXT), ("BLCK", NEXT - 4)], 0, 0, 1, 1, 1, "NOT REPLAYED:"),
+        ("a free word with terrain_gpu=0", [("BLCK", NEXT)], 0, 0, 0, 1, 1, "which is free"),
+        ("the pause: the last free word", [("BLCK", 0x123FC)], 2, 9, 1, 1, 0, "1 words of free memory in BLCK"),
+        ("the pause: its textures after that", [("BLCK", 0x12400)], 2, 9, 1, 1, 1, "BLCK+0x12400: 0x00000021"),
+        ("a list: the first word past its end's 0", [("LABL", low + 12)], 0, 0, 1, 1, 0, "1 words of free memory in LABL"),
+        ("a list: the last entry", [("LABL", low + 4)], 0, 0, 1, 1, 1, "LABL+"),
+        ("a list: the last word", [("LABL", low + 0x1FC)], 0, 0, 1, 1, 0, "1 words of free memory in LABL"),
+        ("the word after the lists", [("LABL", low + 0x200)], 0, 0, 1, 1, 1, "LABL+"),
+        ("the inventory: the picture before it", [px(9, 240), px(9, 479)], 3, 1, 0, 1, 0, OLD),
+        ("the same without the state", [px(9, 479)], 3, 1, 0, 0, 0, OLD),
+        ("the inventory: the newer picture", [px(9, 239)], 3, 1, 0, 1, 1, "1 pixels of the picture at y 0 (1 by one step"),
+        ("the same without the state", [px(9, 239)], 3, 1, 0, 0, 1, ONLY),
+        ("the inventory, drawn twice", [px(9, 479)], 3, 2, 0, 1, 1, ONLY),
+        ("play: a picture", [px(9, 240)], 0, 1, 0, 1, 1, ONLY),
+        ("the same without the state", [px(9, 240)], 0, 1, 0, 0, 1, ONLY),
+        ("the inventory: its copy", [px(767, 223)], 3, 1, 0, 1, 1, ONLY),
+        ("play: a texture there", [px(767, 223)], 0, 1, 0, 1, 1, "NOT REPLAYED:"),
+        ("the same without the state", [px(767, 223)], 0, 1, 0, 0, 1, "NOT REPLAYED:"),
+        ("the inventory: the picture before it and a texture", [px(9, 479), px(768, 0)], 3, 1, 0, 1, 1, "NOT REPLAYED:"),
+        ("the same without the state", [px(9, 479), px(768, 0)], 3, 1, 0, 0, 1, "NOT REPLAYED:"),
+        ("a texture under the pictures", [px(9, 480)], 3, 1, 0, 1, 1, "NOT REPLAYED:"),
+        ("the inventory: the picture it read", [("BLCK", LOWER + 0xDFFC)], 3, 1, 0, 1, 1, "words differ in the picture the pause read"),
+        ("play: the same word", [("BLCK", LOWER + 0xDFFC)], 0, 1, 0, 1, 1, "NOT REPLAYED:"),
+        ("the inventory: the word after that picture", [("BLCK", LOWER + 0xE000)], 3, 1, 0, 1, 1, "NOT REPLAYED:"),
+    ]
+    fails = 0
+    for what, at, gs, draws, gpu, full, want, text in cases:
+        with tempfile.TemporaryDirectory() as rep:
+            a, b = (os.path.join(rep, n) for n in ("state1.bin", "host.bin"))
+            open(a, "wb").write(state(0x88005000, 0x8140ABE0, 0x81000100, at, gs, draws))
+            open(b, "wb").write(state(0x3FBED000, 0x082EEBE0, 0x08049000, [], gs, draws))
+            kv = {"vblank_state": "100", "terrain_gpu": str(gpu), "gamestate": str(gs)}
+            if not full:
+                d = read_state(a)[1]["VRAM"]
+                kv["hash.VRAM"] = f"{hash32(d):08x}"
+                kv.update({"vram." + p: f"{h:08x}" for p, h in zip(VRAM_PARTS, vram_parts(d))})
+                os.remove(a)
+            for name, n in (("spyro.log", (0, 3)), ("host.txt", (1,))):
+                open(os.path.join(rep, name), "w").writelines(
+                    f"[1] terrain1: mesh 1; lists 9, waited {k}, packets 9, lost 0\n" for k in n)
+            out = io.StringIO()
+            got = judge(rep, kv, rep, b, out=out)
+            good = got == want and text in out.getvalue()
+            print(f"self-test: {what}: {'ok' if good else 'WRONG'} ({got}, want {want})")
+            if not good:
+                print(out.getvalue())
+                fails += 1
     return fails
 
 
@@ -356,7 +599,7 @@ def self_test():
         ("a pointer to another place", lambda b, l, f: [b + 0x24] + words(b, l, f)[1:], [1, 2, 3, 4], 1),
         ("a chunk without addresses differs", lambda b, l, f: words(b, l, f), [1, 2, 3, 5], 1),
     ]
-    fails = session_self_test() + judge_self_test()
+    fails = session_self_test() + judge_self_test() + places_self_test()
     with tempfile.TemporaryDirectory() as d:
         a = os.path.join(d, "a.bin")
         open(a, "wb").write(state(*vita, words, [1, 2, 3, 4]))
@@ -470,7 +713,7 @@ def main():
     if args.self_test:
         return self_test()
     if args.compare:
-        return compare(*args.compare)
+        return 1 if compare(*args.compare) else 0
     if not args.report or not args.bin:
         ap.error("REPORT and --bin are needed")
     rep = args.report
@@ -520,7 +763,7 @@ def main():
     # behind the runner, so that it reaches the host inside tools/tc's container
     cmd = shlex.split(args.runner) + host_env(kv) + [
         args.bin, "--disc", args.disc, "--save", os.path.join(out, "save"),
-        "--state-hash", os.path.join(out, "hash.tsv"), "--shot-dir", out]
+        "--shot-dir", out]
     if fmt == "1":  # the pad, then the late VSyncs as a schedule (no --hitch limit)
         cmd += ["--pad", os.path.join(rep, "pad.txt"), "--state", f"{vreq}:save:1",
                 "--frames", str(vstate + 4), "--schedule", os.path.join(rep, "steps.txt")]
