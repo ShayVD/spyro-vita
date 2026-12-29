@@ -45,6 +45,7 @@
 #include "render_hand.h"
 #include "native_draw.h"
 #include "lod.h" /* port_lod_terrain_begin, _end (#360) */
+#include "present.h" /* port_present_hidden (#404) */
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
 #include "terrain_fill.h"
 #include "../platform/common/psx_arena.h" /* PSX_MEM_SIZE */
@@ -2921,7 +2922,10 @@ static TerrainPacket *GpuBegin(int *claim) {
     return NULL;
   {
     const TerrainLevel lv = GpuLevel(0);
-    return terrain_frame(&lv, AT32(ADDR(g_Environment) + 0x18), g_LevelId, g_GameTick, claim);
+    const u32 textures = AT32(ADDR(g_Environment) + 0x18);
+    if (port_present_hidden() && !terrain_frame_hidden(&lv, textures, g_LevelId, g_GameTick))
+      return NULL;
+    return terrain_frame(&lv, textures, g_LevelId, g_GameTick, claim);
   }
 #endif
 }

@@ -1606,6 +1606,65 @@ static void check_check_parts(void) {
   }
 }
 
+/* ---- draws whose list nobody walks (#404) ---- */
+
+/* As env_hand.c's GpuBegin: hidden is port_present_hidden() */
+static TerrainPacket *draw(const TerrainLevel *lv, int level, int tick, int hidden, int *claim) {
+  const uint32_t tex = BASE + lv->size - (uint32_t)sizeof s_tex;
+  TerrainPacket *p;
+  *claim = 0;
+  if (hidden && !terrain_frame_hidden(lv, tex, level, tick))
+    return NULL;
+  p = terrain_frame(lv, tex, level, tick, claim);
+  if (p)
+    terrain_frame_end(p);
+  return p;
+}
+static int in_between(const TerrainLevel *lv, int level, int tick) {
+  int claim;
+  pres_terrain_prepare(lv, BASE + lv->size - (uint32_t)sizeof s_tex, level, tick, 1);
+  return pres_terrain_frame(&claim) && claim;
+}
+
+/* Attract demos in 16:9: the logic draw is hidden, its packets reach no
+ * renderer. Whatever they do, the next level that is shown gets its mesh. */
+static void check_hidden(void) {
+  const TerrainLevel lv = many();
+  TerrainPacket *p;
+  uint32_t builds;
+  int claim, demos, k;
+  for (demos = 0; demos < 4; demos++) {
+    const int play = 40 + demos * 10;
+    p = draw(&lv, play, 100, 0, &claim); /* a level is played */
+    CHECK(p && !claim, "hidden: %d demos: the level after them has no mesh", demos);
+    if (!p)
+      return;
+    take(p);
+    p = draw(&lv, play, 101, 0, &claim);
+    CHECK(p && claim && in_between(&lv, play, 101), "hidden: a level played isn't the GPU's");
+    p = draw(&lv, play, 102, 1, &claim); /* frames by time: hidden, but the renderer has the mesh */
+    CHECK(p && claim && in_between(&lv, play, 102), "hidden: a level's own draw");
+    builds = g_terrain_stats.builds;
+    for (k = 0; k < (demos + 1) * 3; k++) {
+      p = draw(&lv, play + 1 + k / 3, 10 + k % 3, 1, &claim);
+      CHECK(!p && !claim, "hidden: a demo's draw has a packet");
+      CHECK(!in_between(&lv, play + 1 + k / 3, 10 + k % 3), "hidden: a demo has the mesh of the level before");
+    }
+    CHECK(g_terrain_stats.builds == builds, "hidden: %u meshes built for demos", (unsigned)(g_terrain_stats.builds - builds));
+    /* what the demos did to the level's data, nobody has looked at */
+    CHECK(!draw(&lv, play, 103, 1, &claim) && !in_between(&lv, play, 103), "hidden: a mesh from before the demos");
+  }
+  p = draw(&lv, 90, 100, 0, &claim); /* shown once, and hidden before the renderer comes to it */
+  CHECK(p && !draw(&lv, 90, 101, 1, &claim), "hidden: a packet before the renderer has the mesh");
+  if (p)
+    take(p);
+  CHECK(draw(&lv, 90, 102, 1, &claim) && claim, "hidden: none once it has");
+  CHECK(draw(&lv, 90, 101, 1, &claim) == NULL && !in_between(&lv, 90, 101), "hidden: an earlier moment");
+  CHECK((p = draw(&lv, 90, 102, 0, &claim)) && !claim, "hidden: no mesh after an earlier moment");
+  if (p)
+    take(p);
+}
+
 int main(int argc, char **argv) {
   int r = 0;
   if (argc > 3 && strcmp(argv[2], "-m") == 0)
@@ -1622,6 +1681,7 @@ int main(int argc, char **argv) {
     check_parts();
     check_lp_near();
     check_check_parts();
+    check_hidden();
     check_malformed();
   } else if (argc > 2 && strcmp(argv[1], "levels") == 0) {
     r = levels(argv[2]);

@@ -384,6 +384,10 @@ typedef struct {
  * tick: g_GameTick, which starts again with each level. Reads the level's
  * data, so it goes before the frame's animations. */
 TerrainPacket *terrain_frame(const TerrainLevel *lv, uint32_t textures, int level, int tick, int *claim);
+/* First, for a draw whose list won't be shown (port_present_hidden): 1 if it
+ * may call terrain_frame, the renderer having this level's mesh; else the
+ * draw is the CPU's */
+int terrain_frame_hidden(const TerrainLevel *lv, uint32_t textures, int level, int tick);
 /* The game has just written sector s's animations into it: anims' low half
  * not 0xFFFF its LP's, the high half its HP's (SectorLists' word) */
 void terrain_sector_moved(uint32_t s, uint32_t anims);
