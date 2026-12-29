@@ -43,7 +43,8 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/game/cyclorama_hand.c",
         "src/platform/common/psx_sky_cut.h",
         "src/platform/common/sky_cut.c",
-        "tests/sky_cut/"
+        "tests/sky_cut/",
+        "tests/pres/"
       ],
       "started_at": "2026-12-28T22:52+0000",
       "reported": false
@@ -1293,3 +1294,4 @@ continue.
 - 2026-12-29T06:29Z #406 is merged (D350): gate PASS (tests ran 1,796 s), a release is built with the tested libraries and only from a tag that is the version. cmake/version.cmake still says 01.22: it has to say the release's version before the tag. The image named by digest and the draft step run for the first time at the release PR and the tag. #405's gate is next.
 - 2026-12-29T06:29Z The review of #404's fix (four readers, four verifiers, 15 findings, all confirmed) found nothing that blocks the release or has to change before the merge; the rare cases and test gaps are #411, for after the release. Level 20's portals aren't flat and no counted walk saw one: they are counted before the merge.
 - 2026-12-29T06:31Z #405 waits for the owner, not for work: its gate refused to start because the worker reported one refused command (a cleanup of its own run folder with rm -rf and a shell variable, stopped by the built-in safety check; nothing deleted, nothing rerun, no code depends on it). Asked in the session; the issue has needs-owner. On the owner's yes: their words with the date on the report's line, the label off, the gate again.
+- 2026-12-29T06:47Z #404's full linux32 run found one failure so far, pres_link: its tool doesn't follow a file's static functions (outline_area, called by psx_sky_face_end), so it says "not found". Main reproduced it on the Mac, and a copy that follows statics passes (129 functions, 214 outside names, none writable): the program stays 8f0a3ffc's, tests/pres/ is in the entry for the tool's correction with a mutant.
