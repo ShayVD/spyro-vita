@@ -36,9 +36,47 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "tests/walk/",
         "src/game/present.c",
         "src/platform/common/terrain_mesh.c",
-        "src/platform/common/psx_gpu.h"
+        "src/platform/common/psx_gpu.h",
+        "src/game/present.h",
+        "src/platform/common/psx_terrain.h"
       ],
       "started_at": "2026-12-28T22:52+0000",
+      "reported": false
+    },
+    {
+      "issue": 405,
+      "attempt": 1,
+      "agent": "aaf1351298c78313e",
+      "branch": "feat/405-bug-reports-hold-a-save-state-with-the",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-405",
+      "files": [
+        "src/platform/vita/bugrep_vita.c",
+        "src/platform/common/psx_bugrep.h",
+        "src/platform/common/bugrep.c",
+        "src/game/savestate.c",
+        "src/game/savestate.h",
+        "tools/bugrep_replay.py",
+        "tests/savestate/",
+        "README.md"
+      ],
+      "started_at": "2026-12-28T23:39+0000",
+      "reported": false
+    },
+    {
+      "issue": 406,
+      "attempt": 1,
+      "agent": "aaf1351298c78313e",
+      "branch": "feat/406-release-ci-the-tested-vitagl-not",
+      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-406",
+      "files": [
+        ".github/workflows/build.yml",
+        "tools/ci/",
+        "THIRD_PARTY_NOTICES.md",
+        "cmake/version.cmake",
+        "tests/platform/",
+        "docs/ps4-build.md"
+      ],
+      "started_at": "2026-12-28T23:39+0000",
       "reported": false
     }
   ],
@@ -1245,5 +1283,9 @@ continue.
 - 2026-12-28T22:54Z OWNER typed (22:46Z) "you do 1 and put the build on my vita": 1 = set the defaults, build the release version, run all tests on it; then install it in place of their version and see that it starts. The Vita's first speed runs (Artisans, one each): terrain_gpu=1 with handover=4 game 10.42 -> 5.70 ms, walk 8.69 -> 3.70, GPU 6.89 -> 5.15. #404 filed (p1) and given to the worker: both on by default on the Vita, and the two checked together, which was never done over the 35 levels. Toasty decides (about 23:40Z).
 - 2026-12-28T22:52Z OWNER typed (about 22:49Z) "i want to play on my vita now, so put the new build on now, and stop any hw tests": session stopped by main (c2 cut off, kept as logs/hw-rel-c2-stopped; its files put back). NOT RUN: c2, b2, a2 and all of Toasty (ta tb tc td te tb2). INSTALLED on the owner's Vita, READBACK IDENTICAL: near3's eboot.bin 508708882c74 (develop f734608d's program: near_split in, terrain_gpu still 0 by default; runtime/install-develop-1228), config.txt unchanged (PAL disc, handover=4), saves there; the owner started it at once. NO Vita runs until the owner says it is free again: Toasty has to be asked for. #404 goes on on the Mac.
 - 2026-12-28T23:18Z OWNER typed "continue loop with testing on vita3k only for now": no real Vita runs. #404 step 1: 7 of 35 levels at 1x, no fault of the two together; an older fault in terrain_gpu=1 fixed on the branch (cdafb7c6: a list without GPU terrain goes out in its own order); tests/walk/ added to its Files; handover stays on with a texture filter (its own conditions are met). Toasty with both on ran to its end in Vita3K. A read-only review of the fix and the release texts runs.
-- 2026-12-28T23:55Z THE REVIEW (5 readers, 5 sceptics, read-only; runtime/autopilot/runs/review-1228) found two things that block the release: a bug report's folder holds a save state with the disc's data (129 of 150 blocks in WAD.WAD) and the README asked players to post it: #405, README corrected at once; CI builds the VPKs with vitaGL r1574 (vitasdk:latest), every test here ran with r1488: #406 (pin v1.2.2's image; the tag must be SPYRO_APP_VER). For #404: GPU land stays off for good after two attract demos (terrain_frame returns NULL when nobody took two meshes; read, to be reproduced), the portal face's corners, no GL run of cdafb7c6 yet: given to its worker, Files widened (present.c, terrain_mesh.c, psx_gpu.h). #407 (p3, after the release): WOBBLE FIX doesn't hold for players who had one of v1.2.2's two rows on; it is in the notes' Good to know. README, SETUP, bounty-claim and the notes draft corrected with the wording both readers confirmed.
-- 2026-12-28T23:55Z THE VITA'S REMAINING RUNS are planned anew (runtime/autopilot/vita-release-tests.md, NOW): every speed run so far had dd_budget=0, which holds the land at 2x; MAX with dd_budget=auto goes to 4x and was never measured with terrain_gpu=1. Seven runs, about 50 minutes, instead of the nine left: Toasty base and both on (twice each), Toasty as a new player and as the owner has it, Ice Cavern. Needs the owner's yes.
+- 2026-12-28T23:36Z THE REVIEW (5 readers, 5 sceptics, read-only; runtime/autopilot/runs/review-1228) found two things that block the release: a bug report's folder holds a save state with the disc's data (129 of 150 blocks in WAD.WAD) and the README asked players to post it: #405, README corrected at once; CI builds the VPKs with vitaGL r1574 (vitasdk:latest), every test here ran with r1488: #406 (pin v1.2.2's image; the tag must be SPYRO_APP_VER). For #404: GPU land stays off for good after two attract demos (terrain_frame returns NULL when nobody took two meshes; read, to be reproduced), the portal face's corners, no GL run of cdafb7c6 yet: given to its worker, Files widened (present.c, terrain_mesh.c, psx_gpu.h). #407 (p3, after the release): WOBBLE FIX doesn't hold for players who had one of v1.2.2's two rows on; it is in the notes' Good to know. README, SETUP, bounty-claim and the notes draft corrected with the wording both readers confirmed.
+- 2026-12-28T23:36Z THE VITA'S REMAINING RUNS are planned anew (runtime/autopilot/vita-release-tests.md, NOW): every speed run so far had dd_budget=0, which holds the land at 2x; MAX with dd_budget=auto goes to 4x and was never measured with terrain_gpu=1. Seven runs, about 50 minutes, instead of the nine left: Toasty base and both on (twice each), Toasty as a new player and as the owner has it, Ice Cavern. Needs the owner's yes.
+- 2026-12-28T23:40Z One worker has #405 and then #406 (brief-405.md; worktrees spyro-vita-issue-405 and -406). docs/vita-testing.md and docs/translation-log.md stay with #404's worker: their lines for these two come in the reports, main pastes them. GitHub refused a push once with "fatal error in commit_refs_rules"; the same push went through 20 s later.
+- 2026-12-29T00:12Z #404: the fault after two attract demos reproduced (no GPU land 2,400 vblanks into Artisans, no line in the log) and fixed on the branch (ce7e0638, read by main: a hidden logic draw builds no mesh; test with mutant 28). Both on at 4x: 284 of 146,570 models in level 52 and 1,882 of 132,966 in 53 find no room in the hand-over and are looked up as before; the sizes stay. #405's first two commits are on its branch.
+- 2026-12-29T00:20Z Toasty in Vita3K (runs/vita/v3k-toasty, develop f734608d): both on, terrain_gpu=1 alone and handover=4 alone played it to vblank 21,000 (result=stop, 5 windows of play, no crash, no mesh refused). With both off the run never reached Toasty: at vblank 11,400 the overloaded Mac had the game outside a level, the menu refused the warp and stayed open until the time limit (3,000 s, holding Vita3K's lock); not repeated, both off is develop's default and has the gates' routes. run.sh printed rc=0 for it (the exit code was read after a $(date)); repaired. For the new Vita script: a run counts only when its log has "where: TOASTY", and it ends when the warp is refused.
+- 2026-12-29T00:45Z #406 finished on its branch (04eb7ef6; report and diff read by main: CI's two Vita jobs name v1.2.2's image by digest, build_vpk.sh stops when a library isn't the notices' version, the tag has to be SPYRO_APP_VER, the draft waits for all 8 jobs; 12 mutants caught): its gate runs. #404: the defaults are in a commit of their own (0d22ab80), pictures of the portals with the GPU's land in them say both on is the better of the three; GL run, F and G left. #405: three commits, its Vita3K runs go on.
