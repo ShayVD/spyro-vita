@@ -45,7 +45,9 @@ committed on the `autopilot` branch. The JSON block is what the tools read
         "src/platform/common/sky_cut.c",
         "tests/sky_cut/",
         "tests/pres/",
-        "src/platform/vita/gpu_thread.c"
+        "src/platform/vita/gpu_thread.c",
+        "src/game/lod.h",
+        "src/platform/linux32/CMakeLists.txt"
       ],
       "started_at": "2026-12-28T22:52+0000",
       "reported": false
@@ -1292,3 +1294,11 @@ continue.
 - 2026-12-29T10:08Z tick: the review of #404's fix is done (three readers, no blocker); its pictures are the uncut ones in 15 of 15, forced late pictures cut no list any more. Three small changes are being made (a held picture is shown right after the list, a counter of lists without the ground's depth, the kept-back number). #405's gate waits in the Docker queue, third.
 - 2026-12-29T10:30Z tick: #404's fix is committed on its branch (b9b39de2) after two reviews; its counter for the Vita is proven (2,053 of 2,053 damaged lists counted without the hold, 0 of 4,125 with the fix). Its emulator runs wait for the PC builds; #405's gate comes after one more job in the Docker queue.
 - 2026-12-29T11:00Z MERGED #405 (e54370c7, D351) on the owner's "Yes, both": gate: PASS, ctest 252 of 260 passed, 8 skipped, 0 failed. A bug report holds no save state any more. Left for the release: #404 (its fix b9b39de2 is on the branch; emulator runs, the sweep on linux32, the polygon comparison, the Vita session).
+- 2026-12-29T11:05Z #404: develop with #405 is merged into its branch (42982f6e) and its final program is built (final2.vpk, a30bd541). t5 to t7 in Vita3K: no list lost its ground's depth, 108 pictures kept back in t7 with nothing forced. The sweep on linux32 is in the Docker queue. The Vita session's reader counts late pictures now.
+- 2026-12-29T11:13Z THE OWNER FREED THE VITA ("vita is free for testing now", typed about 11:09Z). The release session runs on it since 11:12Z with #404's final program (final2.vpk a30bd541, eboot fc6e397b): e1 e2 e3 t1 to t7, about 60 minutes, runtime/autopilot/runs/vita/release-2/hw.out. Their eboot.bin (508708882c74) and config.txt are saved there in before/ and the eboot goes back at the end.
+- 2026-12-29T12:07Z THE VITA SESSION IS OVER (11:12 to 12:06Z, final2.vpk a30bd541): ten of ten runs count and every rule written before is met: both settings on take 11.8 ms less a vblank (game + walk), the GPU's worst window 6.1 ms, late vblanks 42 a run against 139, late pictures 19 against 1,176, no list lost its ground's depth, the pictures are right. The owner's eboot.bin and config.txt are back (read back, identical). Open for #404: a rare fault of terrain_gpu=1 (camera inside a wall: it covers part of Spyro), counted next by a rule set before; the sweep on linux32; the polygon comparison; the report.
+- 2026-12-29T12:23Z The independent check of the Vita session holds its verdict on speed and pictures (the gain is 10.5 ms, not 11.8: a wait was counted twice) and found a cost the rules didn't measure: terrain_gpu=1 makes each respawn, level change and pause 0.12 to 0.17 s longer and the sound cuts out about 0.1 s (#412). The owner is asked: fix it before the release or after. Also filed: #413 (single wrong pixels), #414 (measure the display queue).
+- 2026-12-29T12:25Z #404's wall fault counted by the rule set before: Spyro hidden in 0 of 14,072 lists over four routes, so a known difference (on #411). Open for #404: the sweep on linux32 (since 12:11Z), the polygon comparison, docs corrections, the report. The owner's answer on #412 is open.
+- 2026-12-29T12:37Z The owner, typed: "After the release" on #412 (the stall and sound gap at respawns with terrain_gpu=1): no fix before the release, the first one after it; the release notes name it.
+- 2026-12-29T12:58Z #404's sweep on linux32: us_1x and pal_1x passed; the three rows with both settings on are too slow under qemu (the ground in software with x87 maths; 17 min before, over 3 h now). gpu_soft.c gets SSE maths on linux32 only, higher limits, and all five rows run again in the same Docker slot. The polygon comparison passes for level 32.
+- 2026-12-29T18:50Z PAUSED on the owner's word; the hand-over is autopilot/next-session.md. #404's sweep on linux32 passed (five of five rows on 7aabae46, 14:35Z). Its worker ended early (API error), its branch is clean at 7aabae46. Left for #404: the polygon comparison of the other levels, the SSE pixel tests, the report, the gate. Nothing of ours runs.
