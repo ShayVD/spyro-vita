@@ -726,14 +726,19 @@ One Vita, the US disc, real time, the same walk with the camera turned; windows 
 | Level | Toasty | Toasty | Toasty | Toasty | Ice Cavern |
 | Distance budget | `dd_budget=0` | `dd_budget=0` | `auto` | `auto` | `auto` |
 | Game thread and walk, ms a vblank | 22.50, 21.28 | 10.04, 10.09 | 9.52 | 10.09 | 8.86 |
+| The same without the wait counted twice | 20.90, 19.98 | 9.86, 9.93 | 9.34 | 9.92 | 8.85 |
 | GPU, ms a picture, the dearest window | 8.34, 8.36 | 5.92, 5.96 | 5.84 | 6.09 | 4.96 |
 | Late vblanks | 154, 124 | 42, 43 | 40 | 42 | 46 |
 | Lists that went on without the ground's depth | - | 0, 0 | 0 | 0 | 0 |
 | Most vertices of the GPU's land | - | 8,426 | 8,851 | 8,412 | 23,683 |
 | Least free video memory, KB | 14,087 | 9,240 | 9,240 | 9,240 | 8,838 |
 
-- **Every line of the table above is met:** 11.8 ms less where 2.0 was asked, the dearest window under 11 ms, fewer late vblanks. With both on, the late ones are all in windows with a respawn or Game Over.
-- **All four settings in one place:** Artisans, `dd_budget=0`, the means of the seven windows from vblank 6,900 to 8,700 (`logs/hw-rel-b1`, `c1`, `d1` and `d2`, `e1` and `e2`, 2026-12-28). Game thread and walk took 20.97 ms a vblank with both off, 16.86 with `handover=4` alone, 14.50 with `terrain_gpu=1` alone and 10.22 with both; the GPU 7.12, 7.12, 5.18 and 5.17 ms a picture. These runs had virtual vblanks, so they can't say how many are late. An older build three days before (`logs/hw-vh382a1` to `a6`, `terrain_gpu=0`) gave 20.44 with `handover=0`, 17.00 with 3 and 16.42 with 4.
+- **Every line of the table above is met:** 10.5 ms less where 2.0 was asked, the dearest window under 11 ms, fewer late vblanks. With both on, the late ones are all in windows with a respawn or Game Over.
+- **The first row counts one wait twice.** While the game thread waits for the walk, `wait_done()` (`parse.c`) charges the time to the game's `ot`, and the walk's busy time covers the same moments. That was up to 4.2 ms a vblank with both off, 0.3 with both on. The gain of 10.5 ms is from the second row.
+- **What `terrain_gpu=1` costs: each copy of the picture by the CPU** (a respawn, Game Over, a level change, the pause; #412). `replay()` draws the ground again in software (`gpu_soft_terrain`) for the game's `StoreImage`. In Toasty a respawn or Game Over took 162 to 204 ms with both on against 36 to 48, and the sound had 5 to 13 silent grains of 11.6 ms; the respawns with both off had none. The change to Toasty took 246 ms against 86, a pause in Artisans 219 against 71. `handover=4` alone doesn't cost this (`hw-rel-c1`: 71 for the same pause).
+- **Single pixels of a wrong colour** lie on edges between pieces of the GPU's ground, one to five in most of the Toasty pictures, on the real Vita only (#413).
+- **How far the pictures reach:** eight pictures of this session show the GPU's ground (`hw-rel2-e3`), in about five views, all in Toasty. The other 37 are the logos, the title and the intro.
+- **All four settings in one place:** Artisans, `dd_budget=0`, the means of the seven windows from vblank 6,900 to 8,700 (`logs/hw-rel-b1`, `c1`, `d1` and `d2`, `e1` and `e2`, 2026-12-28). Game thread and walk, without the wait, took 20.82 ms a vblank with both off, 16.78 with `handover=4` alone, 14.47 with `terrain_gpu=1` alone and 10.20 with both; the GPU 7.12, 7.12, 5.18 and 5.17 ms a picture. These runs had virtual vblanks, so they can't say how many are late. An older build three days before (`logs/hw-vh382a1` to `a6`, `terrain_gpu=0`) gave 20.32 with `handover=0`, 16.93 with 3 and 16.37 with 4.
 - **Not measured:** the PAL disc, and the video memory in Sunny Flight, which has the largest mesh.
 
 ## 7. Risks
