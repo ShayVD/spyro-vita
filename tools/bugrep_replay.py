@@ -57,6 +57,8 @@ import sys
 HDR = struct.Struct("<8sII64s6I3iI")  # src/game/savestate.c's Header
 # chunks that hold no address of the build (savestate.c k_chunks)
 NO_ADDRESSES = {"SCRP", "KRAM", "VRAM", "SPU ", "XA  ", "MCRD", "PLAT", "T60 ", "REGN"}
+# where the PAL and the Japanese disc's saves are under --save (region.c save_dir)
+SAVE_DIRS = {"SCES-01438": "pal", "SCPS-10083": "jp"}
 # the settings the host's --schedule changes during a run (schedule.c k_set)
 HOST_SETTINGS = {"analog", "free_camera", "invert_x", "invert_y", "speed", "no_recentre",
                  "widescreen", "ws_logic", "ws_exact", "interp", "interp_mobys", "interp_anim",
@@ -509,10 +511,12 @@ def main():
         print("bugrep_replay: the host can't replay this report to its end (--force to try)")
         return 2
     shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(os.path.join(out, "save"))
-    for c in ("card0", "card1"):
-        if os.path.exists(os.path.join(rep, c)):
-            shutil.copy(os.path.join(rep, c), os.path.join(out, "save", c))
+    # the PAL and the Japanese disc's cards and states have a folder of their own (D132)
+    save = os.path.join(out, "save", SAVE_DIRS.get(kv.get("region"), ""))
+    os.makedirs(save)
+    for c in ("card0", "card1"):  # a card is a folder with a file for each save (libmcrd.c)
+        if os.path.isdir(os.path.join(rep, c)):
+            shutil.copytree(os.path.join(rep, c), os.path.join(save, c))
     # behind the runner, so that it reaches the host inside tools/tc's container
     cmd = shlex.split(args.runner) + host_env(kv) + [
         args.bin, "--disc", args.disc, "--save", os.path.join(out, "save"),
@@ -549,7 +553,7 @@ def main():
     if rc != 0:
         print(f"bugrep_replay: the host exited {rc} (see {out}/host.txt)")
         return 2
-    host_state = os.path.join(out, "save", "state1.bin")
+    host_state = os.path.join(save, "state1.bin")
     if not os.path.exists(host_state):
         print(f"bugrep_replay: the host wrote no state (see {out}/host.txt)")
         return 1

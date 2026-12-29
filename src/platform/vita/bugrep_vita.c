@@ -15,7 +15,7 @@
  *               menu row): a save state of that moment (src/game/savestate.c).
  *               It holds the disc's data, so a player's report has none, only
  *               its chunks' hashes in report.txt (#405)
- *   card0, card1  the memory cards as they were at boot
+ *   card0/, card1/  the memory cards' files as they were at boot
  *   spyro.log, config.txt  copies
  * The input log is psx_bugrep.h's, filled from pad.c each vblank and from
  * vblank.c's real-time catch-up. bug_report=0 turns it off (the menu's
@@ -38,6 +38,7 @@
 
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +53,8 @@ extern int g_native_draw, g_nd_fast, g_nd_direct; /* src/game/native_draw.c (D82
 #define B_R1 0x0800
 #define COMBO (B_SELECT | B_L1 | B_R1)
 #define STATS_EVERY 1800 /* a "bugrep:" line every 30 s */
-#define CARD_BYTES (128 * 1024)
+#define CARD_BLOCKS 15 /* libmcrd.c: a card is a folder, a save in it a file of 8 KB blocks */
+#define CARD_BYTES (CARD_BLOCKS * 8192)
 
 int g_vita_bugrep_on = 1; /* bug_report= (savestate_vita.c's BUG REPORTS row) */
 static int s_secs = 60;   /* bug_report_secs= */
@@ -64,8 +66,13 @@ static int s_saving;      /* its loop top asked for: vita_bugrep_saved finishes 
 static int s_req_vblank;  /* the loop top that asked for it */
 static uint16_t s_prev;   /* the buttons the vblank before (the combo's edge) */
 static char s_dir[400];   /* the report's folder */
-static unsigned char *s_cards[2]; /* the cards at boot (NULL: none) */
-static unsigned s_card_len[2];
+typedef struct {
+  char name[64];
+  unsigned char *p;
+  unsigned n;
+} CardFile;
+static CardFile s_cards[2][CARD_BLOCKS]; /* the cards' files at boot */
+static int s_card_files[2] = {-1, -1};   /* how many; -1: no folder, so no card */
 static int s_loaded;      /* a state of another session was loaded: no replay past it */
 static int s_pend;        /* a save state request waited at the last vblank */
 static int s_pend_vblank = -1; /* the vblank whose pad first saw it */
@@ -311,20 +318,46 @@ void vita_bugrep_steps(int vblank, int n) {
 
 /* ---- the report ---- */
 
-static void read_card(int i) {
-  char path[300];
-  FILE *f;
+static void read_card_file(const char *path, CardFile *c) {
+  FILE *f = fopen(path, "rb");
   long n;
-  snprintf(path, sizeof path, "%s/card%d", psx_mcrd_root(), i);
-  if (!(f = fopen(path, "rb")))
+  if (!f)
     return;
   fseek(f, 0, SEEK_END);
   n = ftell(f);
   fseek(f, 0, SEEK_SET);
-  if (n > 0 && n <= CARD_BYTES && (s_cards[i] = malloc((size_t)n)) &&
-      fread(s_cards[i], 1, (size_t)n, f) == (size_t)n)
-    s_card_len[i] = (unsigned)n;
+  if (n > 0 && n <= CARD_BYTES && (c->p = malloc((size_t)n)) != NULL) {
+    if (fread(c->p, 1, (size_t)n, f) == (size_t)n) {
+      c->n = (unsigned)n;
+    } else {
+      free(c->p);
+      c->p = NULL;
+    }
+  }
   fclose(f);
+}
+
+static void read_card(int i) {
+  char dir[300], path[600];
+  struct dirent *e;
+  DIR *d;
+  snprintf(dir, sizeof dir, "%s/card%d", psx_mcrd_root(), i);
+  s_card_files[i] = -1;
+  if (!(d = opendir(dir)))
+    return;
+  s_card_files[i] = 0;
+  while (s_card_files[i] < CARD_BLOCKS && (e = readdir(d)) != NULL) {
+    CardFile *c = &s_cards[i][s_card_files[i]];
+    if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof c->name)
+      continue;
+    snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+    read_card_file(path, c);
+    if (c->n) {
+      snprintf(c->name, sizeof c->name, "%s", e->d_name);
+      s_card_files[i]++;
+    }
+  }
+  closedir(d);
 }
 
 static int write_file(const char *name, const void *p, size_t n) {
@@ -336,6 +369,22 @@ static int write_file(const char *name, const void *p, size_t n) {
     return -1;
   ok = fwrite(p, 1, n, f) == n;
   return fclose(f) == 0 && ok ? 0 : -1;
+}
+
+/* The card's folder in the report, as at boot (port B has a card only when
+ * its folder is there). */
+static int write_card(int i) {
+  char path[600];
+  int k, bad = 0;
+  if (s_card_files[i] < 0)
+    return 0;
+  snprintf(path, sizeof path, "%s/card%d", s_dir, i);
+  sceIoMkdir(path, 0777);
+  for (k = 0; k < s_card_files[i]; k++) {
+    snprintf(path, sizeof path, "card%d/%.63s", i, s_cards[i][k].name);
+    bad |= write_file(path, s_cards[i][k].p, s_cards[i][k].n);
+  }
+  return bad;
 }
 
 static int copy_file(const char *from, const char *name) {
@@ -400,10 +449,8 @@ static int write_report(int vblank) {
   psx_bugrep_write_pad(f, from, vblank);
   fclose(f);
   for (i = 0; i < 2; i++)
-    if (s_card_len[i]) {
-      snprintf(path, sizeof path, "card%d", i);
-      write_file(path, s_cards[i], s_card_len[i]);
-    }
+    if (write_card(i) != 0)
+      vita_log("bugrep: cannot write card %d into the report", i);
   vita_log("bugrep: report at vblank %d in %s", vblank, s_dir);
   vita_log_flush();
   snprintf(path, sizeof path, "%s/spyro.log", vita_data_dir());
@@ -428,7 +475,7 @@ static int write_report(int vblank) {
   fprintf(f, "pad_types=%d\n", st.pad_types);
   fprintf(f, "changes=%u\nsaves=%u\nloads=%u\nloads_other=%u\ncheats=%u\n", st.changes, st.saves,
           st.loads, st.loads_other, st.cheats);
-  fprintf(f, "cards=%d%d\n", s_card_len[0] > 0, s_card_len[1] > 0);
+  fprintf(f, "cards=%d%d\n", s_card_files[0] > 0, s_card_files[1] > 0);
   fprintf(f, "session=session.txt\n");
   fprintf(f, "vcache=%d\n", s_have_boot ? s_boot.v[L_VCACHE] : l.v[L_VCACHE]); /* 1: no host option */
   /* no host options: the replay gives them as SPYRO_TERRAIN_GPU and VC_HANDOVER */
@@ -541,6 +588,8 @@ void vita_bugrep_init(void) {
   }
   read_card(0);
   read_card(1);
+  vita_log("bugrep: the memory cards at boot: %d and %d files", s_card_files[0] > 0 ? s_card_files[0] : 0,
+           s_card_files[1] > 0 ? s_card_files[1] : 0);
   vita_log("bugrep: recording the pad (L1+R1+SELECT or the menu's SAVE BUG REPORT writes "
            "a report; %d s in last.txt, at most %d KB)",
            s_secs, s_kb);

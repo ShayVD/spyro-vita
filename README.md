@@ -286,15 +286,22 @@ frame. It holds:
   settings you changed in the menu, save states you saved and loaded, cheats, and the moments the
   game ran late;
 - your controller input on its own, with the last 60 seconds also on their own;
-- a save state of that moment;
-- your memory cards as they were when the game started;
+- `report.txt`: the settings the game ran with, and checksums of the game's memory at that moment,
+  which show a developer whether the replay came out the same;
+- the saves on your memory cards as they were when the game started;
 - the log and your `config.txt`.
 
-**Before you share it, delete `state1.bin`.** That save state is a copy of the game's memory, so it
-contains parts of the game from your disc. Nothing else in the folder does. To send the report,
-copy the folder off the Vita (VitaShell's FTP or USB), delete that file, zip the rest and attach it to a [GitHub issue](https://github.com/ShayVD/spyro-vita/issues) with a
-line saying what went wrong. A developer can replay it on a PC with the same build and see what
-you saw (`tools/bugrep_replay.py`).
+It holds no copy of the game's memory and no levels, pictures, sounds or code from your disc. The
+one thing in it that came from the disc is in your own saves: as on a PS1, the game writes its title
+and its small memory card icon into each of them. If you'd rather not share your saves, delete the
+`card0` and `card1` folders and say so in the issue; the replay may then not match.
+
+To send the report, copy the folder off the Vita (VitaShell's FTP or USB), zip it and attach it to a
+[GitHub issue](https://github.com/ShayVD/spyro-vita/issues) with a line saying what went wrong. A
+developer can replay it on a PC with the same build and see what you saw
+(`tools/bugrep_replay.py`). A `state1.bin` is only in the folder if you set `bug_report_state=1` in
+`config.txt`, a setting for developers: that file is a copy of the game's memory with parts of your
+disc in it, so never share it.
 
 The replay follows save states saved and loaded in the same session, menu changes, switching
 between the analog and digital pad, and the menu's cheats. Two things cut it short, and the tool
