@@ -975,3 +975,40 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Whole polygons with a wrong depth (#402).
   - 23 at 1x and 2x: 261,707 missing pixels in one standing scene, the same with 0 and 1. The game's own order draws a farther polygon over the ground there.
   - Level 60 (881,653 pixels at 1x) and 51 (158,302): the same with 0 and 1, not looked into.
+
+### D350. A release is built with the libraries it was tested with, and only from a tag that is the version (#406)
+
+- **Why:** the tag's VPKs were built in `vitasdk/vitasdk:latest`. That had vitaGL r1488 for v1.2.0 to v1.2.2, the version every test here ran with, and r1574 (86 commits newer) by 2026-12-14. A release would have shipped a graphics library nobody had run the game with, and a notice naming another version and another LGPL source commit. Nothing compared the tag with the program's version either, which was still 01.22.
+- **The image:** both Vita jobs name the one v1.2.2 was built in by its digest, `sha256:6623e256...` (run 44064239044's log). What `latest` would have changed on 2026-12-17 (run 50103688231): vitaGL only. vitaShaRK, math-neon, SceShaccCgExt, SDL2 and taiHEN were the same versions.
+- **To move it:** install the new image's libraries on the developer's machine too, repeat the Vita3K and Vita tests with them, then change the digest (twice in `build.yml`) and the versions in `THIRD_PARTY_NOTICES.md`.
+- **The check:** `tools/ci/build_vpk.sh` stops before CMake when one of the six libraries isn't the version the notices name (`tools/ci/notice_versions.py`). It still matters with a fixed image, because the script installs plain `sdl2` from vdpm's server at build time.
+  - The versions are written once, in the notices' table, as ``vdpm `PACKAGE VERSION` ``. A library without a row, a row the build doesn't check, and a vitaGL source commit that isn't its version's are faults too.
+  - vdpm's build number (the `-1`) isn't compared.
+- **The tag:** the draft job's first step is `tools/ci/check_tag.sh`: `v1.3.0` needs `SPYRO_APP_VER "01.30"`. Anything that isn't `vX.Y.Z` of that version is refused, `-rc1` too.
+- **The draft waits for every job,** the PC and PS4 ones too.
+- **The notices:** a row for Encore; tiny-AES-c's text in full (its folder isn't in the VPK); players no longer extract the files; the comparison with psxrecomp run again (102 shared lines beside licence texts, all read: idioms, GL and SDL calls, GTE register lists); and that SceShaccCgExt's library brings 11 KB of text with a Sony copyright line into `eboot.bin`.
+- **Checked:** `tests/platform/test_ci_checks.py` (ctest `ci_checks`) runs all of it on made-up input, without Docker or a network: the workflow's last step too, with a made-up `gh` (no release: a draft; a draft: the files again; a published one: untouched). Twelve faults put in on purpose are each caught. No CI run: that comes with the release's pull request.
+
+### D351. A bug report holds no save state, and says which renderer modes it was made with (#405)
+
+- **Why:**
+  - A report's folder held `state1.bin`, a copy of the game's memory with the disc's data in it: 35,000 to 37,000 of its 52,617 64-byte blocks are on the disc. The README asked players to delete it before sharing.
+  - A report didn't name `terrain_gpu` and `handover`, which change what the game leaves in its memory. A report made with them on replayed with them off, so it could never compare the same.
+- **No state by default:** the Vita waits for a loop top where a state could be saved, as before, works out each chunk's hash in memory and writes only those. `bug_report_state=1` in `config.txt` (a developer's key, no menu row) writes `state1.bin` too; the rest of the report is the same with it.
+- **What the hashes can tell:** nine chunks hold no addresses, so their hashes compare across builds (scratchpad, kernel RAM, VRAM, the SPU, XA, the card's result, the vblank, the 60 Hz rules, PAL's). The others (the game's own memory, the labels, the GPU's and the CD's state) hold each build's addresses. Without the state the tool names them as not compared; it never calls them the same.
+- **The modes:** `report.txt` has `terrain_gpu=` and `handover=` as they were in effect, and the tool gives them to the host as `SPYRO_TERRAIN_GPU` and `VC_HANDOVER`, behind `--runner` so that they get into the container. A report without the lines replays with 0. A change of either during the session is in `session.txt` as one the host can't follow.
+- **The cards were never in a report:** a card is a folder (D19: `save/card0/<file>`), and the recorder opened it as a file. All ten reports kept from earlier work say `cards=00`. A session that starts from a save could therefore not replay. Now the card folders are in the report as they were at boot, and the tool puts them where the disc's region keeps them.
+- **What a replay still differs in,** found by comparing whole states of Vita3K and the linux32 host. The tool places each by the game's own pointers and prints it:
+  - **Free memory (`terrain_gpu=1`):** the CPU draws a level's terrain until the GPU has its buffers, for 3 lists in Vita3K and 1 on the host. What those lists wrote stays in memory that is free afterwards: 928 words past the next free byte for primitives, and 20 to 22 words past the end of the terrain's low-poly list (`LIST_LOW`, 0x80071D64 to 0x80071DBB). Every draw writes both again from their starts. Let through with `terrain_gpu=1` only.
+  - **The picture from before the inventory (any settings):** L1+R1+SELECT in play also opens the inventory, so that report's moment is in it. The Vita's renderer brings a picture into VRAM when somebody reads it, by drawing its log again with the textures of that moment (`gpu_gl.c` `replay`), and the inventory has put its copy of the newer picture over the level's textures. So the older picture comes out with wrong textures, about 60,000 of its 114,688 pixels. Let through in the one loop top where VRAM still has it.
+  - **Single pixels of the pictures (`terrain_gpu=1`):** 3 to 35 a report, nearly all by one step of colour, and the pause's copies of them. The CPU's stand-in for the GPU's terrain (`gpu_soft_terrain`) counts in floats, which is likely the cause; not proven. The tool doesn't let these through: its verdict is NOT REPLAYED EXACTLY, exit 1, with the count and that all else is the same.
+  - `report.txt` has VRAM's hash in four parts (the two pictures, the pause's copy, the textures), so a report without a state tells these apart too.
+- **What is left of the disc in a report:** the memory card files, which hold the game's title and its icon as every PS1 save does (512 bytes each). The README says so, and how to leave them out.
+- **The tool hashes the host's state itself,** in place of `--state-hash`'s hashes of every loop top.
+- **Checked:**
+  - Six Vita3K reports without a state, every file against WAD.WAD and SCUS_942.28: only the save's title and icon are the disc's. With `bug_report_state=1` the same check finds `state1.bin`.
+  - Replays on linux32 with both settings off, one report each: in play the states are the same but for addresses, all of VRAM included (exit 0); in the inventory too, but for the picture from before it (exit 0).
+  - Replays on linux32 with both settings on: NOT REPLAYED EXACTLY (exit 1), 3 to 35 single pixels, all else that can be compared the same but for the free memory and the older picture above.
+  - The tool's `--self-test` (55 cases), and 17 mutants of its rules, all caught. The Vita build (exit 0).
+  - The gate, on the branch with develop merged in: ctest on linux32, 252 of 260 passed, 0 failed, 8 skipped (the five rows of the sweep, `gte`, `pbp`, `pbp_made`).
+- **Not checked:** real hardware, PAL and Japanese reports.

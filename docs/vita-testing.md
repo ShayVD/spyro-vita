@@ -1,7 +1,7 @@
 # Testing Spyro Vita on a PS Vita (and in Vita3K)
 
-This is the M3 Vita build. It aims to boot to the title screen and play what the linux32 host
-plays, drawn by the Vita's GPU. Read "What to expect" before you test.
+For testers and developers: how to build and install the VPK, every option in `config.txt`, and what
+was measured on hardware. To play, the [README](../README.md) is enough.
 
 ## What you need
 
@@ -33,7 +33,9 @@ The result is `build/vita/spyro-vita.vpk` (title "Spyro Vita", title ID `SPYV000
 01.22). Besides `eboot.bin` and `param.sfo` it holds the bubble icon and LiveArea (drawn at build
 time by `tools/vita/make_livearea.py`, decisions D55, or, as now, converted from `assets/livearea/` (the committed official art), or from your own art in the gitignored `disc/livearea/` when that holds `icon0.png`, `bg.png` and `startup.png`: `tools/vita/livearea_local.sh LOGO TITLE [GATE]` makes them, then re-run cmake; D59), `README.md` and `licenses/`. CI builds the
 same VPK for every pull request and push to `main` (`.github/workflows/build.yml`; locally:
-`docker run --rm -v "$PWD:/work" -w /work vitasdk/vitasdk:latest tools/ci/build_vpk.sh`, D57). Notes:
+`docker run --rm -v "$PWD:/work" -w /work IMAGE tools/ci/build_vpk.sh`, with the
+`vitasdk/vitasdk@sha256:...` that `build.yml` names; with another image the script stops when a library
+isn't the version `THIRD_PARTY_NOTICES.md` names, D57, D350). Notes:
 
 - The VPK is a safe app (`-DSPYRO_UNSAFE=OFF`, the default; D157): it plays a disc image, the extracted files, or the
   PlayStation Store copy's `EBOOT.PBP` from `ux0:data/spyro/`. `-DSPYRO_UNSAFE=ON` (or
@@ -125,6 +127,7 @@ Files the app writes:
 | `ux0:data/spyro/spyro.log` | the log. **Please send it back after a test**, whatever happened |
 | `ux0:data/spyro/save/card0` | memory card 1 (created when the game first saves) |
 | `ux0:data/spyro/save/state1.bin` … `state3.bin` | quick-save states from the menu (3.8 MB each; decisions D51) |
+| `ux0:data/spyro/reports/<date-time>-v<vblank>/` | bug reports (L1+R1+SELECT, or the menu's `SAVE BUG REPORT`; D308, D351). No save state in them unless `config.txt` has `bug_report_state=1` |
 | `ux0:data/spyro/save/pal/`, `save/jp/` | the PAL and Japanese discs' own cards, states and `disc-verified.txt`, once those discs run (D132); `save/` itself stays the US disc's |
 | `ux0:data/spyro/shots/` | PNGs, only if `config.txt` asks for them |
 
@@ -209,6 +212,10 @@ Files the app writes:
 | `shader_cache=0` | GPU: compile every shader program at each start, as before #201. Default 1: a program compiled once is kept in `ux0:data/spyro/shader_cache/` (one `.bin` a program, from vitaGL's `glGetProgramBinary`; the installed vitaGL has no `HAVE_SHADER_CACHE`) and later starts load it instead of compiling (10 s of start-up on hardware before). A binary's key covers its sources and attribute bindings, the compiler's options, the vitaGL and vitashark libraries linked and the `libshacccg.suprx` found; the folder's `stamp` file holds the last three, and a different one empties the folder. A file that doesn't match or link is removed and the program compiled. The log: `gpu: shader cache ... stamp ...`, a `gpu: program N (...): loaded from the shader cache (hit)` or `compiled (cache miss)` line a program with its time, and the `gpu: shaders compiled in N ms: P programs, H from the shader cache ...` total. Deleting the folder is safe: the next start compiles and writes it again |
 | `state_slot=N` | the menu's state slot, 1–3 (the menu writes it) |
 | `state_test=V:save:N,V:load:N,...` | tests without a controller: save or load state slot N at vblank V (D51; up to 8) |
+| `bug_report=0` | the bug report's recorder off (the menu's `BUG REPORTS` row; D308) |
+| `bug_report_secs=N`, `bug_report_kb=N` | the seconds of `last.txt` (60), and the most memory the input log may take (4096 KB) |
+| `bug_report_test=V` | tests without a controller: a report at vblank V |
+| `bug_report_state=1` | for developers: the report also has `state1.bin`, a save state of that moment, so that `tools/bugrep_replay.py` can compare everything. It holds the disc's data: never share it (D351) |
 | `bench=1` | GPU: measure the picture options (leave the game alone for ~4 minutes; `bench final` lines in the log; D41) |
 
 **Options menu:** hold SELECT and press START, or tap the middle of the front touch screen, in any screen. The game stops while the menu is open. The rows are grouped under section headers (PICTURE, CONTROLS, GAME, SAVE); with more rows than fit, the list scrolls and arrows at the right show there is more. Up/down chooses a row, left/right (or ✕) changes it, ○ (or START, △) closes. Changes apply at once and every row is written back to `config.txt` (with `config_version=7` since #267; 6 since #177, D194; 5 since D153; 4 since D150) when the menu closes; other lines in the file stay as they were. Under PICTURE: widescreen (on by default), 60 fps (`60 FPS`: OFF, INTERPOLATED, 60 HZ; 60 HZ by default since D150, off before; `60 FPS (EXPERIMENTAL)` with ON, NO ANIM and CAMERA until D148; one row for every disc since D150, when D148's `PAL 60` row and `60 HZ LOGIC: US DISC ONLY` went), then `WOBBLE FIX` (ON, the default: the fix on, no wobble; OFF: the PS1's look; `wobble=`, D194; named `PSX WOBBLE` with the values the other way round until D282, the same `wobble=` values), `RESOLUTION` (NATIVE, PS1; 2X–4X until D85) and `DRAW DISTANCE` (NORMAL, MAX (ADAPTIVE); #260: `DRAW DISTANCE (EXP.)` with three values from D49 until then). `PSX WOBBLE` replaced D48's `PERSPECTIVE TEXTURES` and `SUB-PIXEL VERTICES` rows with #177; `TEX FILTER` (D48) and `DYNAMIC RES` (D75) were rows here until D153. The three GPU rows are hidden with `gpu=0`. The default's shader programs compile at start-up; the first time a setting needing others is chosen (`PSX WOBBLE` ON, say), they compile: the menu pauses a few seconds (the log says how long). Under GAME (decisions D50): `SKIP INTRO LOGOS` (off by default, from the next start), then the game's own cheats as one-shot actions, never saved: `99 LIVES`, `LEVELS OPEN` (all levels and homeworlds open; kept in your save once you save), `CREDITS`, and `WARP TO` (choose a level) with `LEVEL WARP` (an unused developer cheat left in the game). Press ✕ once to ask and again to apply; the menu closes, the game opens its inventory and takes the cheat there, as if its code had been typed. The cheats work only in a level (playing, paused or in the inventory), never at the title or in a demo: there they read `IN A LEVEL`. The game never sees the buttons that open or close the menu. The rows are a table that each feature file adds to (decisions D45).
@@ -653,8 +660,8 @@ In the options menu (SELECT+START), CONTROLS:
 - **The picture is drawn by the GPU** (decisions D35), 4:3 in the middle of the 960×544 screen, at
   the screen's resolution: sharper than the PS1, with the PS1's own textures, colours and
   semi-transparency. There is no dithering. The pause and inventory screens show the game frame
-  at the PS1's resolution, as the game itself copies it. Widescreen and 60 fps come later (M4).
-  It hasn't run on hardware yet. Shader compilation adds a few seconds before the first picture.
+  at the PS1's resolution, as the game itself copies it. (Written for the first
+  build: 16:9 and 60 fps are the defaults now.) Shader compilation adds a few seconds before the first picture.
   `gpu=0` gives the CPU picture of the earlier builds.
 - **Speed on hardware (first test, 2026-10-30, build `a60dd0b`): too slow.** 14–20 vblanks per
   second in 3D scenes (60 is full speed): about 120 ms of CPU per game frame against 33 ms. Builds
