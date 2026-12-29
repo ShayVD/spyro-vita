@@ -11,8 +11,8 @@
  * With sky_cut=1 the clipper keeps each corner's exact place and depth itself,
  * through all of its cuts, and puts the finished polygon's three into a list, by
  * the address of its primitive. The primitives, and what the clipper hands to
- * the vertex table, are the same with 0 and 1. The default is 0: nothing is
- * kept, worked out or allocated.
+ * the vertex table, are the same with 0 and 1. The default is 1 (#401); with 0
+ * nothing is kept, worked out or allocated.
  *
  * The walk's look-up (vcache.c psx_vcache_poly) asks the list first, and answers a
  * polygon it finds there from it. Any other goes the old way.
@@ -87,10 +87,17 @@ enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SE
  *  - on a side and a border: where they cross; when the side ends before it, its
  *    end or where the outline crosses the border, whichever is nearer the pixel;
  *  - on borders only: the picture's corner.
- * An outline turns one way only, so a triangle with its corners on it has nothing
- * outside it (but at the picture's corner, by half a pixel); and they are on it in the
- * pixels' own order, so they cover it. What the clipper's whole pixels leave out stays
- * open, up to some 3 of 544 rows. A face is flat: its corners have a place and no depth.
+ * Where the outline turns one way only, a triangle with its corners on it has nothing
+ * outside it; and they are on it in the pixels' own order, so they cover it. A face is
+ * flat: its corners have a place and no depth. The limits of that (#411), in PS1 pixels:
+ *  - the portals to levels 21 to 25 have points up to 68 units off their plane: seen
+ *    nearly from the side their outline turns both ways, and the face can reach up to 11
+ *    pixels past it. (In the walk of #404 past them the arch hid the face there.)
+ *  - a face with the picture's corner can lie outside the outline there: 1.7 pixels were
+ *    seen on random views.
+ *  - what the clipper's whole pixels leave out stays open: in the walks at most 3 of 544
+ *    rows, once 4 at the border of a 4:3 picture; on random views up to 3 pixels (6.8
+ *    rows), and more for an outline with many points, which the disc doesn't have.
  *
  * The outline's points come from Portals() (cyclorama_hand.c), which projects them.
  * A face goes to the vertex table as a whole, as before, when a point has no
@@ -98,8 +105,9 @@ enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SE
  * at other lines than the outline's), when the outline has more than SKY_FACE_SIDES
  * sides or points, or when a list or the queue is full. And when its polygons leave
  * more than a fifth of the outline open: seen from the side, a few pixels wide, its
- * sides can lie on the pixels in another order than their own (13 in 1,000 faces of
- * tests/sky_cut's random portals; 10 of the 17,000 in six walks of #404). */
+ * sides can lie on the pixels in another order than their own (16 in 1,000 faces of
+ * tests/sky_cut's random portals). In the ten walks of #404 149 of 28,370 faces went to
+ * the table, for any of these reasons. */
 enum { SKY_FACE_SIDES = 28 };
 #define SKY_FACE_LEFT (1u << 28)
 #define SKY_FACE_RIGHT (1u << 29)

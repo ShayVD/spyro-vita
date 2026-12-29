@@ -13,9 +13,11 @@
 #    polygon lies on the outline or has its neighbour's, to the last bit (at most
 #    2 pixels off it, in a draw with a corner by the clipper's own pixel); every
 #    cut starts inside the line; and each corner's depth is the sky's there. Then
-#    4,000 portals, always the same ones, from both sides, near and far, in 4:3 and
-#    in 16:9, through func_80050BD0: a face is answered whole or not at all, no
-#    corner lies outside the portal's own outline, and none of it stays open.
+#    4,000 draws, always the same ones, of 5,000 portals, from both sides, near and
+#    far, in 4:3 and in 16:9, through func_80050BD0: a face is answered whole or not
+#    at all; and in the draws of one portal, some 2,630 faces, no corner lies outside
+#    the portal's own outline, and no more of it stays open than the test allows (3
+#    pixels, 7 for a thin one), where the clipper's own pixels cover it.
 #  - their mutants: one deliberate error each (sky_cut.c MUTANT; test_sky_cut.c
 #    says which), which they must catch.
 # sky_cut.c is compiled here again with SKY_CUT_TEST, which holds the mutants;

@@ -28,7 +28,8 @@
  *
  *   the same as with 0   as above
  *   all or none          its polygons are all in the list, or none when a point is
- *                        behind the eye or clamped: then the answers are 0's
+ *                        behind the eye: then the answers are 0's (clamped points
+ *                        aren't checked here, only in test_sky_cut.c)
  *   nothing outside      no corner is outside the outline (nor the picture)
  *   nothing open         what is inside the outline and seen is covered, but for the
  *                        slivers whole pixels don't show the clipper

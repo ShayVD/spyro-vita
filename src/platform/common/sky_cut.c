@@ -473,7 +473,7 @@ void psx_sky_face_put(SkyCut *s, const void *xy0, const uint32_t *xy) {
   s->f.drawn += MUTANT(29) ? size_of(a) : a;
 }
 
-/* twice the area of the outline's part in the picture */
+/* twice the area of the outline's part in the picture, down to row 240 on a PAL disc too, whose picture has 256 (#411) */
 static double outline_area(const SkyFace *f) {
   double a[SKY_FACE_SIDES + 4][2], b[SKY_FACE_SIDES + 4][2], sum = 0;
   int n = f->points, i, e;
