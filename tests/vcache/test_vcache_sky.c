@@ -11,7 +11,8 @@
  *                   without the lists
  *
  *   a face          its corners at their own places, flat, though the table has another
- *                   point on the same pixels (the ground's, at a portal's foot)
+ *                   point on the same pixels (the ground's, at a portal's foot); one that is
+ *                   turned over as a whole goes to the table, as without the lists
  *
  * VC_SKY_MUTANT=66..72, 81 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <math.h>
@@ -106,9 +107,11 @@ static void draw(SkyCut *s, const uint32_t *id, uint32_t *prims, int which) {
     psx_sky_cut_end(s);
 }
 
-/* a portal's face, its outline the draw's third, fourth and fifth points; and the ground's points on the same pixels,
- * which the table has */
-static void draw_face(SkyCut *s, const uint32_t *id, uint32_t *prim, int which) {
+/* a portal's face of one triangle, its outline the draw's third, fifth and fourth points: the way round of the picture's
+ * two triangles, which the clipper cuts (over: the other way round); and the ground's points on the same pixels, which
+ * the table has */
+static const int k_face[2][3] = {{2, 4, 3}, {2, 3, 4}};
+static void draw_face(SkyCut *s, const uint32_t *id, uint32_t *prim, int which, int over) {
   NgteProj p = {.r11 = 4096, .r22 = 4096, .r33 = 4096, .ofx = OFX << 16, .ofy = OFY << 16, .h = H};
   uint32_t key[3];
   int i, k;
@@ -119,7 +122,7 @@ static void draw_face(SkyCut *s, const uint32_t *id, uint32_t *prim, int which) 
   }
   for (i = 0; i < 3; i++) {
     double v[3];
-    point(which, i + 2, v);
+    point(which, k_face[over][i], v);
     key[i] = ngte_rtps(&p, (int)v[0], (int)v[1], (int)v[2]).sxy;
     for (k = 0; k < 3 && s; k++)
       s->f.m[i][k] = (long long)v[k] * 4096;
@@ -260,7 +263,7 @@ int main(void) {
   for (k = 0; k < 3; k++) {
     uint32_t *const p = pool[s_id >> 11 & 1], *const q = p + 100;
     short *xy[4] = {(short *)&p[0], (short *)&p[1], (short *)&p[2], (short *)&p[2]};
-    draw_face(g_sky_cut, &s_id, p, k);
+    draw_face(g_sky_cut, &s_id, p, k, 0);
     draw(g_sky_cut, &s_id, q, k);
     next_list();
     psx_vcache_frame_take(&f);
@@ -272,7 +275,7 @@ int main(void) {
       const VCacheVert *const c = &g_vcache_side[i];
       uint32_t ref;
       double v[3];
-      point(k, i + 2, v);
+      point(k, k_face[0][i], v);
       memcpy(&ref, &s_vb[i].tcx, 4);
       CHECK(ref == VREF_POLY && c->w == 1, "a face: corner %d not flat: ref %08x, depth %.3f", i, ref, (double)c->w);
       CHECK(fabs((short)p[i] + .5 + (double)c->dx - (OFX + v[0] * H / v[2])) < 0.005 &&
@@ -283,6 +286,43 @@ int main(void) {
     for (i = 0; i < POLYS; i++) {
       a = walk(q + i * WORDS, 3, 0);
       want("the sky after a face", q + i * WORDS, k, i, &a);
+    }
+    psx_vcache_frame_use(NULL);
+  }
+
+  /* a face that is turned over: its area counts against it, so nothing of the outline is covered */
+  for (k = 0; k < 3; k++) {
+    uint32_t *const p = pool[s_id >> 11 & 1], *const q = p + 100;
+    short *xy[4] = {(short *)&p[0], (short *)&p[1], (short *)&p[2], (short *)&p[2]};
+    SkyCut *const s = g_sky_cut;
+    const uint32_t faces = s->made.faces, old_way = s->made.face_old;
+    VCacheVert side[3];
+    uint32_t ref[3], ref0[3];
+    draw_face(s, &s_id, p, k, 1);
+    draw(s, &s_id, q, k);
+    CHECK(s->made.faces == faces && s->made.face_old == old_way + 1, "a face turned over: not left to the table");
+    next_list();
+    psx_vcache_frame_take(&f);
+    psx_vcache_ot_done();
+    psx_vcache_frame_use(&f);
+    memset(s_vb, 0, sizeof *s_vb * 6);
+    psx_vcache_poly(s_vb, xy, 3, g_vcache_side);
+    for (i = 0; i < 3; i++)
+      side[i] = g_vcache_side[i], memcpy(&ref[i], &s_vb[i].tcx, 4);
+    memset(s_vb, 0, sizeof *s_vb * 6);
+    g_sky_cut = NULL;
+    psx_vcache_poly(s_vb, xy, 3, g_vcache_side);
+    g_sky_cut = s;
+    for (i = 0; i < 3; i++) {
+      memcpy(&ref0[i], &s_vb[i].tcx, 4);
+      CHECK(ref[i] == ref0[i] && !memcmp(&side[i], &g_vcache_side[i], sizeof side[i]) && ref[i] & VREF_PERSP &&
+                side[i].w > 1500,
+            "a face turned over: corner %d not the table's: ref %08x and %08x, depth %.3f and %.3f", i, ref[i], ref0[i],
+            (double)side[i].w, (double)g_vcache_side[i].w);
+    }
+    for (i = 0; i < POLYS; i++) {
+      a = walk(q + i * WORDS, 3, 0);
+      want("the sky after a face turned over", q + i * WORDS, k, i, &a);
     }
     psx_vcache_frame_use(NULL);
   }
