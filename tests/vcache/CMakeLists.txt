@@ -179,6 +179,10 @@ foreach(m 66 67 68 69 70 71 72)
   set_tests_properties(vcache_sky_mutant${m} PROPERTIES ENVIRONMENT VC_SKY_MUTANT=${m})
   spyro_mutant_test(vcache_sky_mutant${m} "test_vcache_sky: FAILED")
 endforeach()
+# 81: another point on the pixel gives a face's corner its place (#404)
+add_test(NAME vcache_sky_mutant81 COMMAND test_vcache_sky)
+set_tests_properties(vcache_sky_mutant81 PROPERTIES ENVIRONMENT VC_SKY_MUTANT=81)
+spyro_mutant_test(vcache_sky_mutant81 "FAIL a face: corner [0-9] at another place than its own.*test_vcache_sky: FAILED")
 
 # #378, #379: the table out of room: a corner the grid moved in a frame whose
 # order log is full (and one on a pixel with many points there, left alone), and

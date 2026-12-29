@@ -566,8 +566,9 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
   - `vcache grid corners:` and `vcache grid corners in-between:` (with `grid_corner=1`, D345): the
     ground's corners the game moved on the screen, the quads with one on such a pixel, those asked
     of the frame's order, and those drawn at their own point.
-  - `vcache sky cut:` (with `sky_cut=1`, D346): the portals' skies, their corners made by a cut and
-    the triangles answered from the clipper's lists.
+  - `vcache sky cut:` (with `sky_cut=1`, D346): the portals' skies, their corners made by a cut,
+    the portals' flat faces (#404) and how many of them were left to the vertex table, and the
+    triangles answered from the clipper's lists.
   Since #181 (D178) each report takes the counters since the last one (`psx_vcache_stats_take`)
   instead of resetting them, so a window no longer carries over another's polygons.
 - `mixer N: M vblanks mixed, X ms each, worst Y ms; game thread waited W ms in K waits; E position
