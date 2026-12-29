@@ -9,50 +9,7 @@ committed on the `autopilot` branch. The JSON block is what the tools read
   "version": 1,
   "game": "spyro",
   "phase": 5,
-  "workers": [
-    {
-      "issue": 404,
-      "attempt": 1,
-      "agent": "a2a92bd15a71edc4b",
-      "branch": "feat/404-terrain-gpu-1-and-handover-4-on-by",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-404",
-      "files": [
-        "src/platform/vita/main.c",
-        "src/platform/vita/gpu_gl.c",
-        "src/platform/vita/terrain_gl.c",
-        "src/platform/linux32/main.c",
-        "src/platform/common/vcache.c",
-        "src/platform/common/psx_vcache.h",
-        "src/platform/common/gpu_walk.c",
-        "src/game/env_hand.c",
-        "tests/sweep/",
-        "tests/terrain/",
-        "tests/vcache/",
-        "docs/vita-testing.md",
-        "docs/host-build.md",
-        "docs/terrain-gpu.md",
-        "docs/moby-gpu.md",
-        "docs/translation-log.md",
-        "tests/walk/",
-        "src/game/present.c",
-        "src/platform/common/terrain_mesh.c",
-        "src/platform/common/psx_gpu.h",
-        "src/game/present.h",
-        "src/platform/common/psx_terrain.h",
-        "src/game/sky_clip_hand.c",
-        "src/game/cyclorama_hand.c",
-        "src/platform/common/psx_sky_cut.h",
-        "src/platform/common/sky_cut.c",
-        "tests/sky_cut/",
-        "tests/pres/",
-        "src/platform/vita/gpu_thread.c",
-        "src/game/lod.h",
-        "src/platform/linux32/CMakeLists.txt"
-      ],
-      "started_at": "2026-12-28T22:52+0000",
-      "reported": false
-    }
-  ],
+  "workers": [],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
   "hardware_runs": [
     {
@@ -1302,3 +1259,4 @@ continue.
 - 2026-12-29T12:37Z The owner, typed: "After the release" on #412 (the stall and sound gap at respawns with terrain_gpu=1): no fix before the release, the first one after it; the release notes name it.
 - 2026-12-29T12:58Z #404's sweep on linux32: us_1x and pal_1x passed; the three rows with both settings on are too slow under qemu (the ground in software with x87 maths; 17 min before, over 3 h now). gpu_soft.c gets SSE maths on linux32 only, higher limits, and all five rows run again in the same Docker slot. The polygon comparison passes for level 32.
 - 2026-12-29T18:50Z PAUSED on the owner's word; the hand-over is autopilot/next-session.md. #404's sweep on linux32 passed (five of five rows on 7aabae46, 14:35Z). Its worker ended early (API error), its branch is clean at 7aabae46. Left for #404: the polygon comparison of the other levels, the SSE pixel tests, the report, the gate. Nothing of ours runs.
+- 2026-12-29T19:56Z Resumed via Encore. #404 merged in 6d42219c (D352), 70/70 comparisons, gate PASS on c3c1d54f. The owner chose v1.3.0 (01.30, fce78312) and approved pushing verified changes to develop and closing resolved issues. Release checks continue in runs/vita/release-1. See autopilot/next-session.md.
