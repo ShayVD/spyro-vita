@@ -49,25 +49,6 @@ committed on the `autopilot` branch. The JSON block is what the tools read
       ],
       "started_at": "2026-12-28T22:52+0000",
       "reported": false
-    },
-    {
-      "issue": 405,
-      "attempt": 1,
-      "agent": "aaf1351298c78313e",
-      "branch": "feat/405-bug-reports-hold-a-save-state-with-the",
-      "worktree": "/Users/shayvandam/Projects/spyro-vita-issue-405",
-      "files": [
-        "src/platform/vita/bugrep_vita.c",
-        "src/platform/common/psx_bugrep.h",
-        "src/platform/common/bugrep.c",
-        "src/game/savestate.c",
-        "src/game/savestate.h",
-        "tools/bugrep_replay.py",
-        "tests/savestate/",
-        "README.md"
-      ],
-      "started_at": "2026-12-28T23:39+0000",
-      "reported": false
     }
   ],
   "last_good": "e603aaa7036fd47a059218dd50c3b6722ec2357d",
@@ -1310,3 +1291,4 @@ continue.
 - 2026-12-29T09:55Z THE OWNER: "Yes, both" (typed here): the gates of #405 and #404 may run and each is merged into develop if it passes, although a safety check refused one command in each. #405's gate goes into the Docker queue now; #404's waits for its fix, its tests and the Vita session, which is asked separately.
 - 2026-12-29T10:08Z tick: the review of #404's fix is done (three readers, no blocker); its pictures are the uncut ones in 15 of 15, forced late pictures cut no list any more. Three small changes are being made (a held picture is shown right after the list, a counter of lists without the ground's depth, the kept-back number). #405's gate waits in the Docker queue, third.
 - 2026-12-29T10:30Z tick: #404's fix is committed on its branch (b9b39de2) after two reviews; its counter for the Vita is proven (2,053 of 2,053 damaged lists counted without the hold, 0 of 4,125 with the fix). Its emulator runs wait for the PC builds; #405's gate comes after one more job in the Docker queue.
+- 2026-12-29T11:00Z MERGED #405 (e54370c7, D351) on the owner's "Yes, both": gate: PASS, ctest 252 of 260 passed, 8 skipped, 0 failed. A bug report holds no save state any more. Left for the release: #404 (its fix b9b39de2 is on the branch; emulator runs, the sweep on linux32, the polygon comparison, the Vita session).

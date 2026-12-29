@@ -1010,4 +1010,5 @@ Decisions from D286 on; D1–D102 are in [decisions.md](decisions.md), D103–D1
   - Replays on linux32 with both settings off, one report each: in play the states are the same but for addresses, all of VRAM included (exit 0); in the inventory too, but for the picture from before it (exit 0).
   - Replays on linux32 with both settings on: NOT REPLAYED EXACTLY (exit 1), 3 to 35 single pixels, all else that can be compared the same but for the free memory and the older picture above.
   - The tool's `--self-test` (55 cases), and 17 mutants of its rules, all caught. The Vita build (exit 0).
-- **Not checked:** the whole ctest on this branch, real hardware, PAL and Japanese reports.
+  - The gate, on the branch with develop merged in: ctest on linux32, 252 of 260 passed, 0 failed, 8 skipped (the five rows of the sweep, `gte`, `pbp`, `pbp_made`).
+- **Not checked:** real hardware, PAL and Japanese reports.
