@@ -142,3 +142,13 @@ spyro_mutant_test(split_last_mutant15 "split last FAIL: near: a piece in view no
 spyro_mutant_test(split_last_mutant17 "split last FAIL: near: a piece taken back with the primitive buffer nearly full.*split last: FAILED")
 spyro_mutant_test(split_last_mutant18 "split last FAIL: near: the pieces taken back make.*split last: FAILED")
 spyro_mutant_test(split_last_mutant16 "split last FAIL: near: a piece (in view not seen|seen from behind).*split last: FAILED")
+
+# #390. No disc or graphics device required.
+foreach(t draw_limit draw_limit_mutant)
+  add_executable(test_${t} test_draw_limit.c)
+  target_compile_options(test_${t} PRIVATE ${SPYRO_HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -m32 -no-pie)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+target_compile_definitions(test_draw_limit_mutant PRIVATE SPYRO_TEST_UNBOUNDED_DRAW=1)
+spyro_mutant_test(draw_limit_mutant "unsafe draw of 49155 vertices")

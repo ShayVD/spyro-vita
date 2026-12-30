@@ -31,6 +31,7 @@
  * textures and sub-pixel vertices. Any of them switches to an expanded
  * vertex (XVertex); with all off the draws are as before. */
 #include "vita.h"
+#include "draw_limit.h"
 
 #include <assert.h> /* PsyCross headers use static_assert */
 #include <math.h>
@@ -535,6 +536,7 @@ static void direct_mode(void) { g_nd_direct_ok = s_lean && g_vita_opts.gpu_fused
 static struct {
   unsigned draws, tris, uploads, readbacks, replays, copies, moves, presents;
   unsigned terrain_direct, terrain_retry, terrain_replays;
+  unsigned longest_draw, draw_splits;
   uint64_t terrain_replay_us;
   uint64_t upload_us, readback_us, expand_us;
   unsigned gl_draws;  /* glDrawArrays for the game's triangles (gpu_time=2) */
@@ -3504,6 +3506,26 @@ static const Prog *prog_of(int t, float sel) {
 static uint16_t s_dtri[MAX_VERTEX_BUFFER_SIZE / 3 + 1];
 static int s_ndtri; /* 0: draw() draws its range */
 
+static int draw_count(int requested) {
+  const int count = vita_draw_count(requested);
+  if ((unsigned)requested > s_st.longest_draw)
+    s_st.longest_draw = (unsigned)requested;
+  if (count < requested)
+    s_st.draw_splits++;
+  return count;
+}
+
+static void draw_triangles(int start, int n) {
+  while (n > 0) {
+    const int count = draw_count(n);
+    glDrawArrays(GL_TRIANGLES, start, count);
+    s_st.gl_draws++;
+    s_fab.gl[s_fmode]++;
+    start += count;
+    n -= count;
+  }
+}
+
 /* s_dtri[from..to) as ranges of vertices: vitaGL sets the state up once for
  * them all. Not glDrawElements: in Vita3K its triangles came out missing or
  * between the wrong points, with the depth test off and in one pass too (the
@@ -3517,7 +3539,8 @@ static void draw_ranges(int from, int to) {
     for (e = i + 1; e < to && s_dtri[e] == s_dtri[e - 1] + 1; e++)
       ;
     first[n] = s_dtri[i] * 3;
-    count[n++] = (e - i) * 3;
+    count[n] = draw_count((e - i) * 3);
+    e = i + count[n++] / 3; /* continue the same run if it was split */
     if (n == RANGES || e == to) {
       glMultiDrawArrays(GL_TRIANGLES, first, count, n);
       vita_pc(VPC_GL_DRAWS, (unsigned)n);
@@ -3573,9 +3596,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
     if (g_vita_opts.gpu_fill)
       fill_run(fill_kind(NULL, sel), NULL, start / 3, (start + n) / 3);
     gs_uniform3f(p->semi, scale, alpha, sel);
-    glDrawArrays(GL_TRIANGLES, start, n);
-    s_st.gl_draws++;
-    s_fab.gl[s_fmode]++;
+    draw_triangles(start, n);
     return;
   }
   /* runs of triangles with the same program, in draw order. prog_of reads
@@ -3601,9 +3622,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
     gs_use_program(p->prog);
     gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
     gs_uniform3f(p->semi, scale, alpha, sel);
-    glDrawArrays(GL_TRIANGLES, t * 3, (e - t) * 3);
-    s_st.gl_draws++;
-    s_fab.gl[s_fmode]++;
+    draw_triangles(t * 3, (e - t) * 3);
     t = e;
   }
 }
@@ -5119,6 +5138,9 @@ void gl_report(int vblank) {
            (unsigned)(s_st.readback_us / 1000), (unsigned)(s_st.readback_us % 1000 / 10),
            s_ntargets, s_ntargets ? s_targets[0].pw : 0, s_ntargets ? s_targets[0].ph : 0,
            s_st.sub_joins);
+  if (s_st.longest_draw)
+    vita_log("gpu %d: longest requested range %u vertices, %u splits at %d",
+             vblank, s_st.longest_draw, s_st.draw_splits, VITA_DRAW_LIMIT);
   if (s_st.terrain_direct || s_st.terrain_retry || s_st.terrain_replays)
     vita_log("gpu %d: terrain readback mode %d, %u direct, %u retries, %u software packets in %u us",
              vblank, g_vita_opts.gpu_readback, s_st.terrain_direct, s_st.terrain_retry,
