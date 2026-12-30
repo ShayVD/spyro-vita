@@ -17,9 +17,13 @@ if(SPYRO_HOST STREQUAL "linux32")
   # (soft_tri). The i686 default is the x87 unit, which qemu-i386 works out in
   # software: the sweep's owner rows (tests/sweep) were on their way to over
   # three hours, from 17 minutes. That work alone runs 2 to 3.6 times faster there with SSE
-  # (#404). This file only; the other hosts have no x87 code.
+  # (#404). Use the same precision for the vertex stage as the Vita and
+  # tests/terrain. x87 intermediates there change the interpolated colours
+  # even when soft_tri itself already uses SSE (#410).
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/gpu_soft.c" PROPERTIES
     COMPILE_OPTIONS "-msse2;-mfpmath=sse")
+  set_source_files_properties("${CMAKE_SOURCE_DIR}/src/platform/common/terrain_mesh.c"
+    TARGET_DIRECTORY spyro_platform_common PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
 endif()
 
 add_executable(spyro main.c)

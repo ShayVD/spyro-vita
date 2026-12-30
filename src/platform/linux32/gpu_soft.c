@@ -428,11 +428,12 @@ static uint16_t near_texel(int u, int v) {
   const TerrainTile t = terrain_tile(o->b.rec[(v >> 5 & 1) * 2 + (u >> 5 & 1)]);
   return texel(t.fmt, t.px, t.py, t.cx, t.cy, (t.u + (u & 31)) & 0xFF, (t.v + (v & 31)) & 0xFF);
 }
-static const TerrainTile k_near; /* soft_tri's texture: that atlas */
 
-/* t: its texture, or NULL. The pixel is sampled at its corner and a face's
+/* t: its texture, atlas: the near texture's origin, both NULL for flat.
+ * The pixel is sampled at its corner and a face's
  * right and bottom edges aren't drawn, as raster_tri's. */
-static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, const TerrainTile *t, int two_sided) {
+static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, const TerrainTile *t,
+                     const int *atlas, int two_sided) {
   int64_t area = (int64_t)(b->x - a->x) * (c->y - a->y) - (int64_t)(c->x - a->x) * (b->y - a->y);
   const SoftVert *v[3] = {a, b, c};
   int64_t ea[3], eb[3], at[3];
@@ -476,10 +477,10 @@ static void soft_tri(const SoftVert *a, const SoftVert *b, const SoftVert *c, co
       w0 = (float)e0 * inv, w1 = (float)e1 * inv, w2 = (float)e2 * inv;
       w = 1.0f / (w0 * v[0]->iw + w1 * v[1]->iw + w2 * v[2]->iw);
 #define AT(k) ((w0 * v[0]->at[k] + w1 * v[1]->at[k] + w2 * v[2]->at[k]) * w)
-      if (t) {
+      if (t || atlas) {
         const int tu = (int)(AT(6) + 0.002f), tv = (int)(AT(7) + 0.002f);
-        const uint16_t c = t == &k_near ? near_texel(tu, tv)
-                                        : texel(t->fmt, t->px, t->py, t->cx, t->cy, (t->u + tu) & 0xFF, (t->v + tv) & 0xFF);
+        const uint16_t c = atlas ? near_texel(tu + atlas[0], tv + atlas[1])
+                                 : texel(t->fmt, t->px, t->py, t->cx, t->cy, (t->u + tu) & 0xFF, (t->v + tv) & 0xFF);
         for (k = 0; k < 3; k++)
           out[k] = (int)((float)((c >> (5 * k) & 31) << 3) * AT(k) + AT(3 + k));
       } else {
@@ -558,7 +559,7 @@ static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAW
       TerrainVsOut o[3], in[4];
       SoftVert v[4];
       TerrainTile tile;
-      int n, corners;
+      int n, corners, atlas[2];
       for (n = 0; n < 3; n++) {
         if (TERRAIN_CLASS_IS_LP(k))
           terrain_vs_lp(&lp, &terrain_lp(p, moved)[t[n]], &o[n]);
@@ -569,13 +570,25 @@ static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAW
       }
       if (n < 3)
         continue;
+      /* The Vita and the host can put the same 64x64 block in different
+       * atlas slots. Interpolate local coordinates so the slot offset
+       * cannot change rounding across a texel boundary (#410). Restore
+       * the offset only after converting the result to integer texels. */
+      if (k == TERRAIN_HP_NEAR) {
+        for (int axis = 0; axis < 2; axis++) {
+          atlas[axis] = (int)o[0].uv[axis] & ~63;
+          for (n = 0; n < 3; n++)
+            o[n].uv[axis] -= atlas[axis];
+        }
+      }
       corners = soft_clip(o, in);
       for (n = 0; n < corners; n++)
         soft_vert(&in[n], flat, &v[n]);
       if (!flat && k != TERRAIN_HP_NEAR)
         tile = terrain_tile(p->tex[terrain_hp(p, moved)[t[0]].tile]);
       for (n = 2; n < corners; n++)
-        soft_tri(&v[0], &v[n - 1], &v[n], flat ? NULL : k == TERRAIN_HP_NEAR ? &k_near : &tile, sides);
+        soft_tri(&v[0], &v[n - 1], &v[n], flat || k == TERRAIN_HP_NEAR ? NULL : &tile,
+                 k == TERRAIN_HP_NEAR ? atlas : NULL, sides);
     }
   return 1;
 }
