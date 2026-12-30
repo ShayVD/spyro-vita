@@ -3515,7 +3515,7 @@ static int draw_count(int requested) {
   return count;
 }
 
-static void draw_triangles(int start, int n) {
+static void draw_limited_arrays(int start, int n) {
   while (n > 0) {
     const int count = draw_count(n);
     glDrawArrays(GL_TRIANGLES, start, count);
@@ -3596,7 +3596,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
     if (g_vita_opts.gpu_fill)
       fill_run(fill_kind(NULL, sel), NULL, start / 3, (start + n) / 3);
     gs_uniform3f(p->semi, scale, alpha, sel);
-    draw_triangles(start, n);
+    draw_limited_arrays(start, n);
     return;
   }
   /* runs of triangles with the same program, in draw order. prog_of reads
@@ -3622,7 +3622,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
     gs_use_program(p->prog);
     gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
     gs_uniform3f(p->semi, scale, alpha, sel);
-    draw_triangles(t * 3, (e - t) * 3);
+    draw_limited_arrays(t * 3, (e - t) * 3);
     t = e;
   }
 }
