@@ -224,12 +224,14 @@ extern int g_gpu_clear; /* gpu_soft.c, D111 */
 extern const int g_walk_ref_built;  /* src/game/walk_check.c, D117 */
 int walk_check_init(void (*log)(const char *fmt, ...));
 void walk_check_report(void);
+int walk_check_failed(void);
 unsigned long long walk_check_synth(unsigned n, unsigned seed);
 static int s_walk_check, s_walk_synth;
 void nd_dcheck_report(void);
 void nd_init(void (*log)(const char *fmt, ...));
 void nd_report(int vblank);
 void nd_check_report(void);
+int nd_check_failed(void);
 void nd_pcheck_report(void);
 /* src/game/pres/ (stage 7e, D125) */
 extern int g_pres_check, g_pres_audit, g_pres_particles_full;
@@ -285,7 +287,8 @@ int render_ctx_check_failed(void);
 int host_check_status(int code) {
   if (code)
     return code;
-  return render_ctx_check_failed() || (s_pres_watch && host_pres_watch_failed());
+  return render_ctx_check_failed() || (s_pres_watch && host_pres_watch_failed()) ||
+         (s_walk_check && walk_check_failed()) || ((g_nd_check || g_nd_pcheck) && nd_check_failed());
 }
 
 static void render_ctx_atexit(void) {
@@ -973,11 +976,9 @@ int main(int argc, char **argv) {
   if (s_vcache) { /* #401 */
     char rules[320];
     if (g_nd_check || g_nd_pcheck || s_walk_check) {
-      /* both know a polygon by its address, and these checks' reference walks copies
-       * of the packets (#394): every corner the rules place would count as a difference */
-      host_log("grid_corner=%d, sky_cut=%d: off for the native draw and walk checks (#394)", g_vc_grid,
-               psx_vcache_sky_cut());
-      psx_vcache_set_grid_corner(0);
+      /* Renderer ranges survive a packet copy (#394). Sky cuts still
+       * need the exact per-command offset within a packed primitive. */
+      host_log("sky_cut=%d: off for the native draw and walk checks", psx_vcache_sky_cut());
       psx_vcache_set_sky_cut(0);
     }
     psx_vcache_rules_line(rules, sizeof rules);

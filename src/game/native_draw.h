@@ -136,6 +136,7 @@ u32 nd_check(const char *name, NdFn fn, u32 a0, u32 a1, u32 a2, u32 a3);
 void nd_check_began(void); /* nd_begin, for the check */
 void nd_check_set_log(void (*log)(const char *fmt, ...));
 void nd_check_report(void);
+int nd_check_failed(void);
 /* host --native-draw-parse-check (D92): a packet nd_packet parses, parsed
  * by PsyCross's walk too (the reference library's, SPYRO_PSYCROSS_REF) from
  * the same state and compared; fast's answer */

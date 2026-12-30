@@ -16,6 +16,20 @@
 extern "C" {
 #endif
 
+/* The host checks walk copies. Identify their renderer by the original
+ * command address, without reading the original (it may be overwritten).
+ * Each walk gets a private copy of derived positions. NULL uses the live
+ * record addresses for a marker. */
+#if !defined(__vita__) && !defined(SPYRO_NATIVE_MEM)
+void psx_vcache_check_begin(void);
+void psx_vcache_check_end(void);
+void psx_vcache_check_command(const void *command);
+#else
+static inline void psx_vcache_check_begin(void) {}
+static inline void psx_vcache_check_end(void) {}
+static inline void psx_vcache_check_command(const void *command) { (void)command; }
+#endif
+
 /* A GrVertex's reference (its last 4 bytes, little-endian). 0: not part of
  * a polygon (sprites, tiles, lines) or no cache. */
 #define VREF_POLY 0x80000000u  /* built by MakeVertexTriangle/Quad */

@@ -161,12 +161,16 @@ static struct {
 /* what the reference parses: packets of GP0 commands, each with a tag */
 enum { RBUF_WORDS = 1 << 18, RPACKETS = 1 << 15 };
 static u32 *s_rbuf;
-static u32 *s_rat[RPACKETS];
+static u32 *s_rat[RPACKETS + 1];
+static const u32 *s_command[RPACKETS];
 static int s_rn, s_ri;
 
 static uintptr_t ref_next(uintptr_t packet) {
   (void)packet;
-  return (uintptr_t)s_rat[++s_ri];
+  ++s_ri;
+  if (s_ri < s_rn)
+    psx_vcache_check_command(s_command[s_ri]);
+  return (uintptr_t)s_rat[s_ri];
 }
 
 /* before the packet: what the walk has, and the reference's parse of it */
@@ -182,22 +186,18 @@ static int is_marker(const u32 *m) {
  * don't fit */
 static int build_marker(const u32 *m) {
   const NdPool *pool = &g_nd_pool[m[1] >> 11 & 1];
-  u32 at, n = 0, *tag = NULL;
+  u32 at, n = 0;
   s_rn = 0;
   for (at = m[2]; at < pool->cap; at = pool->w[at]) {
     const u32 kind = pool->w[at + 1], len = ND_BODY(kind);
-    if (!tag || (*tag >> 24) + len > 250) {
-      if (s_rn == RPACKETS || n + 1 + len > RBUF_WORDS)
-        return 0;
-      tag = s_rat[s_rn++] = s_rbuf + n;
-      *tag = 0;
-      n++;
-    }
-    if (n + len > RBUF_WORDS)
+    /* Records in one marker can belong to different renderers. */
+    if (s_rn == RPACKETS || n + 1 + len > RBUF_WORDS)
       return 0;
+    s_command[s_rn] = pool->w + at + 2;
+    s_rat[s_rn++] = s_rbuf + n;
+    s_rbuf[n++] = len << 24;
     memcpy(s_rbuf + n, pool->w + at + 2, len * 4);
     n += len;
-    *tag += len << 24;
   }
   return s_rn;
 }
@@ -223,6 +223,7 @@ static void wc_pre(uintptr_t packet, int single) {
   } else {
     s_rn = 1;
     s_rat[0] = s_rbuf;
+    s_command[0] = m + 1;
     memcpy(s_rbuf, m, (len + 1) * 4);
   }
   if (!single)
@@ -231,7 +232,10 @@ static void wc_pre(uintptr_t packet, int single) {
   s_ri = 0;
   s_vlog[0].n = s_vlog[1].n = 0;
   s_vlog_on = 1;
+  psx_vcache_check_begin();
+  psx_vcache_check_command(s_command[0]);
   walk_ref_parse((u_long *)s_rat[0], single, single ? NULL : ref_next);
+  psx_vcache_check_end();
   /* the log stays on for ours (wc_vram) until wc_post */
 }
 
@@ -574,6 +578,8 @@ int walk_check_init(void (*log)(const char *fmt, ...)) {
   return 0;
 }
 
+int walk_check_failed(void) { return s_wc.bad != 0; }
+
 void walk_check_report(void) {
   if (!g_psx_gpu_check || !s_log)
     return;
@@ -593,6 +599,7 @@ int walk_check_init(void (*log)(const char *fmt, ...)) {
     log("walk check: needs the reference build (SPYRO_PSYCROSS_REF, the arena build)");
   return -1;
 }
+int walk_check_failed(void) { return 0; }
 void walk_check_report(void) {}
 unsigned long long walk_check_synth(unsigned n, unsigned seed) {
   (void)n, (void)seed;

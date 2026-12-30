@@ -4636,10 +4636,64 @@ void psx_vcache_hud_pool(int which, const void *pool, size_t bytes) {
   }
 }
 
+#if !defined(__vita__) && !defined(SPYRO_NATIVE_MEM)
+/* PsyCross splits a packet into temporary commands on the stack. All
+ * commands in a packet belong to one renderer. Use its first XY address
+ * for range tests only. Native records each get their own packet. */
+/* A later quad can supply a place for a key an earlier quad missed.
+ * Each comparison needs the same starting set, and only the actual walk
+ * may teach the game new places. Copy lazily as most packets never derive.
+ * A per-packet check can run inside a per-renderer sequence. */
+typedef struct {
+  uintptr_t xy;
+  const Table *tab;
+  Der der[VC_DER];
+} CheckWalk;
+static _Thread_local CheckWalk s_checks[2];
+static _Thread_local int s_depth;
+void psx_vcache_check_begin(void) {
+  if (s_depth >= (int)(sizeof s_checks / sizeof s_checks[0]))
+    abort(); /* only the outer sequence and one packet may nest */
+  CheckWalk *const w = &s_checks[s_depth++];
+  w->xy = s_depth > 1 ? s_checks[0].xy : 0;
+  w->tab = NULL;
+}
+void psx_vcache_check_end(void) {
+  if (!s_depth)
+    abort();
+  --s_depth;
+}
+void psx_vcache_check_command(const void *command) {
+  if (!s_depth)
+    abort();
+  CheckWalk *const w = &s_checks[s_depth - 1];
+  if (s_depth == 1 || !s_checks[0].xy)
+    w->xy = command ? (uintptr_t)command + sizeof(uint32_t) : 0;
+}
+static uintptr_t check_xy(const void *p) {
+  return s_depth && s_checks[s_depth - 1].xy ? s_checks[s_depth - 1].xy : (uintptr_t)p;
+}
+static Der *check_der(Table *tab) {
+  Der *d = tab->der;
+  for (int i = 0; i < s_depth; i++) {
+    CheckWalk *const w = &s_checks[i];
+    if (w->tab != tab) {
+      memcpy(w->der, d, sizeof w->der);
+      w->tab = tab;
+    }
+    d = w->der;
+  }
+  return d;
+}
+#else
+static uintptr_t check_xy(const void *p) { return (uintptr_t)p; }
+static Der *check_der(Table *tab) { return tab->der; }
+#endif
+
 /* the polygon whose first vertex's x is at p is a HUD OT primitive's, in
  * tab's frame gen (or a narrowed copy's) */
 static int hud_poly(const Table *tab, uint32_t gen, const void *p) {
-  uintptr_t a = (uintptr_t)p, copy;
+  uintptr_t a = check_xy(p), copy;
   int lo, hi;
   if (a - s_hud_pool[0][0] < s_hud_pool[0][1] || a - s_hud_pool[1][0] < s_hud_pool[1][1])
     return 1;
@@ -4670,7 +4724,7 @@ static int hud_poly(const Table *tab, uint32_t gen, const void *p) {
  * compared the low 24 bits and so, on the Vita, filed a primitive the walk
  * read from the copy, the portals' sky and faces, outside) */
 static int cx_find(const Table *tab, uint32_t gen, const void *p) {
-  const uintptr_t a = (uintptr_t)p;
+  const uintptr_t a = check_xy(p);
   uintptr_t ao, best = ~(uintptr_t)0;
   int cx = VCX_OUTSIDE, rank = 2; /* the best hit's pb (a pool's, 0, first) */
   unsigned i;
@@ -5185,9 +5239,10 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
     bykey = cx_find(tab, gen, xy[0]) == VCX_ENV && !VH_MUTANT(49); /* (mutant 49: where the order names it) */
   }
   /* the key's place this frame, if a polygon gave it one */
+  Der *const places = check_der(tab);
   h = hash(key) & (VC_DER - 1);
   for (p = 0; p < 8; p++, h = (h + 1) & (VC_DER - 1)) {
-    Der *const t = &tab->der[h];
+    Der *const t = &places[h];
     if (t->gen != gen) {
       dr = t; /* its place, if it gets one */
       break;

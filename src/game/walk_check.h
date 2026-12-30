@@ -22,6 +22,7 @@ extern const int g_walk_ref_built;
 int walk_check_init(void (*log)(const char *fmt, ...));
 /* the counts ("walk check" lines) */
 void walk_check_report(void);
+int walk_check_failed(void);
 /* --walk-check-synth N: after walk_check_init, n random packets of every
  * GP0 kind (the ones no run reaches too: rectangles, the fill, DR_MOVE,
  * DR_LOAD, E1-E6, polylines, PsyCross's 0xB1/0xB2), each also as DrawPrim
