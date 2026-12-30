@@ -6,8 +6,7 @@
  * p32slot_NAME (cmake/game.cmake --host-label) and left unused, and the
  * names are these. Nothing reads the slots by address (checked for D174:
  * no hand C, presenter snapshot or save-state entry names them).
- * Save states don't hold them; SetOverlayPointers sets them at each level
- * load. */
+ * Save states hold indices into the per-slot tables in savestate.c. */
 
 #if SPYRO_P32
 #include <assert.h> /* PsyCross headers use C11 static_assert */
