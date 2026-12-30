@@ -135,7 +135,7 @@ static void vblank(void) {
   vita_mixer_vblank(); /* psx_spu_vblank on the mixer thread (mixer.c) */
   prof_leave();
   psx_clock_callback();
-  prof_vblank();
+  prof_vblank(v);
   vita_pc_vblank(v); /* the work counters' lines (perfcount.c, D165) */
 
   for (i = 0; i < g_vita_opts.npokes; i++)

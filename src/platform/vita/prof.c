@@ -6,6 +6,9 @@
  * CMakeLists.txt), so neither PsyCross nor gpu_soft.c changes. */
 #include "vita.h"
 #include "watchdog.h"
+#include "psx_cdimage.h"
+#include "encore/platform.h"
+#include "../../game/where_port.h"
 
 #include <psp2/kernel/processmgr.h>
 #include <stdio.h>
@@ -54,8 +57,62 @@ void prof_leave(void) {
   g_wd.game_part = s_depth ? s_stack[s_depth - 1] : PROF_GAME;
 }
 
+/* Fairy save operations are synchronous. Count the file calls separately
+ * from the disc worker, including opening and closing the card file. */
+static unsigned s_card_reads, s_card_writes, s_card_us;
+
+#define CARD_CALL(name, count)                                                 \
+  int __real_##name(int, char *, unsigned *, int, int);                         \
+  int __wrap_##name(int chan, char *path, unsigned *buf, int off, int size) {    \
+    const uint64_t start = now_us();                                           \
+    int result = __real_##name(chan, path, buf, off, size);                     \
+    s_card_us += (unsigned)(now_us() - start);                                  \
+    count++;                                                                   \
+    return result;                                                             \
+  }
+CARD_CALL(MemCardReadFile, s_card_reads)
+CARD_CALL(MemCardWriteFile, s_card_writes)
+#undef CARD_CALL
+
+/* #417, #418. Keep the eight busiest slow frames per window. Defer I/O to
+ * the ordinary report, especially when disc reads are already stalling. */
+typedef struct {
+  uint64_t busy;
+  int vb;
+  PortWhere where;
+  PsxCdWait cd;
+  unsigned reads, writes, card_us;
+  int queued;
+} SlowFrame;
+enum { SLOW_COUNT = 8 };
+static SlowFrame s_slow[SLOW_COUNT];
+
+static void slow_frame(int vb, uint64_t busy) {
+  PsxCdWait cd;
+  int i, slot = 0;
+  psx_cd_wait_take(&cd);
+  unsigned reads = s_card_reads, writes = s_card_writes, card_us = s_card_us;
+  s_card_reads = s_card_writes = s_card_us = 0;
+  if (!g_vita_opts.stats || busy < 16667)
+    return;
+  for (i = 1; i < SLOW_COUNT; i++)
+    if (s_slow[i].busy < s_slow[slot].busy)
+      slot = i;
+  if (busy > s_slow[slot].busy) {
+    SlowFrame *f = &s_slow[slot];
+    f->busy = busy;
+    f->vb = vb;
+    f->cd = cd;
+    f->reads = reads;
+    f->writes = writes;
+    f->card_us = card_us;
+    f->queued = enc_audio_queued();
+    port_where(&f->where);
+  }
+}
+
 /* Once per vblank, after the wait: the slowest vblank's busy time. */
-void prof_vblank(void) {
+void prof_vblank(int vb) {
   uint64_t busy, total, t = now_us();
   int i;
   charge();
@@ -66,6 +123,7 @@ void prof_vblank(void) {
   busy = total - s_acc[PROF_WAIT];
   if (busy - s_busy_frame > s_worst)
     s_worst = busy - s_busy_frame;
+  slow_frame(vb, busy - s_busy_frame);
   s_busy_frame = busy;
   s_frames++;
 }
@@ -89,6 +147,15 @@ void prof_report(int vblank) {
            (unsigned)(total ? busy * 100 / total : 0), (unsigned)(s_worst / 1000),
            (unsigned)(s_worst % 1000 / 100));
   vita_log("%s", buf);
+  for (i = 0; i < SLOW_COUNT && s_slow[i].busy; i++) {
+    const SlowFrame *f = &s_slow[i];
+    vita_log("slow vb %d: level %d state %d load %d busy %u us, CD %u reads wait %u us, "
+             "longest %u us at LBA %d for %d sectors, card %u reads %u writes %u us, audio %d frames",
+             f->vb, f->where.level, f->where.gamestate, f->where.load_stage, (unsigned)f->busy,
+             f->cd.loads, (unsigned)f->cd.wait_us, (unsigned)f->cd.longest_us,
+             f->cd.lba, f->cd.sectors, f->reads, f->writes, f->card_us, f->queued);
+  }
+  memset(s_slow, 0, sizeof s_slow);
   memset(s_acc, 0, sizeof s_acc);
   s_frames = 0;
   s_busy_frame = 0;

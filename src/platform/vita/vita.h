@@ -306,7 +306,7 @@ const char *vita_bugrep_saved(const char *msg, int vblank); /* savestate_vita.c 
 enum { PROF_GAME, PROF_OT, PROF_RASTER, PROF_SPU, PROF_PRESENT, PROF_WAIT, PROF_COUNT };
 void prof_enter(int part);
 void prof_leave(void);
-void prof_vblank(void);
+void prof_vblank(int vb);
 void prof_report(int vblank);
 void prof_draw_report(int vblank, int vblanks); /* prof_draw.c: "draw" lines */
 unsigned prof_vram_gen(void); /* changes whenever the rasterizer writes VRAM */
