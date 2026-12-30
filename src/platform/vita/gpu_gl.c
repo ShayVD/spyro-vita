@@ -3933,7 +3933,7 @@ static void terrain_ready(TerrainPacket *p) {
       terrain_gl_vram(t->x, t->y, t->w, t->h);
     }
   }
-  if (p->serial != terrain_gl_serial() || g_terrain_check)
+  if (p->serial != terrain_gl_serial() || g_terrain_check == 1)
     batch_flush();
   did = terrain_gl_take(p, s_swaps);
   if (did & TERRAIN_GL_TARGET) {

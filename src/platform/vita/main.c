@@ -262,6 +262,8 @@
  *       terrain_check=1 with terrain_gpu=1: each level's vertices through the
  *                       real vertex shader and through the C stage it copies,
  *                       the differences logged (diagnostic; default 0)
+ *       terrain_check=2 mark samples outside a terrain tile in magenta (#413)
+ *       terrain_check=3 clamp to the tile without marking (#413)
  *       terrain_gpu=2   with gpu=1 and native_draw 1 or 2: the opaque terrain
  *                       drawn first with a depth, then the rest of the walk
  *                       in its order, testing it (#355, docs/terrain-gpu.md;

@@ -396,6 +396,21 @@ Where nothing is claimed (the title, menus) mode 1 is mode 0 since #404: a list 
 
 **A check that needs hardware:** `terrain_check=1` draws every vertex of a level through the shader and compares it with the C stage. On the PC 0 differ. Vita3K reads back zeros (D35), so there it checks nothing and says so.
 
+For the isolated edge pixels in #413, compare three matching Vita runs with `terrain_gpu=1` and `shot_hd=1`.
+Use `terrain_check=0` for the reference. With `terrain_check=2` a textured fragment whose UV falls outside its
+32×32 tile turns magenta. With `terrain_check=3` it takes the nearest edge texel. Both probes clamp the UV to
+the first and last texel centres. Each triangle names a single tile, from the tile number for ordinary faces
+and the absolute UVs for near pieces. Rounding the interpolated tile number recovers that common integer.
+The probes add a varying and may change interpolation precision. A missing marker alone cannot rule out a
+sampler precision difference or a coverage gap.
+
+Match the camera and settings of the original captures before comparing. Run
+`python3 tools/vita/terrain_pixels.py toasty REFERENCE MARKED CLAMPED` with the three capture folders.
+The Toasty route needs HD shots at 11700, 12000, 12300, 12600, 13200, 13500 and 13700.
+Use `stone` for Stone Hill at 8400 and 9000. The distance is the smallest maximum RGB channel difference
+from the four adjacent pixels. Check the surrounding picture too, since an edge may move between runs.
+
+
 The check draws each vertex three times with `glDrawArrays`, and vitaGL's own index list for that holds 49,152 entries (`MAX_IDX_NUMBER`). Until #388 it drew a level in one call, so with over 16,384 near vertices (29 of the 35 levels) it read past the list: in Metalhead 3,753 of 20,137 and 10,031 of 26,415 vertices had no pixel, and up to 2,429 differed. The far shader, under the limit, had 0 differences. It now draws at most 16,384 vertices a call and says so when a level has more than its target's 32,768 pixels (the disc's most is 27,359). The game's terrain uses `glDrawElements` with its own indices and never had this limit. The new check hasn't run on hardware yet; until it has, the near shader there is unproven.
 
 ### 5d. Step 4 as built (#358)
