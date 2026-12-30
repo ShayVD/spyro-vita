@@ -11,6 +11,12 @@
  * PS1 Classics' HMAC-SHA1 as public tools (vita-mcr2vmp, pop-fe) compute it:
  * a 64-byte key built from the header's seed with AES-128, over the whole
  * file with the signature's 20 bytes zeroed. */
+#if defined(__linux__) && defined(__i386__)
+/* A directory offset or inode can exceed 32 bits even for a tiny card.
+ * Use the wide readdir and stat interfaces so the scan reaches every entry. */
+#define _FILE_OFFSET_BITS 64
+#endif
+
 #include "psx_mcrd_import.h"
 #include "psx_aes128.h"
 
