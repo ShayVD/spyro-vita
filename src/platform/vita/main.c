@@ -384,8 +384,8 @@
  *                       is read as wobble off, and persp=0 subpixel=0, the
  *                       old default the menu wrote, as today's default,
  *                       wobble off too; neither pair is taken, and the
- *                       menu's next save drops it. Any other mix there is a
- *                       developer's and is taken as written)
+ *                       menu's next save drops it. Mixed pairs migrate
+ *                       only in a complete old menu block (#407))
  *                       (wobble, res, draw_distance are also options menu
  *                       rows: picture.c, D48)
  *       draw_distance=N the draw distance, percent: 100 (the default,
@@ -648,7 +648,7 @@ static void read_config(void) {
   /* #267: the lines after the last config_version line are all the menu's
    * rows' keys (tail_rows), and which of k_menu_since_d48 they hold */
   int version_line = 0, tail_rows = 0;
-  unsigned tail_d48 = 0;
+  unsigned tail_d48 = 0, tail_pic = 0;
   /* #177: persp= and subpixel= lines, taken after the loop over wobble= */
   int pic_line[2] = {0, 0}, pic_value[2] = {0, 0};
   /* D153: the two keys whose menu rows are gone; taken after the loop, once
@@ -682,7 +682,7 @@ static void read_config(void) {
       wobble_line = 1; /* #177, below */
     if (!strcmp(line, "config_version")) { /* #267, below */
       version_line = tail_rows = 1;
-      tail_d48 = 0;
+      tail_d48 = tail_pic = 0;
     } else if (!vita_menu_key(line)) {
       tail_rows = 0;
     } else {
@@ -703,6 +703,7 @@ static void read_config(void) {
     }
     else if (!strcmp(line, "persp") || !strcmp(line, "subpixel")) {
       i = strcmp(line, "persp") != 0;
+      tail_pic |= 1u << i;
       pic_line[i] = 1;
       pic_value[i] = atoi(v) != 0;
     }
@@ -961,16 +962,19 @@ static void read_config(void) {
    * has both lines, as the menu wrote every row: persp=1 subpixel=1 is the
    * fix, wobble off, and persp=0 subpixel=0 was the default before #177, so
    * it is read as today's, wobble off too. Either pair isn't taken and goes
-   * at the menu's next save. Any other mix in an old file (one line, or 1 and
-   * 0) is a developer's: kept, taken as written. */
+   * at the menu's next save. A mixed pair also came from the menu if
+   * both keys are inside its complete final block (#407). Preserve
+   * partial files and developer overrides outside that block. */
   g_vita_opts.persp = g_vita_opts.subpixel = !g_vita_opts.wobble;
   if (!wobble_line && version_max < 6 && pic_line[0] && pic_line[1] &&
-      pic_value[0] == pic_value[1]) {
+      (pic_value[0] == pic_value[1] ||
+       (tail_rows && tail_d48 == MENU_SINCE_D48_ALL && tail_pic == 3))) {
     g_vita_config_rows_gone[ngone++] = "persp";
     g_vita_config_rows_gone[ngone++] = "subpixel";
     vita_log("config: persp=%d subpixel=%d without config_version=6 is from the menu's two rows "
              "before PSX WOBBLE (#177): %s",
              pic_value[0], pic_value[1],
+             pic_value[0] != pic_value[1] ? "mixed old menu rows, WOBBLE FIX ON (#407)" :
              pic_value[0] ? "WOBBLE FIX ON" : "the old default, read as today's: WOBBLE FIX ON");
   } else {
     if (pic_line[0])
