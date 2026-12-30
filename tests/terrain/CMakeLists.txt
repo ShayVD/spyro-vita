@@ -152,3 +152,8 @@ foreach(t draw_limit draw_limit_mutant)
 endforeach()
 target_compile_definitions(test_draw_limit_mutant PRIVATE SPYRO_TEST_UNBOUNDED_DRAW=1)
 spyro_mutant_test(draw_limit_mutant "unsafe draw of 49155 vertices")
+
+add_executable(test_pres_pressure test_pres_pressure.c)
+target_compile_options(test_pres_pressure PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_pres_pressure PRIVATE -m32 -no-pie)
+add_test(NAME pres_pressure COMMAND test_pres_pressure)

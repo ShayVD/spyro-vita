@@ -281,6 +281,7 @@
  *                       gpu=1 and render_thread=1, and with persp or
  *                       subpixel on (the vertex cache) the frame is drawn
  *                       on the game thread anyway
+ *       pres_pressure=1  try a present hold after sustained buffer waits (#198)
  *       pres_core=3     that thread on core 3 if the start-up check allows
  *                       it; else core 1 (default 1; D126). 2: core 2,
  *                       behind the render thread (#195)
@@ -803,6 +804,8 @@ static void read_config(void) {
       g_vita_opts.parse_core = atoi(v);
     else if (!strcmp(line, "pres_thread"))
       g_vita_opts.pres_thread = atoi(v);
+    else if (!strcmp(line, "pres_pressure"))
+      g_vita_opts.pres_pressure = atoi(v) == 1;
     else if (!strcmp(line, "pres_core"))
       g_vita_opts.pres_core = atoi(v);
     else if (!strcmp(line, "pres_prio")) /* #195 */

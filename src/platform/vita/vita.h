@@ -93,6 +93,7 @@ typedef struct {
   int parse_core;     /* parse_core=3: that thread on core 3, if a user thread may run there (D71) */
   int pres_thread;    /* pres_thread=1 (default): the presenter's in-between frame on its own
                          thread (stage 7f, D126); 0: on the game thread (7e) */
+  int pres_pressure;  /* #198 trial, default off */
   int pres_core;      /* pres_core=3: that thread on core 3, if a user thread may run there */
   int dynres;         /* dynres=0 (default): off; 1: auto, a lower render scale only when the GPU
                          can't keep up; 88, 75, 67: that scale, always (D75); a developer's

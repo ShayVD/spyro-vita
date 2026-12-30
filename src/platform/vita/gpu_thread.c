@@ -58,6 +58,7 @@
 #include "vita.h"
 #include "gpu_rt.h"
 #include "watchdog.h"
+#include "pres_pressure.h"
 
 #include <assert.h> /* PsyCross headers use static_assert */
 #include <psp2/kernel/cpu.h>
@@ -237,6 +238,8 @@ static int game_waits_for_pools(void) {
  * this thread's last due present. */
 static volatile uint32_t s_pool_waits; /* counted up by game_wait() */
 static uint32_t s_pool_waits_shown;
+static uint32_t s_pb_hold; /* presenter requests, renderer consumes before a swap */
+static uint32_t s_pb_free_us, s_pb_requests; /* presenter writes, game samples */
 
 /* The game thread waits for the slabs or the ring: this thread is the
  * wall, and every present is time not spent on the draws it waits for.
@@ -244,7 +247,8 @@ static uint32_t s_pool_waits_shown;
  * pictures, not the game's ticks. */
 static int due_held(void) {
   return ((vita_display_vcount() - s_vc_shown) & 0xffffu) < 2 &&
-         (s_pool_waits != s_pool_waits_shown || game_waits_for_pools());
+         (s_pool_waits != s_pool_waits_shown || game_waits_for_pools() ||
+          __atomic_load_n(&s_pb_hold, __ATOMIC_RELAXED));
 }
 
 /* which of the frames filed (s_npend > 0) rt_due(min_past) shows, or -1;
@@ -277,6 +281,10 @@ static void rt_due(int min_past) {
     s_due_late++;
     s_due_late_vbl += (uint32_t)past;
   }
+  /* Consume before the potentially blocking swap, so a new request
+   * during the swap still applies to the next frame. */
+  if (g_vita_opts.pres_pressure)
+    __atomic_store_n(&s_pb_hold, 0, __ATOMIC_RELAXED);
   gl_present(s_pend[best].slot, s_pend[best].wide, 0);
   s_vc_shown = vita_display_vcount();
   s_pool_waits_shown = s_pool_waits;
@@ -1302,12 +1310,23 @@ static const PsxGpuOut s_pb_gpu = {pb_verts, pb_split, pb_clear};
 /* The job's buffer, once the render thread has finished with job k-2's
  * (the vertices' rule above) */
 static void pb_open(void) {
+  static PresPressure pressure;
+  unsigned wait_us = 0;
   const uint32_t k = s_pw_job;
   PBuf *b = &s_pb[k % PBUF_N];
   if (k > 2 && (int32_t)(__atomic_load_n(&s_pb_finished, __ATOMIC_ACQUIRE) - (k - 2)) < 0) {
+    const uint64_t start = now_us();
     s_pb_free_waits++;
     while ((int32_t)(__atomic_load_n(&s_pb_finished, __ATOMIC_ACQUIRE) - (k - 2)) < 0)
       sceKernelDelayThread(200);
+    wait_us = (unsigned)(now_us() - start);
+    __atomic_add_fetch(&s_pb_free_us, wait_us, __ATOMIC_RELAXED);
+  }
+  /* The buffer lifetime fence above is unchanged. Use the existing 7c
+   * present hold only in real time, never in scripted virtual time. */
+  if (s_due && g_vita_opts.pres_pressure && pres_pressure_step(&pressure, wait_us)) {
+    __atomic_store_n(&s_pb_hold, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&s_pb_requests, 1, __ATOMIC_RELAXED);
   }
   b->used = 0;
   b->nverts = 0;
@@ -1411,6 +1430,11 @@ const PresentPresOut *vita_gpu_pres_out(void) {
 
 /* The "pres" line's render-thread part since the last call */
 void vita_gpu_pres_report(uint32_t out[6]) {
+  const unsigned wait = __atomic_exchange_n(&s_pb_free_us, 0, __ATOMIC_RELAXED);
+  const unsigned requests = __atomic_exchange_n(&s_pb_requests, 0, __ATOMIC_RELAXED);
+  if (wait || requests)
+    vita_log("pres buffers: %u us waiting, %u hold requests (pres_pressure=%d)",
+             wait, requests, g_vita_opts.pres_pressure);
   static uint32_t last[6];
   const uint32_t now[6] = {s_pb_run,        s_pb_passed,    s_pb_wait_us,
                            s_pb_free_waits, s_pb_overflows, s_pb_stale};
