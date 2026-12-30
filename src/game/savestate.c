@@ -33,6 +33,7 @@
 
 #include "common.h"
 #if SPYRO_P32
+#include "gamepad.h"
 #include "overlay_pointers.h"
 #include "region.h"
 void PortFatal(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
@@ -129,7 +130,7 @@ extern unsigned char g_WadCutscenesPal[16 * 8], g_LevelDragonsPal[5 * 6 * 8];
                     F##_LEVEL_50, F##_LEVEL_60
 #define FLIGHTS(F) F##_LEVEL_15, F##_LEVEL_25, F##_LEVEL_35, F##_LEVEL_45, F##_LEVEL_55
 
-static int overlay_slots(PsxStateIO *io, int validate) {
+static int callback_slots(PsxStateIO *io, int validate) {
 #define SLOT(var, choices) do {                                           \
     static __typeof__(var) const table[] = {NULL, choices};               \
     const size_t count = sizeof table / sizeof table[0];                  \
@@ -138,7 +139,7 @@ static int overlay_slots(PsxStateIO *io, int validate) {
       while (id < count && table[id] != var)                              \
         id++;                                                             \
       if (id == count)                                                    \
-        PortFatal("Unknown overlay callback " #var);                      \
+        PortFatal("Unknown callback " #var);                              \
     }                                                                     \
     psx_state_io(io, &id, sizeof id);                                     \
     if (id >= count)                                                      \
@@ -146,6 +147,12 @@ static int overlay_slots(PsxStateIO *io, int validate) {
     if (io->mode == PSX_STATE_LOAD && !validate)                           \
       var = table[id];                                                    \
   } while (0)
+  /* The GPU chunk used to write raw host pointers. A macOS PIE can
+   * slide between runs even when all header layout offsets match.
+   * Initialization registers PadVSync, ResetCallback clears it, and
+   * the game never registers a draw-sync callback. */
+  SLOT(vsync_callback, PadVSync);
+  SLOT(drawsync_callback, /* NULL only */);
   SLOT(g_SpawnMoby, LEVELS(SpawnMoby));
   SLOT(g_UpdateMoby, LEVELS(UpdateMoby));
   SLOT(g_SpawnParticle, LEVELS(SpawnParticle));
@@ -170,8 +177,8 @@ static int overlay_slots(PsxStateIO *io, int validate) {
 #undef LEVELS
 #undef WORLD
 
-static void chunk_overlay(PsxStateIO *io) {
-  overlay_slots(io, 0);
+static void chunk_callbacks(PsxStateIO *io) {
+  callback_slots(io, 0);
 }
 #endif
 
@@ -199,8 +206,10 @@ static void chunk_gpu(PsxStateIO *io) {
   psx_state_io(io, &activeDispEnv, sizeof activeDispEnv);
   psx_state_io(io, &currentDispEnv, sizeof currentDispEnv);
   psx_state_io(io, &g_GPUDisabledState, sizeof g_GPUDisabledState);
+#if !SPYRO_P32
   psx_state_io(io, &vsync_callback, sizeof vsync_callback);
   psx_state_io(io, &drawsync_callback, sizeof drawsync_callback);
+#endif
   psx_state_io(io, &gteRegs, sizeof gteRegs);
   if (io->mode == PSX_STATE_LOAD)
     psx_gpu_clear_splits(); /* nothing of the old timeline left to draw */
@@ -237,7 +246,7 @@ static const struct {
     {"MCRD", psx_mcrd_state}, {"PLAT", chunk_plat},
     {"T60 ", tick60_state}, /* the mode it was made in (D130, §7.2) */
 #if SPYRO_P32
-    {"OVLY", chunk_overlay},
+    {"CALL", chunk_callbacks},
 #endif
     {"REGN", chunk_region}, /* PAL's language and slots (D134) */
 };
@@ -435,9 +444,9 @@ static int find_chunks(const unsigned char *p, size_t len, const unsigned char *
     if (memcmp(c.tag, k_chunks[i].tag, 4) || c.len != chunk_size(i) || o + c.len > len)
       return -1;
 #if SPYRO_P32
-    if (k_chunks[i].fn == chunk_overlay) {
+    if (k_chunks[i].fn == chunk_callbacks) {
       PsxStateIO io = {PSX_STATE_LOAD, (unsigned char *)(p + o), 0};
-      if (overlay_slots(&io, 1))
+      if (callback_slots(&io, 1))
         return -1;
     }
 #endif

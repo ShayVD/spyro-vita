@@ -112,7 +112,7 @@ def main():
     ap.add_argument("--bin", required=True)
     ap.add_argument("objs", nargs="+")
     a = ap.parse_args()
-    # Match the actual OVLY entries. A new native callback, or removing
+    # Match the actual CALL entries. A new native callback, or removing
     # a SLOT without removing its global, must fail the LP64 audit.
     source = (Path(__file__).resolve().parents[1] / "src/game/savestate.c").read_text()
     slots = re.findall(r"^  SLOT\((\w+),", source, re.MULTILINE)
