@@ -20,6 +20,10 @@
 HostOpts g_host_opts = {.shot_dir = "."};
 HostSchedule g_host_schedule; /* --schedule (schedule.c); none: all zero */
 
+/* Standalone platform tests supply their own main and run no game checks.
+ * The game executable overrides this with main.c's comparison results. */
+__attribute__((weak)) int host_check_status(int code) { return code; }
+
 int host_vblank_count(void) { return psx_clock_count(); }
 void host_set_vblank(int vblank) { psx_clock_set(vblank); }
 

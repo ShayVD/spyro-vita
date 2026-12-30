@@ -46,6 +46,7 @@ void nd_list_linked(void) { g_psx_walk_nd = 1; }
 int psx_walk_nd(void) { return g_psx_walk_nd; }
 int nd_packet(PsxGpuWalk *w, uintptr_t p) { return (void)w, (void)p, 0; }
 char PsyX_BeginScene(void) { return 0; }
+void psx_vcache_walk_complete(int own) { (void)own; } /* no vertex cache in this harness */
 void PsyX_Log(const char *f, ...) { (void)f; }
 void PsyX_Log_Error(const char *f, ...) { (void)f; }
 int ClearImage(RECT16 *r, u_char a, u_char b, u_char c) { return (void)r, (void)a, (void)b, (void)c, 0; }
