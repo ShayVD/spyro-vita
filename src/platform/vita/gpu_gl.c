@@ -4322,6 +4322,13 @@ static void copy_vram(unsigned short *src, int x, int y, int w, int h, int dst_x
   int i, j;
   if (w <= 0 || h <= 0)
     return;
+  /* The first grayscale strip of the pause, inventory or flight results
+   * replaces level textures (func_8001A40C). StoreImage has synchronized
+   * the picture it copied, but the other buffer's log still needs those
+   * textures if a state or report drops the targets at the next loop top.
+   * Finish both pictures now, before the first strip changes s_vram. */
+  if (src && dst_x == 512 && dst_y == 0 && w == 64 && (h == 224 || h == 256))
+    sync_rect(0, 0, 512, VH);
   if (!src) {
     static uint16_t tmp[VW * VH];
     pieces(x, y, w, h, sync_rect);

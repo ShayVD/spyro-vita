@@ -31,10 +31,8 @@ no build loads the other's state. The check instead:
     are an address in both builds: the same offset into the game's memory
     block (BLCK) or the data labels (LABL), or a code or other image address
     in each. Without it these can't be compared, and the tool names them.
-Two differences are named and let through, because they are known not to be
-the game's: in the pause and the inventory (which the report's own L1+R1+SELECT
-opens) the picture from before that screen (picture_before), and with
-terrain_gpu=1 what older drawings left in memory that is free (unused).
+With terrain_gpu=1 the tool names and allows what older drawings left in
+memory that is free (unused).
 A difference in the pictures alone gets its own verdict, NOT REPLAYED EXACTLY:
 with terrain_gpu=1 a few pixels differ from one machine to the next.
 Exit 0 when the replay reached the same state, 1 when it didn't (NOT REPLAYED
@@ -79,7 +77,7 @@ PICTURE_SCREENS = {2, 3, 7}
 # sectors and polygons (env_hand.c LIST_HIGH, LIST_4X4, LIST_LOW)
 LABELS, LABELS_BYTES = 0x8006BBE0, 61016
 PRIM_NEXT, PRIM_END, BUFFERS = 0x800757B0, 0x80075780, 0x800785D8
-CUR_DB, DB, SCREEN_DRAWS = 0x80075888, 0x80076EE0, 0x800758B8  # g_CurDB, g_DB, how often the pause was drawn
+SCREEN_DRAWS = 0x800758B8  # how often the pause was drawn
 LISTS = [(0x8006FCF4 + a, 0x8006FCF4 + a + 0x200) for a in (0x1C00, 0x1E00, 0x2000)]
 # where the PAL and the Japanese disc's saves are under --save (region.c save_dir)
 SAVE_DIRS = {"SCES-01438": "pal", "SCPS-10083": "jp"}
@@ -198,30 +196,17 @@ def label(chunks, at):
     return struct.unpack_from("<I", chunks["LABL"], at - LABELS)[0]
 
 
-def picture_before(hdr, chunks):
-    """The picture (0, 1) from before the pause, the inventory or a flight's
-    results opened, at the one loop top where VRAM still has it, or None. The
-    Vita's VRAM gets a picture when somebody reads it: the renderer draws the
-    picture's log again, with the textures of that moment (gpu_gl.c replay).
-    That screen has put its copy of the newer picture over the level's
-    textures, so the older one comes out with wrong ones, in a report and in
-    a save state. The host draws into its VRAM at once and has it right."""
-    if (hdr["gamestate"] not in PICTURE_SCREENS or len(chunks.get("LABL", b"")) != LABELS_BYTES
-            or label(chunks, SCREEN_DRAWS) != 1):
-        return None
-    return 1 if label(chunks, CUR_DB) - hdr["layout"][1] == DB - LABELS else 0
+def opening_screen(hdr, chunks):
+    """The first draw also leaves a copy of the picture in the game's buffers."""
+    return (hdr["gamestate"] in PICTURE_SCREENS and len(chunks.get("LABL", b"")) == LABELS_BYTES
+            and label(chunks, SCREEN_DRAWS) == 1)
 
 
-def vram_differs(a, b, before):
-    """For two VRAMs (their parts' hashes) that differ: whether only the
-    picture `before` does, whether only pictures do, and what to say."""
+def vram_differs(a, b, opening):
+    """Flag differences confined to pictures, including the opening copy."""
     d = [i for i in range(4) if a[i] != b[i]]
     text = "only in " + " and ".join(VRAM_NAMES[i] for i in d)
-    known = before is not None and d == [before]
-    if before in d:
-        text += (f". {VRAM_NAMES[before]} is the one from before this screen opened, which the Vita draws again "
-                 "for a report with this screen's textures: it can't be compared")
-    return known, 3 not in d and (2 not in d or before is not None), text
+    return 3 not in d and (2 not in d or opening), text
 
 
 def unused(hdr, chunks):
@@ -246,10 +231,8 @@ def unused(hdr, chunks):
 
 
 def compare(path_a, path_b, out=sys.stdout, show=12, leftovers=""):
-    """0 when the two states (two builds) are the same but for addresses, the
-    picture of picture_before, and what unused() memory holds when `leftovers`
-    says why that may differ. Both of these are named. 1 when more differs, 2
-    when all of that is in the pictures (VRAM's, and the pause's copies)."""
+    """0 for matching states after address relocation and allowed unused
+    memory differences, 2 for picture-only differences, 1 for other differences."""
     ha, ca = read_state(path_a)
     hb, cb = read_state(path_b)
     ok, pictures = True, False
@@ -267,7 +250,7 @@ def compare(path_a, path_b, out=sys.stdout, show=12, leftovers=""):
     ra, rb, but = regions(ha, ca), regions(hb, cb), []
     fa, fb = unused(ha, ca), unused(hb, cb)
     free = [(t, max(s, u), min(e, f)) for (t, s, e), (_, u, f) in zip(fa, fb)] if len(fa) == len(fb) else []
-    before = picture_before(ha, ca) if picture_before(ha, ca) == picture_before(hb, cb) else None
+    opening = opening_screen(ha, ca) and opening_screen(hb, cb)
     for tag in ca:
         xa, xb, rest = ca[tag], cb[tag], ""
         if len(xa) != len(xb):
@@ -302,7 +285,7 @@ def compare(path_a, path_b, out=sys.stdout, show=12, leftovers=""):
                 if leftovers:
                     but.append(f"{len(left)} words of free memory in {tag}")
                     bad, rest = [w for w in bad if w not in left], "the rest "
-        if tag == "BLCK" and before is not None:  # the picture as the pause read it, before it made its copy
+        if tag == "BLCK" and opening:  # the picture as the pause read it, before it made its copy
             at = label(ca, BUFFERS + 16) - ha["layout"][0]
             left = [w for w in bad if at <= w[0] < at + 0xE000]
             if left:
@@ -310,18 +293,15 @@ def compare(path_a, path_b, out=sys.stdout, show=12, leftovers=""):
                       f"({at:#x}-{at + 0xE000:#x}): " + ", ".join(f"{o:#x} {a:#010x} / {b:#010x}" for o, a, b in left[:show]),
                       file=out)
                 bad, rest, pictures = [w for w in bad if w not in left], "the rest ", True
-        known, text = False, ""
+        text = ""
         if tag == "VRAM" and len(xa) == 1 << 20:
-            known, only, text = vram_differs(vram_parts(xa), vram_parts(xb), before)
+            only, text = vram_differs(vram_parts(xa), vram_parts(xb), opening)
             text += ". " + vram_pixels(xa, xb)
-            if only and not known:
+            if only:
                 pictures = True
                 print(f"chunk VRAM: {len(xa)} bytes, {len(bad)} words differ, {text}", file=out)
                 continue
-        if known:
-            but.append("one picture in VRAM")
-            print(f"chunk VRAM: {len(xa)} bytes, {len(bad)} words differ, {text}", file=out)
-        elif bad:
+        if bad:
             ok = False
             print(f"chunk {tag}: {len(xa)} bytes, {len(bad)} words differ that are not addresses"
                   + (f" ({desc} addresses)" if desc else "")
@@ -370,18 +350,17 @@ def judge(rep, kv, replay, host_state, out=sys.stdout):
             got["STAK"] = f"{hash32(x[STACK]):08x}"
             x = x[:STACK.start] + x[STACK.stop:]
         got[tag] = f"{hash32(x):08x}"
-    ok, pictures, unknown, but = True, False, [], ""
+    ok, pictures, unknown = True, False, []
     for tag, h in want.items():
         same = got.get(tag) == h
         if tag == "VRAM" and not same and full:
             print(f"hash {tag}: {h} / {got.get(tag)}: DIFFERS: compared below", file=out)
         elif tag == "VRAM" and not same and all("vram." + p in kv for p in VRAM_PARTS) and tag in chunks:
-            known, only, text = vram_differs([int(kv["vram." + p], 16) for p in VRAM_PARTS],
-                                             vram_parts(chunks[tag]), picture_before(hdr, chunks))
+            only, text = vram_differs([int(kv["vram." + p], 16) for p in VRAM_PARTS],
+                                      vram_parts(chunks[tag]), opening_screen(hdr, chunks))
             print(f"hash {tag}: {h} / {got[tag]}: DIFFERS, {text}", file=out)
-            ok &= known or only
-            pictures |= only and not known
-            but = ", but for one picture in VRAM (see above)"
+            ok &= only
+            pictures |= only
         elif tag in NO_ADDRESSES:
             print(f"hash {tag}: {h} / {got.get(tag)}: {'same' if same else 'DIFFERS'}", file=out)
             ok &= same
@@ -422,9 +401,9 @@ def judge(rep, kv, replay, host_state, out=sys.stdout):
               + (f"; not compared (the report has no state1.bin): {', '.join(unknown)}" if unknown else ""), file=out)
         ok = False
     elif full:
-        print(f"REPLAYED: the host reached the report's state{but}", file=out)
+        print("REPLAYED: the host reached the report's state", file=out)
     else:
-        print(f"REPLAYED: the host reached the report's state as far as its hashes tell{but}; not compared "
+        print(f"REPLAYED: the host reached the report's state as far as its hashes tell; not compared "
               f"(the report has no state1.bin): {', '.join(unknown) or 'nothing'}", file=out)
     return 0 if ok else 1
 
@@ -504,7 +483,6 @@ def places_self_test():
         B, L, V = bytearray(0x2F000), bytearray(LABELS_BYTES), bytearray(1 << 20)
         for lb, v in ((PRIM_NEXT, NEXT), (PRIM_END, END), (BUFFERS + 16, LOWER), (BUFFERS + 24, HUD)):
             struct.pack_into("<I", L, lb - LABELS, blk + v)
-        struct.pack_into("<I", L, CUR_DB - LABELS, lab + DB - LABELS)  # y 8 was drawn last, y 248 before it
         struct.pack_into("<I", L, SCREEN_DRAWS - LABELS, draws)
         struct.pack_into("<2I", L, LISTS[2][0] - LABELS, 5, 6)  # two entries, the end's 0
         for tag, o in at:
@@ -516,7 +494,7 @@ def places_self_test():
 
     px = lambda x, y: ("VRAM", (y * 1024 + x) * 2)
     low = LISTS[2][0] - LABELS
-    OLD, ONLY = "is the one from before this screen opened", "NOT REPLAYED EXACTLY"
+    ONLY = "NOT REPLAYED EXACTLY"
     cases = [  # what, the words changed, the game state, its draws, terrain_gpu, the state's too, the result, in the output
         ("free: the first word after the last draw's", [("BLCK", NEXT)], 0, 0, 1, 1, 0, "3 lists in the report, 1 in the replay"),
         ("free: the last word", [("BLCK", END - 4)], 0, 0, 1, 1, 0, "1 words of free memory in BLCK"),
@@ -530,8 +508,8 @@ def places_self_test():
         ("a list: the last entry", [("LABL", low + 4)], 0, 0, 1, 1, 1, "LABL+"),
         ("a list: the last word", [("LABL", low + 0x1FC)], 0, 0, 1, 1, 0, "1 words of free memory in LABL"),
         ("the word after the lists", [("LABL", low + 0x200)], 0, 0, 1, 1, 1, "LABL+"),
-        ("the inventory: the picture before it", [px(9, 240), px(9, 479)], 3, 1, 0, 1, 0, OLD),
-        ("the same without the state", [px(9, 479)], 3, 1, 0, 0, 0, OLD),
+        ("the inventory: the picture before it", [px(9, 240), px(9, 479)], 3, 1, 0, 1, 1, ONLY),
+        ("the same without the state", [px(9, 479)], 3, 1, 0, 0, 1, ONLY),
         ("the inventory: the newer picture", [px(9, 239)], 3, 1, 0, 1, 1, "1 pixels of the picture at y 0 (1 by one step"),
         ("the same without the state", [px(9, 239)], 3, 1, 0, 0, 1, ONLY),
         ("the inventory, drawn twice", [px(9, 479)], 3, 2, 0, 1, 1, ONLY),
