@@ -851,7 +851,50 @@ static inline void touch(Touch *t, size_t at, size_t len) {
 }
 #define TOUCH0 {0xFFFFFFFFu, 0}
 
-void psx_vcache_stats_reset(void) { memset(g_vcache_stats, 0, sizeof g_vcache_stats); }
+/* #419: poly_found counts vertices before the lookup and hits afterwards.
+ * Publish the walk-only counters together, once per list. One writer per
+ * kind, no lock or retry on the renderer. The projection thread owns
+ * clamped, so leave that one with the other projection counters. */
+#define STAT_WORD(field) (offsetof(VCacheStats, field) / sizeof(unsigned))
+enum { WALK_FIRST = STAT_WORD(polys), WALK_LAST = STAT_WORD(spread), WALK_SKIP = STAT_WORD(clamped) };
+typedef struct {
+  unsigned serial, value[2][WALK_LAST - WALK_FIRST + 1];
+} __attribute__((aligned(64))) WalkTotals;
+static WalkTotals s_totals[2];
+static VCacheStats s_report_base[2];
+
+void psx_vcache_walk_complete(int own) {
+  const int k = own || s_pres;
+  WalkTotals *const t = &s_totals[k];
+  const unsigned next = __atomic_load_n(&t->serial, __ATOMIC_RELAXED) + 1;
+  const unsigned *const c = (const unsigned *)&g_vcache_stats[k];
+  unsigned i;
+  /* A reader still using this slot must see the intervening publication
+   * if it observes any of the new values (paired with the acquire fence). */
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  for (i = WALK_FIRST; i <= WALK_LAST; i++)
+    if (i != WALK_SKIP)
+      __atomic_store_n(&t->value[next & 1][i - WALK_FIRST], c[i], __ATOMIC_RELAXED);
+  __atomic_store_n(&t->serial, next, __ATOMIC_RELEASE);
+}
+
+static void walk_totals(unsigned k, unsigned *out) {
+  const WalkTotals *const t = &s_totals[k];
+  unsigned version, i;
+  do {
+    version = __atomic_load_n(&t->serial, __ATOMIC_ACQUIRE);
+    for (i = WALK_FIRST; i <= WALK_LAST; i++)
+      if (i != WALK_SKIP)
+        out[i] = __atomic_load_n(&t->value[version & 1][i - WALK_FIRST], __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  } while (version != __atomic_load_n(&t->serial, __ATOMIC_RELAXED));
+}
+
+void psx_vcache_stats_reset(void) {
+  memset(g_vcache_stats, 0, sizeof g_vcache_stats);
+  memset(s_totals, 0, sizeof s_totals);
+  memset(s_report_base, 0, sizeof s_report_base);
+}
 
 static void qt_line(void);
 
@@ -1190,13 +1233,14 @@ void psx_vcache_stats_sum(VCacheStats *out) {
 /* #181: the counters are never written by the report's thread (only the
  * peaks, below), so an add on the walk's thread can't undo a reset */
 void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
-  static VCacheStats base[2];
+  VCacheStats *const base = s_report_base;
   size_t k, i;
   for (k = 0; k < 2; k++) {
     const volatile unsigned *c = (const volatile unsigned *)&g_vcache_stats[k];
     unsigned *b = (unsigned *)&base[k], *w = (unsigned *)&win[k];
+    walk_totals(k, w);
     for (i = 0; i < sizeof win[k] / sizeof(unsigned); i++) {
-      const unsigned v = c[i];
+      const unsigned v = i >= WALK_FIRST && i <= WALK_LAST && i != WALK_SKIP ? w[i] : c[i];
       w[i] = v - b[i];
       b[i] = v;
     }

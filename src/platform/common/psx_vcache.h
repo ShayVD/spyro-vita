@@ -1254,12 +1254,18 @@ typedef struct {
 } __attribute__((aligned(64))) VCacheStats; /* each kind's own lines (#193) */
 extern VCacheStats g_vcache_stats[2];
 void psx_vcache_stats_reset(void);
+/* At the end of a list, on its walk thread. own identifies the presenter's
+ * separate walk. The inline presenter can also use the game walk. */
+void psx_vcache_walk_complete(int own);
 /* the two kinds' counters added (peak: the larger); also logs the cost
  * line (above) since the last call: both reports call it once a report */
 void psx_vcache_stats_sum(VCacheStats *out);
 /* The Vita's report (#181), from another thread than the walks': each
  * kind's counters since its last call (win) and their sum, with the same
- * lines as psx_vcache_stats_sum. It writes none of them but the peaks: a
+ * lines as psx_vcache_stats_sum. Polygon and vertex lookup counts cover
+ * complete walks per kind (#419). Other counters, including projection
+ * and frame totals, are sampled independently and may straddle a walk.
+ * It writes none of them but the peaks: a
  * reset (psx_vcache_stats_reset) from there raced the walk's adds, and a
  * lost one carried a whole report's polygons into the next (the 44% of
  * logs/owner-20261120-1056 at vblank 3,600). */

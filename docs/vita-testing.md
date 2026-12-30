@@ -273,6 +273,10 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
   - `vcache N clamps:` the totals behind A and B, projections clamped (and drawn exactly),
     polygons that fell back on an invalid key, and the vertices not found split by reason (no
     entry, invalid, ambiguous) (D195).
+    The polygon and vertex lookup totals include only completed walks (#419). A walk still
+    running at the report boundary contributes all its lookups to the next window. Logic and
+    presenter walks publish separately. Frame counts, projections and the work line are sampled
+    independently, so their windows can differ slightly from the lookup window.
   - `vcache N logic:` and `vcache N pres:` the logic draw's frames and the presenter's apart;
     `vcache N work:` where the cache's work ran (game thread, presenter's thread).
   - `vcache cost (the game thread):` and `(the presenter's thread):` divisions, probes and table

@@ -11,6 +11,7 @@
  *   no memory          sky_cut off, said in the line; grid_corner stays
  *
  * VC_RULES_MUTANT=73..76 (tests/vcache/CMakeLists.txt; the test must fail). */
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,7 +133,68 @@ static void no_memory_for_the_last(void) { /* what was taken is of no use, nothi
   are(1, 0, LISTS - 1, "sky_cut=1 (no memory for its lists: off");
 }
 
-int main(void) {
+/* #419: sample between the two updates of a triangle, then across a
+ * publication. Exercise both kinds, rollover and actual concurrent reads. */
+static unsigned s_finished;
+static void *publish_walks(void *unused) {
+  VCacheStats *const c = &g_vcache_stats[VC_LOGIC];
+  unsigned i;
+  (void)unused;
+  for (i = 0; i < 50000; i++) {
+    c->polys++;
+    c->verts += 3;
+    c->hits += 3;
+    c->persp++;
+    psx_vcache_walk_complete(0);
+  }
+  __atomic_store_n(&s_finished, 1, __ATOMIC_RELEASE);
+  return NULL;
+}
+
+static int stats_test(void) {
+  VCacheStats win[2], sum;
+  unsigned i, k, total = 0;
+  pthread_t thread;
+  s_case = "complete walks";
+  for (k = 0; k < 2; k++) {
+    g_vcache_stats[k].verts = g_vcache_stats[k].hits = ~1u;
+    psx_vcache_walk_complete(k);
+  }
+  psx_vcache_stats_take(win, &sum);
+  for (i = 0; i < 300; i++) {
+    VCacheStats *const c = &g_vcache_stats[i & 1];
+    c->polys++;
+    c->verts += 3;
+    c->clamped++;
+    psx_vcache_stats_take(win, &sum);
+    CHECK(!sum.verts && !sum.hits && !sum.polys && sum.clamped == 1, "partial triangle in window %u", i);
+    c->hits += 3;
+    c->persp++;
+    psx_vcache_walk_complete(i & 1);
+    psx_vcache_stats_take(win, &sum);
+    CHECK(sum.verts == 3 && sum.hits == 3 && sum.polys == 1 && sum.persp == 1 &&
+          win[i & 1].verts == 3 && !win[!(i & 1)].verts, "lost triangle in window %u", i);
+  }
+  psx_vcache_stats_reset();
+  if (pthread_create(&thread, NULL, publish_walks, NULL))
+    return 1;
+  for (;;) {
+    const unsigned done = __atomic_load_n(&s_finished, __ATOMIC_ACQUIRE);
+    psx_vcache_stats_take(win, &sum);
+    CHECK(sum.verts == sum.hits && sum.verts == 3 * sum.polys && sum.polys == sum.persp,
+          "split publication: %u vertices, %u found", sum.verts, sum.hits);
+    total += sum.verts;
+    if (done)
+      break;
+  }
+  pthread_join(thread, NULL);
+  CHECK(total == 150000, "expected 150000 vertices, got %u", total);
+  return s_fail;
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--stats"))
+    return stats_test();
   static const struct {
     const char *name;
     void (*fn)(void);
