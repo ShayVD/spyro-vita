@@ -70,6 +70,7 @@
 #endif
 
 int g_render_ctx_check;
+static int s_unavailable;
 static void (*s_log)(const char *fmt, ...);
 void render_ctx_check_set_log(void (*log)(const char *fmt, ...)) { s_log = log; }
 
@@ -188,10 +189,13 @@ static u32 sector_anims(int i) {
 /* The regions the mirror stands in for (moved by s_delta), then the
  * labels and buffers the presenter has its own of. */
 static void set_pairs(void) {
-  const uintptr_t m = render_ctx_area();
   s_npairs = 0;
   s_sec_pair0 = MAX_PAIRS;
-  s_delta = (u32)(m - g_psx_arena_base);
+  /* ND_SIDE_KEY uses the low 21 address bits. The native arena omits
+   * the first pages of PS1 RAM, so leave that much padding before the
+   * mirror. Its last byte still precedes the animated sectors. */
+  _Static_assert(PSX_MEM_SIZE <= PSX_RAM_SIZE && PSX_RAM_SIZE <= PRES_SECTORS_AT, "mirror fits");
+  s_delta = PSX_RAM_SIZE;
   s_buf_lo = s_buf_hi = 0;
   if (in_arena_ptr(P32_GET(g_Buffers.m_LowerPolyBuffer), 1) && in_arena_ptr(P32_GET(g_Buffers.m_WorldOTStart), OT_BYTES)) {
     s_buf_lo = (u32)(uintptr_t)P32_ENC(P32_GET(g_Buffers.m_LowerPolyBuffer));
@@ -453,14 +457,12 @@ static void no_derive(int how, unsigned int sxy, unsigned int a, unsigned int b,
 
 /* The presenter's context from the game's state now. */
 static void set_presenter(void) {
-  const uintptr_t m = render_ctx_area();
   u32 i;
   int l;
   const u32 world = *(u32 *)L_WORLD, hud = *(u32 *)L_HUD;
   /* the mirror: the regions the presenter reaches through relocated
    * pointers (it reads the level's data in the arena itself), its OTs'
    * pointers relocated */
-  (void)m;
   for (i = 0; i < (u32)s_mirror_pairs; i++)
     memcpy((void *)P32_DEC((uintptr_t)s_pairs[i].to), (void *)P32_DEC((uintptr_t)s_pairs[i].lo), s_pairs[i].len);
   /* and the word past the particle space: the -1 loaders.c puts in a 257th
@@ -504,18 +506,11 @@ static void set_presenter(void) {
   /* the record pool: the words written so far, at the same offsets */
   g_pres_nd = g_nd;
   if (g_nd.base) {
-    const u32 used = (u32)(g_nd.wp - g_nd.base), cap = g_nd_pool[g_nd_cur].cap;
-    if (cap > s_pool_cap) {
-      free(s_pool);
-      s_pool = malloc(cap * 4);
-      s_pool_cap = s_pool ? cap : 0;
-    }
-    if (s_pool && used <= cap) {
-      memcpy(s_pool, g_nd.base, used * 4);
-      g_pres_nd.base = s_pool;
-      g_pres_nd.wp = s_pool + used;
-      g_pres_nd.lim = s_pool + (g_nd.lim - g_nd.base);
-    }
+    const u32 used = (u32)(g_nd.wp - g_nd.base);
+    memcpy(s_pool, g_nd.base, used * 4);
+    g_pres_nd.base = s_pool;
+    g_pres_nd.wp = s_pool + used;
+    g_pres_nd.lim = s_pool + (g_nd.lim - g_nd.base);
   }
   memcpy(g_pres_nd_side, g_nd_side, sizeof g_pres_nd_side);
   g_pres_nd_fallback = g_nd_fallback;
@@ -578,8 +573,7 @@ static void compare(int k, u32 rp, u32 rg) {
   }
   if (g_pres_nd.on != g_nd.on || g_pres_nd.key != g_nd.key || g_pres_nd.id != g_nd.id)
     bad(k, "record cursor", 0, g_nd.id, g_pres_nd.id);
-  if (s_delta % 0x200000u == 0) /* the side table's keys are 21-bit offsets */
-    cmp_words(k, "side table", g_pres_nd_side, g_nd_side, sizeof g_pres_nd_side);
+  cmp_words(k, "side table", g_pres_nd_side, g_nd_side, sizeof g_pres_nd_side);
   if (g_pres_nd_fallback != g_nd_fallback)
     bad(k, "records fallback", 0, g_nd_fallback, g_pres_nd_fallback);
   for (l = 0; l < sector_count(); l++)
@@ -602,21 +596,38 @@ u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 
   const int k = stat_index(name);
   u32 rp, rg;
   PsxVcacheDeriveHook own_derive;
-  if (s_in || !render_ctx_area())
+  if (!render_ctx_area())
+    s_unavailable = 1;
+  if (s_in || s_unavailable)
     return logic(a0, a1, a2, a3);
   if (!s_lod) {
     const unsigned n = port_lod_state_size();
     int i;
     for (i = 0; i < NLABELS; i++)
-      if (!(s_labels[i].saved = malloc(s_labels[i].len)))
+      if (!(s_labels[i].saved = malloc(s_labels[i].len))) {
+        s_unavailable = 1;
         return logic(a0, a1, a2, a3);
+      }
     s_lod = malloc(n);
     s_lod_pres = malloc(n);
     s_lod_game = malloc(n);
     if (!s_lod || !s_lod_pres || !s_lod_game || n != pres_lod_state_size()) {
       if (s_log)
         s_log("render ctx: no memory for the check (or LOD's two copies differ); off");
-      g_render_ctx_check = 0;
+      s_unavailable = 1;
+      return logic(a0, a1, a2, a3);
+    }
+  }
+  /* Never let the check fall back to writing the game's own record pool. */
+  if (g_nd.base) {
+    const u32 cap = g_nd_pool[g_nd_cur].cap;
+    if (cap > s_pool_cap) {
+      free(s_pool);
+      s_pool = malloc(cap * sizeof *s_pool);
+      s_pool_cap = s_pool ? cap : 0;
+    }
+    if (!s_pool || (u32)(g_nd.wp - g_nd.base) > cap) {
+      s_unavailable = 1;
       return logic(a0, a1, a2, a3);
     }
   }
@@ -646,19 +657,27 @@ u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 
   return rg;
 }
 
+int render_ctx_check_failed(void) {
+  int i;
+  for (i = 0; i < MAX_NAMES && s_stats[i].name; i++)
+    if (s_stats[i].bad || s_stats[i].writes || s_stats[i].traps)
+      return 1;
+  return s_unavailable;
+}
+
 int render_ctx_check_report(void) {
-  int i, bad = 0;
+  int i;
+  if (s_unavailable && s_log)
+    s_log("render ctx: check incomplete, no mirror or snapshot memory");
   for (i = 0; i < MAX_NAMES && s_stats[i].name; i++) {
     if (s_log)
       s_log("render ctx: %s: %lu calls, %lu differences, %lu writes to the game's memory (%lu trapped)",
             s_stats[i].name, s_stats[i].calls, s_stats[i].bad, s_stats[i].writes, s_stats[i].traps);
-    if (s_stats[i].bad || s_stats[i].writes || s_stats[i].traps)
-      bad = 1;
     {
       int j;
       for (j = 0; j < 8 && s_stats[i].kinds[j].what && s_log; j++)
         s_log("render ctx:   %s: %lu", s_stats[i].kinds[j].what, s_stats[i].kinds[j].n);
     }
   }
-  return bad;
+  return render_ctx_check_failed();
 }

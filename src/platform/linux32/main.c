@@ -240,6 +240,7 @@ int host_pres_thread_init(void);              /* pres_thread.c (D126) */
 void host_pres_late_init(void);               /* pres_thread.c (D128) */
 void host_pres_watch_init(void);              /* pres_watch.c (D128) */
 int host_pres_watch_report(void);
+int host_pres_watch_failed(void);
 static int s_pres_watch;
 extern unsigned g_faces_swaps, g_pres_face_overlaps; /* render_ctx.c (D126) */
 void pres_draw_want(void);
@@ -277,6 +278,16 @@ extern int g_render_ctx_check;
 void render_ctx_want_area(void);
 void render_ctx_check_set_log(void (*log)(const char *fmt, ...));
 int render_ctx_check_report(void);
+int render_ctx_check_failed(void);
+
+/* The game exits at the frame limit, a sweep, a schedule or a step command.
+ * atexit can still print the reports but cannot change a successful status. */
+int host_check_status(int code) {
+  if (code)
+    return code;
+  return render_ctx_check_failed() || (s_pres_watch && host_pres_watch_failed());
+}
+
 static void render_ctx_atexit(void) {
   if (g_render_ctx_check)
     render_ctx_check_report();

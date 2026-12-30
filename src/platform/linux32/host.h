@@ -10,7 +10,7 @@
 
 typedef struct {
   const char *disc_dir;
-  int frames;          /* exit(0) once this many vblanks have passed; 0 = never */
+  int frames;          /* exit once this many vblanks have passed; 0 = never */
   int shots[HOST_MAX_SHOTS];
   int nshots;
   int shot_every;      /* 0 = off */
@@ -42,6 +42,7 @@ void host_vcache_window(int vblank);
 void host_log_open(const char *path); /* also log to this file */
 void host_log(const char *fmt, ...);  /* one line, no trailing \n needed */
 void host_log_flush(void);
+int host_check_status(int code);
 
 /* vblank.c */
 int host_vblank_count(void);

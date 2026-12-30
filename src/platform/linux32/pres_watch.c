@@ -30,7 +30,7 @@ typedef struct {
 
 enum { AREAS = 4, SHOW = 8 };
 static Area s_area[AREAS];
-static int s_nareas;
+static int s_nareas, s_incomplete;
 static long long s_frames, s_written, s_bytes;
 static unsigned s_shown;
 
@@ -41,6 +41,10 @@ static void add(const char *name, void *at, uint32_t len, uint32_t psx) {
   a->len = len;
   a->psx = psx;
   a->copy = malloc(len);
+  if (!a->copy && len) {
+    host_log("pres write check: no memory to check %s", name);
+    s_incomplete = 1;
+  }
 }
 
 static void watch(int after) {
@@ -85,8 +89,10 @@ static void watch(int after) {
 
 void host_pres_watch_init(void) { g_present_pres_watch = watch; }
 
+int host_pres_watch_failed(void) { return s_incomplete || s_written != 0; }
+
 int host_pres_watch_report(void) {
   host_log("pres write check: %lld presenter frames, %lld wrote the game's memory (%lld bytes)",
            s_frames, s_written, s_bytes);
-  return s_written != 0;
+  return host_pres_watch_failed();
 }

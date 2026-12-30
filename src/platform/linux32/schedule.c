@@ -237,6 +237,7 @@ static int sched_late(int vblank) {
 }
 
 static void finish(int code) {
+  code = host_check_status(code);
   host_log("schedule: end at vblank %d (%d lines out of step), exiting %d", host_vblank_count(),
            s_out_of_step, code);
   host_audio_close();

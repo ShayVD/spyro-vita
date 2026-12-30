@@ -105,6 +105,7 @@ void host_vblank(void) {
   {
     int code;
     if (spyro_sweep_done(&code)) {
+      code = host_check_status(code);
       host_log("sweep over at vblank %d, exiting %d", v, code);
       host_audio_close();
       spyro_trace_close();
@@ -119,7 +120,7 @@ void host_vblank(void) {
     spyro_trace_close();
     host_log_flush();
     fflush(stdout);
-    exit(0);
+    exit(host_check_status(0));
   }
 }
 
