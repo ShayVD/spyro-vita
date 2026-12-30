@@ -1206,7 +1206,7 @@ static void op_line(void) {
            s_opv[OP_INV_OTHER]);
   PsyX_Log("vcache spread kept: %u polygons found whole with depths 4x apart drawn "
            "perspective-correct: MobyDraw %u (every vertex one candidate), world %u (%u corners "
-           "the grid moved onto another point's key, at their own projection) (#312)",
+           "on another point's key, at their own projection) (#312, #397)",
            s_opv[OP_SPR_MOBY] + s_opv[OP_SPR_MOVED], s_opv[OP_SPR_MOBY], s_opv[OP_SPR_MOVED],
            s_opv[OP_SPR_MOVED_V]);
   PsyX_Log("vcache near models: %u polygons with a vertex nearer than H / 2 drawn at the GTE's "
@@ -6187,6 +6187,19 @@ static __attribute__((noinline)) unsigned spread_fix(int pres, const Table *tab,
   if (cx == VCX_ENV) {
     const Cand *e2[4];
     unsigned en2[4], m = 0, mv = 0;
+    /* #397: SplitLast can put a midpoint on a distant projection's
+     * pixel. With another corner already handed over, this triangle
+     * reached choose() without needing #229's missing-point lookup.
+     * Match the GT3's own keys and UVs before trusting a split point. */
+    const int split = n == 3 && ent != 7 &&
+                      (uintptr_t)xy[1] - (uintptr_t)xy[0] == 3 * sizeof(uint32_t) &&
+                      (uintptr_t)xy[2] - (uintptr_t)xy[1] == 3 * sizeof(uint32_t);
+    uint32_t piece = 0;
+    if (split)
+      for (i = 0; i < 3; i++) {
+        const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+        piece ^= VCD_PIECE_V(key, xy[i][2], i);
+      }
     Cand oc[4][VC_CANDS];
     for (i = 0; i < n; i++) {
       const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
@@ -6197,6 +6210,9 @@ static __attribute__((noinline)) unsigned spread_fix(int pres, const Table *tab,
       en2[i] = en[i];
       if (ent & 1u << i)
         r = sp_point(tab, gen, key, VCD_MOVED, &ov[i].dx, &ov[i].dy, oc[i], &nc, &oent,
+                     &cost[VCC_LOOK_PROBES], &t);
+      if (split && (ent & 1u << i) && r != 1)
+        r = sp_point(tab, gen, key, VCD_CORNER(piece, i), &ov[i].dx, &ov[i].dy, oc[i], &nc, &oent,
                      &cost[VCC_LOOK_PROBES], &t);
       cost[VCC_LOOK_LINES] += t.n;
       if (r == 1) {

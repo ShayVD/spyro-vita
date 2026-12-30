@@ -71,7 +71,7 @@ typedef struct {
 } Pt3;
 static NgteProj s_p;
 static int s_presenter; /* the frame is the in-between one */
-static short s_pool[64][2]; /* the polygons' corners, as their records hold them */
+static short s_pool[64][6]; /* the polygons' corners, as their records hold them */
 static int s_np;
 
 static void frame_begin(void) {
@@ -452,6 +452,31 @@ static void no_room(const Pt3 g[9], int miss) {
       rtps((Pt3){(int)floor((x + 0.5 - OFX) * 3 + 0.5), (int)floor((y + 0.5 - OFY) * 3 + 0.5), 3 * H});
     psx_vcache_stats_sum(&s1);
   }
+}
+
+/* #397: a last-list triangle. One corner is a split hand-over, one is
+ * on a distant point's pixel. Only this piece's name can place it. */
+static void split_shared(int wrong_piece) {
+  const Pt3 near = {32, 72, 347}, far = {610, 2390, 8547};
+  uint32_t q[3], b, anchor;
+  VCacheVert a[3];
+  PsxVcacheDeriveHook hook;
+  frame_begin();
+  hook = s_presenter ? s_pres_hook : g_psyxRtpDeriveHook;
+  q[0] = rtps((Pt3){0, 140, 286});
+  q[1] = rtps(far);
+  b = rtps((Pt3){-20, 200, 220});
+  q[2] = (uint32_t)249 | 458u << 16;
+  hook(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_OWN | VCD_ENDS(0, 1), q[2], q[0], b, 2048, 123);
+  rtps(near);
+  anchor = VCD_PIECE_V(q[0], 0, 0) ^ VCD_PIECE_V(q[1], 0, 1) ^ VCD_PIECE_V(q[2], wrong_piece, 2);
+  hook(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_SELF, q[1], q[1], VCD_CORNER(anchor, 1), 0, 0);
+  draw("EnvDraw", q, 3, a);
+  if (wrong_piece)
+    CHECK(a[1].w == 1 && fabs(a[1].dy) < 1, "borrowed a different piece's split point");
+  else
+    at("split point on a distant key", 1, &a[1], q[1], near);
+  frame_end();
 }
 
 /* #266 in such a frame: a triangle of the world with a split point whose end is behind
@@ -928,6 +953,8 @@ int main(void) {
       if (mu)
         continue;
     }
+    split_shared(0);
+    split_shared(1);
     log_full("early", 0, 1);
     log_full("in the log", 4000, 1);
     /* across the log's end, each way it can split the grid, and past it */
