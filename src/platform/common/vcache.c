@@ -1027,7 +1027,9 @@ static void cx_text(const VCacheStats *s, char *buf, size_t size); /* #211, belo
 static void sum_report(const VCacheStats k[2], VCacheStats *out) {
   const unsigned *a = (const unsigned *)&k[0], *b = (const unsigned *)&k[1];
   unsigned *o = (unsigned *)out;
-  char cx[256];
+  /* All 16 renderer names and ten-digit counts, plus the exempt breakdown.
+   * The entire derived line still fits both platforms' 1024-byte log buffers. */
+  char cx[640];
   size_t i;
   for (i = 0; i < sizeof *out / sizeof(unsigned); i++)
     o[i] = a[i] + b[i];
@@ -4746,38 +4748,30 @@ static int cx_find(const Table *tab, uint32_t gen, const void *p) {
   return cx;
 }
 
-/* the report's words for the vertices left with no entry (#211): "missed
- * N (top: <ctx> n, <ctx> n, <ctx> n), exempt E (outside the renderers O,
- * portal faces F), unmarked U" */
+/* #211, #247: every nonzero missed class, largest first. Equal counts
+ * retain renderer order. Exempt and unmarked vertices stay separate. */
 static void cx_text(const VCacheStats *s, char *buf, size_t size) {
-  unsigned missed = 0, top[3] = {0, 0, 0};
-  int topc[3] = {-1, -1, -1}, c, j, n;
+  unsigned missed = 0;
+  int order[VCX_N], count = 0, c, j, n;
   for (c = 0; c < VCX_N; c++) {
-    unsigned v = s->ne[c];
+    const unsigned v = s->ne[c];
     if (CX_EXEMPT(c) || c == VCX_UNMARKED || !v)
       continue;
     missed += v;
-    for (j = 0; j < 3; j++)
-      if (v > top[j]) {
-        int k;
-        for (k = 2; k > j; k--) {
-          top[k] = top[k - 1];
-          topc[k] = topc[k - 1];
-        }
-        top[j] = v;
-        topc[j] = c;
-        break;
-      }
+    for (j = count; j > 0 && v > s->ne[order[j - 1]]; j--)
+      order[j] = order[j - 1];
+    order[j] = c;
+    count++;
   }
   n = snprintf(buf, size, "missed %u (top:", missed);
-  for (j = 0; j < 3 && topc[j] >= 0 && n > 0 && (size_t)n < size; j++)
-    n += snprintf(buf + n, size - (size_t)n, "%s %s %u", j ? "," : "", k_cx_names[topc[j]],
-                  top[j]);
+  for (j = 0; j < count && n > 0 && (size_t)n < size; j++)
+    n += snprintf(buf + n, size - (size_t)n, "%s %s %u", j ? "," : "", k_cx_names[order[j]],
+                  s->ne[order[j]]);
   if (n > 0 && (size_t)n < size)
     snprintf(buf + n, size - (size_t)n,
              "%s), exempt %u (outside the renderers %u, portal faces %u, no projection %u), "
              "unmarked %u",
-             topc[0] < 0 ? " none" : "",
+             count ? "" : " none",
              s->ne[VCX_OUTSIDE] + s->ne[VCX_PORTAL_FACE] + s->ne[VCX_NO_PROJ], s->ne[VCX_OUTSIDE],
              s->ne[VCX_PORTAL_FACE], s->ne[VCX_NO_PROJ], s->ne[VCX_UNMARKED]);
 }

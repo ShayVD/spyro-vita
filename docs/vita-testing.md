@@ -285,13 +285,12 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
     the renderer moved them or at their key, and those left with no entry (D176). Since #202 the
     last figure counts those at that projection with its own depth, where the plane through the
     quad's other corners gave none (big close grid quads). Since #211 the bracket after "left with
-    no entry" splits them by the renderer whose primitive the polygon is: `missed N (top: <ctx> n,
-    <ctx> n, <ctx> n)` are a 3D renderer's vertices the cache should have placed (the wobble fix's
-    target is 0), named by the renderer's hand C (`EnvDraw`, `MobyDraw`, `SkyDraw`,
-    `PortalSkyPlain`...; `other` for one not in the list). N is every renderer's sum, but the
-    bracket names only the three biggest, so a small class can hide behind them. Before #226,
-    host route S's `missed 25 (top: ParticlesDraw 10, EnvDraw 6, PortalSkyPlain 5)` named only 21;
-    the other 4 were MobyShadows'. `exempt E
+    no entry" splits them by renderer. `missed N` counts vertices the cache should have placed
+    for 3D renderers. The target is 0. The bracket lists every nonzero class by its hand C name,
+    largest count first, with ties in renderer order. An unlisted renderer counts as `other`.
+    The counts add up to N. For example, the old route S counts now read
+    `missed 25 (top: ParticlesDraw 10, EnvDraw 6, PortalSkyPlain 5, MobyShadows 4)`.
+    With no misses the line reads `missed 0 (top: none)`. `exempt E
     (outside the renderers O, portal faces F, no projection P)` are vertices nothing should place:
     - outside every renderer (the HUD's text and boxes, fades, borders: the game's own C);
     - a portal's face (screen corners clipped flat at the portal's outline);

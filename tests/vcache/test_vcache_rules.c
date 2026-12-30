@@ -12,6 +12,7 @@
  *
  * VC_RULES_MUTANT=73..76 (tests/vcache/CMakeLists.txt; the test must fail). */
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +25,16 @@
 
 static PsxGpuWalk s_gw;
 PsxGpuWalk *psx_gpu_game_walk(void) { return &s_gw; }
-void PsyX_Log(const char *fmt, ...) { (void)fmt; }
+static char s_derived[1024];
+static int s_length;
+void PsyX_Log(const char *fmt, ...) {
+  if (!strncmp(fmt, "vcache derived:", 15)) {
+    va_list ap;
+    va_start(ap, fmt);
+    s_length = vsnprintf(s_derived, sizeof s_derived, fmt, ap);
+    va_end(ap);
+  }
+}
 int g_vh_test_mutant;
 void vh_test_delay(void) {}
 void vh_test_pause(int where) { (void)where; }
@@ -192,7 +202,40 @@ static int stats_test(void) {
   return s_fail;
 }
 
+/* #247: the fourth class on route S, then every renderer tied. */
+static int missed_test(void) {
+  VCacheStats sum;
+  unsigned *const ne = g_vcache_stats[VC_LOGIC].ne;
+  int i;
+  s_case = "missed renderers";
+  psx_vcache_stats_sum(&sum);
+  CHECK(strstr(s_derived, "missed 0 (top: none)"), "%s", s_derived);
+  ne[VCX_PARTICLES] = 10;
+  ne[VCX_ENV] = 6;
+  ne[VCX_PORTAL_SKY] = 5;
+  ne[VCX_MOBY_SHADOWS] = 4;
+  ne[VCX_OUTSIDE] = 7;
+  ne[VCX_PORTAL_FACE] = 8;
+  ne[VCX_NO_PROJ] = 9;
+  ne[VCX_UNMARKED] = 11;
+  psx_vcache_stats_sum(&sum);
+  CHECK(strstr(s_derived, "missed 25 (top: ParticlesDraw 10, EnvDraw 6, PortalSkyPlain 5, "
+                          "MobyShadows 4), exempt 24 (outside the renderers 7, portal faces 8, "
+                          "no projection 9), unmarked 11"), "%s", s_derived);
+  for (i = 0; i < VCX_N; i++)
+    ne[i] = 200000000;
+  psx_vcache_stats_sum(&sum);
+  CHECK(strstr(s_derived, "missed 3200000000 (top: EnvDraw 200000000, MobyDraw 200000000, "),
+        "%s", s_derived);
+  CHECK(strstr(s_derived, "PortalSkyFog 200000000, other 200000000), exempt 600000000") &&
+        strstr(s_derived, "unmarked 200000000);") && strstr(s_derived, "(#202)"), "%s", s_derived);
+  CHECK(s_length > 0 && s_length < 1000, "derived line length %d", s_length);
+  return s_fail;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--missed"))
+    return missed_test();
   if (argc == 2 && !strcmp(argv[1], "--stats"))
     return stats_test();
   static const struct {
