@@ -30,7 +30,7 @@
  *   all or none          its polygons are all in the list, or none when a point is
  *                        behind the eye: then the answers are 0's (clamped points
  *                        aren't checked here, only in test_sky_cut.c)
- *   nothing outside      no corner is outside the outline (nor the picture)
+ *   nothing outside      within rounding error, or two pixels at a picture corner
  *   nothing open         what is inside the outline and seen is covered, but for the
  *                        slivers whole pixels don't show the clipper
  *   no open side         as above
@@ -45,6 +45,7 @@
 #include "psx_arena.h"
 #include "psx_gpu.h"
 #include "psx_mem.h"
+#include "psx_region.h"
 #include "psx_sky_cut.h"
 #include "psx_vcache.h"
 
@@ -391,6 +392,9 @@ static void cuts(void) {
 
 /* ---- a portal's face (#404) ---- */
 
+extern uint32_t D_8006CB8C[6];
+static int s_height = 240;
+static unsigned s_face_seed = 404;
 extern char g_Portals[], g_PortalCount[], g_Camera[], g_Cyclorama[], g_LevelTicks[], g_SkipLowPolyWorld[];
 void func_80050BD0(void);
 enum { AT_PORTALS = 0x80120000u, POINTS = 13 };
@@ -415,7 +419,7 @@ static void door_clip(Door *d) {
   for (i = 0; i < n; i++)
     a[i][0] = d->at[i][0], a[i][1] = d->at[i][1];
   for (d->borders = e = 0; e < 4; e++) {
-    const double at = e == 0 || e == 2 ? 0 : e == 1 ? 512.5 : 240.5, way = e == 0 || e == 2 ? 1 : -1;
+    const double at = e == 0 || e == 2 ? 0 : e == 1 ? 512.5 : s_height + 0.5, way = e == 0 || e == 2 ? 1 : -1;
     double b[2 * POINTS + 8][2];
     int m = 0, cut = 0;
     for (i = 0; i < n; i++) {
@@ -484,7 +488,7 @@ static void doors(Door *d, int n) {
       for (j = 0; j < 3; j++)
         v[j] = (m[3 * j] * (double)(cam[11] - p[9 + 3 * k]) + m[3 * j + 1] * (double)(cam[12] - p[10 + 3 * k]) +
                 m[3 * j + 2] * (double)(p[8 + 3 * k] - cam[10])) / 4096;
-      o->at[k][0] = 256 + v[0] * 341 / v[2], o->at[k][1] = 120 + v[1] * 341 / v[2];
+      o->at[k][0] = 256 + v[0] * 341 / v[2], o->at[k][1] = s_height / 2 + v[1] * 341 / v[2];
       if (k == 0)
         o->behind = o->wild = o->close = 0;
       o->behind |= v[2] <= 0;
@@ -593,18 +597,27 @@ static double away(double x, double y, int pixels) {
   }
   return best;
 }
-/* how far outside a convex shape a point is (0: inside) */
+/* Integer world coordinates can put an outline point just inside the
+ * chord between its neighbours. Test the actual polygon, not the
+ * intersection of its edges' half planes. */
 static double outside(double (*a)[2], int n, const double *p) {
-  double area = 0, worst = 0;
-  int i;
-  for (i = 0; i < n; i++)
-    area += a[i][0] * a[(i + 1) % n][1] - a[(i + 1) % n][0] * a[i][1];
-  for (i = 0; i < n; i++) {
-    const double *const b = a[(i + 1) % n], l = hypot(b[0] - a[i][0], b[1] - a[i][1]);
-    const double d = l > 1e-9 ? cross(a[i], b, p) / l * (area > 0 ? -1 : 1) : 0;
-    worst = d > worst ? d : worst;
+  double best = 1e30;
+  int inside = 0;
+  for (int i = 0; i < n; i++) {
+    const double *u = a[i], *v = a[(i + 1) % n];
+    const double dx = v[0] - u[0], dy = v[1] - u[1], l = dx * dx + dy * dy;
+    const double x = p[0] - u[0], y = p[1] - u[1];
+    if (g_sky_cut_mutant == 38 && cross(u, v, p) < 0 && l)
+      return -cross(u, v, p) / sqrt(l); /* assume convex and counterclockwise */
+    double t = l ? (x * dx + y * dy) / l : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const double d = hypot(x - t * dx, y - t * dy);
+    if (d < best)
+      best = d;
+    if ((u[1] > p[1]) != (v[1] > p[1]) && x < dx * (y / dy))
+      inside ^= 1;
   }
-  return worst;
+  return inside ? 0 : best;
 }
 
 /* how wide a convex shape is where it is narrowest */
@@ -639,6 +652,23 @@ static struct {
   } k[2]; /* wide ones, and thin ones */
 } s_face;
 
+/* A picture corner comes from the whole-pixel clipper, not an
+ * outline projection. Only that corner gets the two-pixel limit. */
+static int corner_outside(const double *p, double distance) {
+  const int corner = (p[0] == 0 || p[0] == 512.5) && (p[1] == 0 || p[1] == s_height + .5);
+  return distance > (corner && g_sky_cut_mutant != 39 ? 2 : 1. / 64);
+}
+
+static int geometry(void) {
+  double rim[][2] = {{0, 0}, {8, 0}, {8, 8}, {4, 7.9}, {0, 8}};
+  const double notch[] = {4, 7.95}, corner[] = {512.5, s_height + .5}, edge[] = {512.5, 50};
+  if (outside(rim, 5, rim[0]) != 0 || outside(rim, 5, rim[2]) != 0 || outside(rim, 5, notch) < .04)
+    return puts("sky cut env FAIL: concave outline"), 1;
+  if (corner_outside(corner, 1.6) || !corner_outside(corner, 2.01) || !corner_outside(edge, 1.6))
+    return puts("sky cut env FAIL: picture corner tolerance"), 1;
+  return 0;
+}
+
 /* one face, answered: against its outline's own points */
 static void face_check(Door *d, int draw) {
   const int thin = width(d->clip, d->nclip) < THIN;
@@ -649,7 +679,7 @@ static void face_check(Door *d, int draw) {
     for (k = 0; k < 3; k++) {
       const double *const p = s_tris[i].p[k];
       const double o = outside(d->at, d->n, p); /* (past the picture's edge doesn't show) */
-      s_face.out += o > 1. / 64; /* (its place is cut to 1/256 pixel each way) */
+      s_face.out += corner_outside(p, o);
       if (o > s_face.most_out)
         s_face.most_out = o, s_face.out_at = draw;
     }
@@ -694,15 +724,20 @@ static void face_check(Door *d, int draw) {
       const double x = ((short)c[0].key + (double)c[0].v.dx + (short)c[1].key + (double)c[1].v.dx) / 2 + .5;
       const double y = ((short)(c[0].key >> 16) + (double)c[0].v.dy + (short)(c[1].key >> 16) + (double)c[1].v.dy) / 2 + .5;
       const double l = hypot(mid[0] - x, mid[1] - y);
+      if (l <= 4)
+        continue;
       double p[2] = {x - (mid[0] - x) / l * 4, y - (mid[1] - y) / l * 4};
-      s_face.k[thin].side += l > 4 && outside(d->clip, d->nclip, p) == 0; /* (4 pixels on, still inside: an open side) */
+      /* A split edge can have two shorter neighbours. Count a gap only
+       * if the point beyond it was covered before and is now uncovered. */
+      s_face.k[thin].side += outside(d->clip, d->nclip, p) == 0 &&
+                             away(p[0], p[1], 1) == 0 && away(p[0], p[1], 0) > 0;
     }
   }
 }
 
 static void faces(SkyCut *cut, PsxVcacheDeriveHook table) {
   int i;
-  s_seed = 404; /* the same draws whatever ran before; a draw's number in the log is this i */
+  s_seed = s_face_seed; /* the same draws whatever ran before; a draw's number in the log is this i */
   for (i = 0; i < (g_sky_cut_mutant ? 400 : 4000); i++) {
     static Door d[2];
     const int n = 1 + (i % 4 == 3);
@@ -765,6 +800,10 @@ int main(int argc, char **argv) {
   int i, bad = 0;
   if (argc > 2 && !strcmp(argv[1], "-m"))
     g_sky_cut_mutant = atoi(argv[2]);
+  if (geometry())
+    return 1;
+  if (g_sky_cut_mutant == 38 || g_sky_cut_mutant == 39)
+    return 0;
   start();
   g_psyxRtpDeriveHook = derive;
   psx_sky_cut_set(1);
@@ -801,6 +840,18 @@ int main(int argc, char **argv) {
   table = g_psyxRtpDeriveHook;
   if (g_sky_cut != cut || !table)
     return printf("sky cut env FAIL: no vertex table\n"), 1;
+  if (argc > 2 && (!strcmp(argv[1], "--pal") || !strcmp(argv[1], "--seed"))) {
+    s_face_seed = (unsigned)atoi(argv[2]);
+    if (!strcmp(argv[1], "--pal")) {
+      /* Reproduce the PAL picture triangles in the synthetic level. */
+      g_Region = PSX_REGION_PAL;
+      s_height = 256;
+      SetGeomOffset(256, s_height / 2);
+      for (i = 0; i < 6; i++)
+        if (D_8006CB8C[i] >> 16)
+          D_8006CB8C[i] = (D_8006CB8C[i] & 65535) | (unsigned)s_height << 16;
+    }
+  }
   if (!g_sky_cut_mutant || g_sky_cut_mutant > 21)
     faces(cut, table);
   psx_sky_cut_line(&cut->made, &cut->read, line, sizeof line);

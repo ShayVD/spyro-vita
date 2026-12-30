@@ -7961,7 +7961,7 @@ void psx_vcache_rules_line(char *out, size_t len) {
            g_vc_grid ? "the ground's corners its grids moved are drawn at their own points" : "off", s_sky_want,
            !s_sky_want ? "off"
            : g_psyxRtpHook && !g_sky_cut && !VH_MUTANT(76) ? "no memory for its lists: off"
-                                                           : "a portal's sky and face are drawn with their clipper's own corners",
+                                                           : "portal sky and face use clipper positions with subpixel on",
            g_psyxRtpHook ? "" : ": not used, the wobble fix is off");
 }
 

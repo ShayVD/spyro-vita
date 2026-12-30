@@ -60,7 +60,7 @@ extern "C" {
  * flight, #381), so a list has room for 69% more. A sector's triangles name its
  * vertices with 8 bits. The clipper's stack has 292 places (0x2000 bytes of 0x1C)
  * before the fog's colours start. On the Vita a list is 90,124 bytes, and the
- * three lists and the two contexts are 364,932, allocated when the switch is
+ * three lists and the two contexts are 364,948, allocated when the switch is
  * turned on. */
 enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SETS = 2 };
 #define SKY_CUT_SET(id) ((id) >> 11 & 1u) /* native_draw.h: the pool in a list's id */
@@ -92,7 +92,7 @@ enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SE
  * flat: its corners have a place and no depth. The limits of that (#411), in PS1 pixels:
  *  - the portals to levels 21 to 25 have points up to 68 units off their plane: seen
  *    nearly from the side their outline turns both ways, and the face can reach up to 11
- *    pixels past it. (In the walk of #404 past them the arch hid the face there.)
+ *    pixels past it before the area check. In #404 the arch hid the face there.
  *  - a face with the picture's corner can lie outside the outline there: 1.7 pixels were
  *    seen on random views.
  *  - what the clipper's whole pixels leave out stays open: in the walks at most 3 of 544
@@ -104,7 +104,8 @@ enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SE
  * place by its pixel (behind the eye, or clamped by the GTE: the clipper then cuts
  * at other lines than the outline's), when the outline has more than SKY_FACE_SIDES
  * sides or points, or when a list or the queue is full. And when its polygons leave
- * more than a fifth of the outline open: seen from the side, a few pixels wide, its
+ * more than a fifth of the outline open or add more than a fifth to its area.
+ * Seen from the side, a few pixels wide, its
  * sides can lie on the pixels in another order than their own (16 in 1,000 faces of
  * tests/sky_cut's random portals). In the ten walks of #404 149 of 28,370 faces went to
  * the table, for any of these reasons. */
@@ -118,6 +119,8 @@ typedef struct SkyFace {
   long long m[SKY_FACE_SIDES][3]; /* its points as the GTE would sum them, / 4096 (Portals) */
   int turn;                   /* 1 or -1: the way from one point to the next, as the sides run */
   uint8_t from[SKY_FACE_SIDES]; /* the point each side runs from */
+  uint16_t height;             /* bottom edge of the clipper's two picture triangles */
+  uint8_t has_poly;            /* even when the table has to answer it */
   double x[SKY_FACE_SIDES], y[SKY_FACE_SIDES]; /* the points' places, in PS1 pixels */
   uint32_t on[3];             /* the lines the triangle being cut has its corners on */
   double drawn;               /* twice the area of the polygons put so far, one turned over off it: they all go the way
@@ -230,7 +233,12 @@ int psx_sky_cut_side(SkyCorner *o, const SkyCorner *from, const SkyCorner *to, u
  * point's sums (the projection's rows times the point less the camera), and the point
  * each of the clipper's sides starts from. 0: more than there is room for, no face */
 static inline int psx_sky_face_outline(SkyCut *s, int points, int sides) {
-  const int ok = points <= SKY_FACE_SIDES && sides <= SKY_FACE_SIDES;
+  int ok = points <= SKY_FACE_SIDES && sides <= SKY_FACE_SIDES;
+#ifdef SKY_CUT_TEST
+  extern int g_sky_cut_mutant;
+  if (g_sky_cut_mutant == 36)
+    ok = sides <= SKY_FACE_SIDES;
+#endif
   s->f.points = ok ? points : 0;
   s->f.sides = ok ? sides : 0;
   return ok;

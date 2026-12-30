@@ -66,7 +66,7 @@ static void are(int grid, int sky, int taken, const char *said) {
   CHECK(strstr(line, said), "the line says: %s", line);
   CHECK(strlen(line) + 1 < sizeof line, "the line is cut off: %s", line);
 }
-#define ON "sky_cut=1 (a portal's sky and face are drawn with"
+#define ON "sky_cut=1 (portal sky and face use clipper positions with subpixel on"
 #define OFF "sky_cut=0 (off"
 
 static void nothing_set(void) {

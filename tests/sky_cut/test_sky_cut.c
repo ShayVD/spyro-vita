@@ -23,7 +23,9 @@
  * 26 the faces left to the vertex table (test_sky_cut_env.c); 27 the rule's first form,
  * where two sides don't meet: the middle, however much they leave open;
  * 28 a face stays though its polygons leave the outline open; 29 a polygon turned
- * over counts as if it covered some of it. */
+ * over counts as if it covered some of it; 30 always 240 rows; 31 excess
+ * area allowed; 32 only the end checked; 33 x alone; 34 one pixel only;
+ * 35 losing a queued half; 36 too many points; 37 empty faces counted. */
 #include "clip.h"
 #include "psx_sky_cut.h"
 
@@ -600,14 +602,19 @@ static void face(SkyCut *s, uint32_t id, uint32_t at, uint32_t n, int wrong) {
       s->f.m[2][i] = -s->f.m[2][i];
   }
   if (wrong == FACE_CLAMPED)
-    s->f.m[1][0] *= 40, w[1] = word(1023, 63);
+    w[1] = word(1023, 63);
   psx_sky_face_begin(s, now(id), prim(at), (int)(256.25 * 65536), (int)(120.25 * 65536), 341,
                      wrong == FACE_OTHER ? 3 : sides);
   for (i = 0; i < 4; i++)
     psx_sky_face_side(s, (int)i, w[i], w[(i + 1) & 3]);
-  psx_sky_face_tri(s, xy);
-  if (wrong == FACE_WAIT)
-    psx_sky_face_split(s, 0x08, 1, SKY_CUT_WAIT), psx_sky_face_half(s, SKY_CUT_WAIT);
+  const uint32_t screen[] = {0, word(512, 0), word(512, 240)};
+  psx_sky_face_tri(s, screen);
+  if (wrong == FACE_WAIT) {
+    psx_sky_face_split(s, 0x08, 1, SKY_CUT_WAIT);
+    CHECK(s->out, "face queue overflow accepted");
+    if (s->out)
+      psx_sky_face_half(s, SKY_CUT_WAIT);
+  }
   if (wrong == FACE_OPEN) /* all on one side: nothing of the outline is covered */
     s->f.on[0] = s->f.on[1] = s->f.on[2] = 1;
   if (wrong == FACE_FOLD) { /* seven tenths of the outline, and two tenths turned over */
@@ -615,8 +622,13 @@ static void face(SkyCut *s, uint32_t id, uint32_t at, uint32_t n, int wrong) {
     for (n = 2, i = 0; i < 2; i++)
       psx_sky_face_put(s, prim(at + i), two[i]);
   }
-  for (i = at; i < at + n && wrong != FACE_FOLD; i++)
+  for (i = at; i < at + n && wrong != FACE_FOLD; i++) {
+    /* Only the first triangle covers area. Keep the others on one edge
+     * so the list-capacity fixture does not draw the same area n times. */
+    if (i != at)
+      s->f.on[0] = s->f.on[1] = s->f.on[2] = 1;
     psx_sky_face_put(s, prim(i), xy);
+  }
   psx_sky_face_end(s);
 }
 static uint32_t face_answered(SkyCut *s, uint32_t id, uint32_t from, uint32_t to) {
@@ -628,6 +640,50 @@ static uint32_t face_answered(SkyCut *s, uint32_t id, uint32_t from, uint32_t to
   }
   return n;
 }
+/* A rectangle extending below the NTSC picture. Its visible height is
+ * 20 on NTSC and 36 on PAL. Compare actual polygon area in both modes. */
+static void face_limits(void) {
+  SkyCut *s = g_sky_cut;
+  uint32_t id = 0x4D4000u;
+  CHECK(!psx_sky_face_outline(s, SKY_FACE_SIDES + 1, 4), "face accepted too many points");
+  for (int i = 0; i < 4; i++) {
+    const int height = i == 1 ? 256 : 240;
+    const uint32_t screen[] = {0, word(512, 0), word(512, height)};
+    const uint32_t xy[] = {word(100, 220), word(i == 2 ? 150 : 140, 220), word(140, 240)};
+    const unsigned kept = s->made.faces, old = s->made.face_old;
+    psx_sky_face_outline(s, 4, 4);
+    s->f.turn = 1;
+    for (int j = 0; j < 4; j++) {
+      s->f.from[j] = j;
+      s->f.m[j][0] = (j == 1 || j == 2 ? 120 : 100) * 4096;
+      s->f.m[j][1] = (j < 2 ? 220 : 260) * 4096;
+      s->f.m[j][2] = 4096;
+    }
+    id = next_id(id);
+    psx_sky_face_begin(s, now(id), prim(0), 32768, 32768, 1, 4);
+    psx_sky_face_tri(s, screen);
+    if (i != 3) {
+      s->f.on[0] = s->f.on[1] = s->f.on[2] = 0;
+      psx_sky_face_put(s, prim(0), xy);
+    }
+    psx_sky_face_end(s);
+    CHECK(s->made.faces == kept + (i == 0) && s->made.face_old == old + (i == 1 || i == 2) &&
+          s->l->n == (unsigned)(i == 0), "face area case %d", i);
+  }
+  /* A skipped side can leave a clamped point at just one end of an edge. */
+  for (int i = 0; i < 4; i++) {
+    s->out = 0;
+    s->f.x[0] = i == 0 ? 1062.5 : 1023.5;
+    s->f.y[0] = i == 1 ? 222.5 : 220.5;
+    s->f.x[1] = i == 2 ? 122.5 : 120.5;
+    s->f.y[1] = 220.5;
+    if (i == 3)
+      s->f.x[0] -= 1.5, s->f.y[1] += 1.5;
+    psx_sky_face_side(s, 0, word(1023, 220), word(120, 220));
+    CHECK(s->out == (i != 3), "face endpoint case %d", i);
+  }
+}
+
 static void face_lists(void) {
   static const char *const k_what[] = {"", "a point behind the eye", "a point the GTE clamped", "another outline's sides",
                                        "too many sides", "no room for the half that waits", "its outline open", "a fold"};
@@ -761,6 +817,7 @@ int main(int argc, char **argv) {
   corners();
   lists();
   face_places();
+  face_limits();
   face_lists();
   threads();
   psx_sky_cut_line(&g_sky_cut->made, &g_sky_cut->read, line, sizeof line);
