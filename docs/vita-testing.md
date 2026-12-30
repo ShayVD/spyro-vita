@@ -162,6 +162,7 @@ Files the app writes:
 | `gpu_time=1` | GPU: one GPU-timed frame per 300 vblanks in the log (see below). Default 0 since D68: its two `glFinish` calls are a hitch every 5 s at 60 fps. `gpu_time=2` also times that frame's scene on its own and counts GL draw calls and vertex uploads: measurement only, for `docs/fps-plan.md`'s Run A; don't combine it with `bench=` |
 | `shot_hd=1` | GPU: each shot also as a 960×544 PNG of the screen (`shot-V-hd.png`; black in Vita3K) |
 | `gpu_readback=0` | GPU: read drawn pixels back with `glReadPixels` instead of replaying the draws on the CPU (decisions D35; for testing) |
+| `gpu_readback=2` | Experimental (#412). Read targets with logged terrain from the GPU. If every RGB value is zero, try software replay before changing VRAM. A black fade can trigger this too. Other targets keep the default replay path. The `terrain readback` line reports direct copies, retries, software packets and their total CPU time. Use `1` for the baseline. |
 | `gpu_dump=V` | GPU: log every batch of triangles drawn at vblanks V and V+1 (debugging) |
 | `mixer=N` | where and how the sound is mixed: 1 on its own CPU core (D37), through SDL2; 2 the same, but each vblank waits for its mix (debugging); 0 on the game thread, as before; 3 (the default since D88) the native mix on that core (D84: the sound samples decoded once, NEON, the music decoded on the read-ahead thread, out through `sceAudioOut` instead of SDL2; the same samples as 1; D88: the output held at a level against the clocks' difference); 4 the native mix in lockstep |
 | `render_thread=0` | GPU: every GL call on the game thread, as before D63. Default 1 since D68: a render thread of its own on core 2 and the game on core 0; the same pictures, the game thread 23–53% busy at 60 fps on hardware instead of 93% at 30 (C1 run). A `render N:` line every 300 vblanks says how busy that thread was and how long the game waited for it. A `0` here needs `config_version=3` too, as for the next two (D68) |
@@ -175,6 +176,7 @@ Files the app writes:
 | `gpu_lean=0` | GPU: the 40-byte vertex everywhere. Default 1 since D74 (hardware logs `hw-main-2a0691c` and `hw-pr49-i1` ran with it, no fault): with `tex_cache=1` or `tex_filter` and neither `persp` nor `subpixel`, a 28-byte vertex instead of 40 (the same pixels), and one atlas lookup for a quad's two triangles (D70). The `gpu_time=2` line's vertex upload KB shows it |
 | `parse_thread=0`, `1` or `2` | `0`: PsyCross's OT walk on the game thread, as before D71. `1` (D71, D74; the default until #195): with `gpu=1` and `render_thread=1`, the walk runs on a thread of its own (core 1) from a copy of the frame's primitives while the game goes on. `2` (the default since #195, D187): as 1, but a list handed over while a job of the presenter's thread is pending (30 Hz with in-between frames, the title, the attract demos) is walked on the game thread from the copy, so it doesn't preempt the presenter on core 1. The same commands; the owner's 60 HZ play has no presenter job, so there 2 is 1. The `parse N:` line shows the thread's time, those walks apart, and the game thread's waits |
 | `pres_core=2` or `3` | The presenter's thread (`pres_thread=1`): `2` on core 2, behind the render thread; `3` on core 3 if the start-up `cores` line allows it. Default 1, core 1 (D126, D187) |
+| `pres_pressure=1` | Experimental (#198), off by default. In real time with due presentation enabled, four consecutive waits of at least 4 ms for a free presenter buffer request a display hold. The next 60 jobs cannot request one. The `pres buffers` line counts requests and total wait time. Compare late vblanks, actual pictures and game-thread waits on the same route. |
 | `pres_prio=N` | The presenter thread's priority, 0x40 to 0xBF (default 0x9A, behind the parse thread's 0x98; 0x96 puts it ahead) (D187) |
 | `vc_lazy=1` | With the wobble fix on: the presenter's projections each worked out when first read (#193), the same pictures. Default 0 since #198: worked out as the presenter makes them; on hardware the lazy form locked the game-over screen at 60 late vblanks a 300 and gained nothing in Toasty (D186, D187, D197) |
 | `vc_lazy_logic=0`, `2` or `3` | With the wobble fix on (whatever `vc_lazy` says, since #198): the logic draw's projections. `0`: each one worked out at once on the game thread, as before #179. `2`: every one kept for the OT walk to work out. Default 1: kept only while the previous frame's walk was idle, and only at 60 Hz logic or 30 fps (at 30 Hz with in-between frames the walk shares core 1 with the presenter). `3` (#204): as 1, and also a quota of each frame's first projections kept while the walk is still running, sized from the walk's idle time before the game thread's last projections in recent frames, with an eighth of the walk's window as headroom; a `vcache quota:` line every 300 vblanks gives the average quota, how long before the game thread's last projections the walk ended, and the frames it was still running then. The same pictures either way; the `threads:` start-up line logs it, and the `vcache records:` line and `vpk-perfcount-vc` count what was kept (D188, #196) |
@@ -1366,3 +1368,30 @@ Window captures (`CAPTURE=1`, the same frame as each shot) and replay shots, "ol
 | `v69-cap-off`, `-on` | `CAPTURE=1`, six window captures | all six byte-identical |
 | `v69-menu-persp-on`, `-off` | `menu_test=6000` turns `persp` on (28-byte → 40-byte vertex), or off | the other program set compiled in ~3 s; after the switch back, the captures byte-identical to `v69-cap-on` |
 | `v69-rt-off`, `-on` | `REALTIME=1`, `gpu_time=2` | 40.0 → 28.0 bytes a vertex (1,389 → 967 MB); Vita3K's upload and `expand()` times unchanged (its own GL keeps the render thread 99% busy) |
+
+## Reading a transition trace
+
+With statistics enabled, each 300-vblank window retains up to eight of the busiest
+vblanks taking at least 16,667 microseconds of CPU work. Read the number after
+`slow vb` for the measured vblank. The timestamp at the left is when the report
+was printed. The lines may be out of order.
+
+- For #417 compare the same BIN/CUE with `cd_async=0` and `cd_async=1`. Record
+  level changes and loading stages. CD wait covers time spent finishing reads
+  on the game thread. The LBA and length describe the longest such wait.
+  Compare the audio queue in frames at the end of the slow vblank with the
+  window's count of grains containing silence. A queue sample alone cannot
+  establish an audible dropout.
+- For #418 use the state number to distinguish dragon (8), fairy (11) and
+  ordinary play (0). The card counts cover reads and writes through
+  `MemCardReadFile` and `MemCardWriteFile`. They exclude other operations such
+  as directory creation. Check the original interaction before attributing a
+  stall to a save.
+- For #390 the longest requested vertex range is measured before splitting.
+  The two triangle draw paths split at 49,152 vertices. The split count
+  records extra ranges. Neither counter describes the entire frame.
+
+Use separate runs for timing and screenshots. A screenshot can itself force
+a readback. Vita3K can return zero-filled GPU images, so matching software
+replays only verify the fallback. Measure the direct path and inspect the
+pause and inventory pictures on hardware before changing defaults.
