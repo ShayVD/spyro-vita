@@ -534,6 +534,8 @@ static void direct_mode(void) { g_nd_direct_ok = s_lean && g_vita_opts.gpu_fused
 /* per 300-vblank report */
 static struct {
   unsigned draws, tris, uploads, readbacks, replays, copies, moves, presents;
+  unsigned terrain_direct, terrain_retry, terrain_replays;
+  uint64_t terrain_replay_us;
   uint64_t upload_us, readback_us, expand_us;
   unsigned gl_draws;  /* glDrawArrays for the game's triangles (gpu_time=2) */
   unsigned sub_joins; /* untextured subtract draws joined (gpu_fused, D92) */
@@ -2329,7 +2331,12 @@ static int replay(Target *t) {
       break;
     case LOG_TERRAIN:
       soft_GR_SetupClipMode(&e->head.drawenv.clip, e->enable);
-      gpu_soft_terrain((const TerrainPacket *)(l->data + e->off));
+      {
+        const uint64_t start = now_us();
+        gpu_soft_terrain((const TerrainPacket *)(l->data + e->off));
+        s_st.terrain_replay_us += now_us() - start;
+        s_st.terrain_replays++;
+      }
       part = e->part;
       break;
     case LOG_COPY:
@@ -2353,6 +2360,18 @@ static int replay(Target *t) {
   return 0;
 }
 
+/* #412: only bypass a complete log if it would rasterize the ground.
+ * Keep the log intact until the GPU copy has proved usable. */
+static int direct_terrain(const TargetLog *l) {
+  int k;
+  if (g_vita_opts.gpu_readback != 2 || !l->ok)
+    return 0;
+  for (k = 0; k < l->nents; k++)
+    if (l->ents[k].kind == LOG_TERRAIN)
+      return 1;
+  return 0;
+}
+
 /* s_vram gets target t's pixels: replayed (above), or else drawn down to 1x
  * (nearest) on the GPU and read back. */
 static void readback(Target *t) {
@@ -2369,9 +2388,20 @@ static void readback(Target *t) {
   }
   t0 = now_us();
   flush_pending();
-  if (replay(t) == 0)
+  const int direct = direct_terrain(&t->log);
+  if (!direct && replay(t) == 0)
     goto done;
   if (s_down_w != t->w || s_down_h != t->h) {
+    uint8_t *next = realloc(buf, (size_t)t->w * t->h * 4);
+    if (!next) {
+      if (direct && replay(t) == 0) {
+        s_st.terrain_retry++;
+        goto done;
+      }
+      vita_log("gpu: no memory for %dx%d readback", t->w, t->h);
+      return;
+    }
+    buf = next;
     if (s_down_tex) {
       glDeleteTextures(1, &s_down_tex);
       gs_tex_deleted(s_down_tex);
@@ -2384,8 +2414,6 @@ static void readback(Target *t) {
     s_bound_fbo = s_down_fbo;
     s_down_w = t->w;
     s_down_h = t->h;
-    free(buf);
-    buf = malloc((size_t)t->w * t->h * 4);
   }
   bind_fbo(s_down_fbo);
   glViewport(0, 0, t->w, t->h);
@@ -2397,7 +2425,23 @@ static void readback(Target *t) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   gs_active(0);
   quad(ndc, src);
+  if (direct)
+    memset(buf, 0, (size_t)t->w * t->h * 4);
   glReadPixels(0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+  if (direct) {
+    /* Vita3K can return zeroes (D35). Ignore alpha. A legitimate fade to
+     * black can safely take the slow path too. Don't touch VRAM first. */
+    const uint8_t *p = buf, *end = buf + (size_t)t->w * t->h * 4;
+    while (p < end && !(p[0] | p[1] | p[2]))
+      p += 4;
+    if (p == end) {
+      s_st.terrain_retry++;
+      if (replay(t) == 0)
+        goto done;
+    } else {
+      s_st.terrain_direct++;
+    }
+  }
   for (i = 0; i < t->h; i++) {
     const uint8_t *s = buf + (size_t)i * t->w * 4;
     uint16_t *d = s_vram + ((t->y + i) & (VH - 1)) * VW;
@@ -5075,6 +5119,10 @@ void gl_report(int vblank) {
            (unsigned)(s_st.readback_us / 1000), (unsigned)(s_st.readback_us % 1000 / 10),
            s_ntargets, s_ntargets ? s_targets[0].pw : 0, s_ntargets ? s_targets[0].ph : 0,
            s_st.sub_joins);
+  if (s_st.terrain_direct || s_st.terrain_retry || s_st.terrain_replays)
+    vita_log("gpu %d: terrain readback mode %d, %u direct, %u retries, %u software packets in %u us",
+             vblank, g_vita_opts.gpu_readback, s_st.terrain_direct, s_st.terrain_retry,
+             s_st.terrain_replays, (unsigned)s_st.terrain_replay_us);
   if (s_st.captures) {
     int i, ram = 0;
     for (i = 0; i < s_ntargets; i++)

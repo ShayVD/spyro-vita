@@ -86,6 +86,7 @@
  *       gpu_readback=0  with gpu=1, read drawn pixels back from the GPU
  *                       (glReadPixels) instead of replaying the draws in the
  *                       software rasterizer (default 1)
+ *       gpu_readback=2  try GPU copies for terrain logs only, replay on blank RGB (#412)
  *       widescreen=0    4:3 instead of the default 16:9 (a wider view; the
  *                       game logic is unchanged; docs/presentation.md, D30)
  *       interp=4        the menu's 60 FPS row (D148, D150): 4 (the
