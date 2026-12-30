@@ -1,6 +1,6 @@
 /* The terrain decoder (src/platform/common/terrain_mesh.c, #356) on its own:
  *
- *   test_terrain synth [-m MUTANT]
+ *   test_terrain synth [-m MUTANT] [-s SEED]
  *     sectors the test packs itself: every face kind against vertices worked
  *     out here, the faces' winding on the screen, the bands, the fog, the
  *     refill, sectors that move (terrain_gpu=1, #358: what the renderer gets,
@@ -58,8 +58,8 @@ static void set32(uint32_t at, uint32_t v) {
 }
 static uint32_t vert(int x, int y, int z) { return (uint32_t)x << 21 | (uint32_t)y << 10 | (uint32_t)z; }
 
+static uint32_t seed = 358;
 static int rnd(int n) { /* 0..n-1 */
-  static uint32_t seed = 358;
   seed = seed * 1103515245u + 12345u;
   return (int)((seed >> 8) % (uint32_t)n);
 }
@@ -1245,6 +1245,31 @@ static void check_near(void) {
   place(p, ++swap);
 }
 
+/* Identical triangles can occur in both pools. Compare multisets per
+ * draw class, preserving the order of the corners and all their bytes. */
+typedef struct {
+  const void *v[3];
+  size_t size;
+} Triangle;
+
+static int triangle_cmp(const void *a, const void *b) {
+  const Triangle *x = a, *y = b;
+  int i;
+  for (i = 0; i < 3; i++) {
+    int diff = memcmp(x->v[i], y->v[i], x->size);
+    if (diff)
+      return diff;
+  }
+  return 0;
+}
+
+static void triangle(Triangle *t, const void *vertices, size_t size, const uint16_t *idx) {
+  int i;
+  t->size = size;
+  for (i = 0; i < 3; i++)
+    t->v[i] = (const uint8_t *)vertices + idx[i] * size;
+}
+
 /* Every few faces of a sector moved or recoloured, at random: what the packet
  * draws, from the mesh and from the pool, is what a mesh built of the data as
  * it is now would draw, triangle by triangle */
@@ -1308,29 +1333,43 @@ static void check_parts(void) {
     terrain_place(q, ++swap, NULL);
     b = build(&lv);
     CHECK(terrain_indices(q, idx, 40000, cls, top) == 1, "parts: no room for the indices");
-    for (k = 0; k < TERRAIN_CLASSES; k++) { /* both halves keep the mesh's order */
+    for (k = 0; k < TERRAIN_CLASSES; k++) {
+      enum { MAX_TRI = 2 * MANY * FACES };
+      static Triangle want[MAX_TRI], got[MAX_TRI];
       const int lp = TERRAIN_CLASS_IS_LP(k);
-      uint32_t at[2] = {0, 0}, j;
+      const size_t size = lp ? sizeof(TerrainLpVertex) : sizeof(TerrainHpVertex);
+      uint32_t nw = 0, ng = 0, j;
+      int m;
       for (i = 0; i < MANY; i++) {
         const TerrainRange r = b.m.sec[i].idx[k];
+        if (r.count % 3 || r.count / 3 > MAX_TRI - nw) {
+          wrong++;
+          continue;
+        }
+        for (j = r.first; j < r.first + r.count; j += 3)
+          triangle(&want[nw++], lp ? (const void *)b.m.lp : (const void *)b.m.hp, size, b.m.idx + j);
+      }
+      for (m = 0; m < 2; m++) {
+        const TerrainRange r = cls[m][k];
+        if (r.count % 3 || r.count / 3 > nw - ng) {
+          wrong++;
+          continue;
+        }
         for (j = r.first; j < r.first + r.count; j += 3) {
-          int m, c, same = 0;
-          for (m = 0; m < 2 && !same; m++) {
-            if (at[m] == cls[m][k].count)
-              continue;
-            for (same = 1, c = 0; c < 3; c++) {
-              const uint16_t v = idx[cls[m][k].first + at[m] + (uint32_t)c];
-              same &= v <= top[m][k] &&
-                      (lp ? !memcmp(&terrain_lp(q, m)[v], &b.m.lp[b.m.idx[j + (uint32_t)c]], sizeof(TerrainLpVertex))
-                          : !memcmp(&terrain_hp(q, m)[v], &b.m.hp[b.m.idx[j + (uint32_t)c]], sizeof(TerrainHpVertex)));
-            }
-            if (same)
-              at[m] += 3, split |= 1 << m;
+          const uint16_t *v = idx + j;
+          if (v[0] > top[m][k] || v[1] > top[m][k] || v[2] > top[m][k]) {
+            wrong++;
+            continue;
           }
-          wrong += !same;
+          triangle(&got[ng++], lp ? (const void *)terrain_lp(q, m) : (const void *)terrain_hp(q, m), size, v);
+          split |= 1 << m;
         }
       }
-      wrong += at[0] != cls[0][k].count || at[1] != cls[1][k].count;
+      qsort(want, nw, sizeof *want, triangle_cmp);
+      qsort(got, ng, sizeof *got, triangle_cmp);
+      wrong += (int)(nw - ng);
+      for (j = 0; j < ng; j++)
+        wrong += triangle_cmp(want + j, got + j) != 0;
     }
     whole += b.n.hp_verts * (uint32_t)sizeof(TerrainHpVertex);
     drop(&b);
@@ -1667,8 +1706,12 @@ static void check_hidden(void) {
 
 int main(int argc, char **argv) {
   int r = 0;
-  if (argc > 3 && strcmp(argv[2], "-m") == 0)
-    g_terrain_mutant = atoi(argv[3]);
+  for (int i = 2; i + 1 < argc; i += 2) {
+    if (!strcmp(argv[i], "-m"))
+      g_terrain_mutant = atoi(argv[i + 1]);
+    else if (!strcmp(argv[i], "-s"))
+      seed = (uint32_t)strtoul(argv[i + 1], NULL, 10);
+  }
   if (argc > 1 && strcmp(argv[1], "synth") == 0) {
     check_faces();
     check_winding();
@@ -1688,7 +1731,7 @@ int main(int argc, char **argv) {
     if (r)
       return r;
   } else {
-    fprintf(stderr, "usage: test_terrain synth [-m MUTANT] | levels WAD.WAD\n");
+    fprintf(stderr, "usage: test_terrain synth [-m MUTANT] [-s SEED] | levels WAD.WAD\n");
     return 2;
   }
   printf("terrain %s: %d checks, %d failed\n", argv[1], s_checks, s_fail);

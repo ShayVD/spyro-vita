@@ -25,6 +25,10 @@ target_compile_options(test_terrain PRIVATE ${SPYRO_HOST_FLAGS} ${TERRAIN_FP})
 target_link_options(test_terrain PRIVATE -m32 -no-pie)
 target_link_libraries(test_terrain PRIVATE m)
 add_test(NAME terrain_synth COMMAND test_terrain synth)
+# Duplicate triangles in the two pools used to fool the greedy comparison (#371).
+foreach(seed 8 9 11)
+  add_test(NAME terrain_synth_seed${seed} COMMAND test_terrain synth -s ${seed})
+endforeach()
 add_test(NAME terrain_levels COMMAND test_terrain levels "${TERRAIN_WAD}")
 set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
 # 1 winding, 2 OT bias, 3 colour number, 4 centroid, 5 texture rotation,

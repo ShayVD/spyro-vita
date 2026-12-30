@@ -245,12 +245,11 @@ static int same_word(u32 p, u32 g) {
     if (g - q->lo <= q->len && p == g - q->lo + q->to)
       return 1;
   }
-  /* a subdivision list's sector header, the sector's address >> 2 (psx_mem.h
-   * MEM_SUBDIV_HDR on a build whose arena is the PS1's KSEG0): the
-   * presenter's names its copy of an animated sector */
+  /* Subdivision lists store the sector start in words. Native builds
+   * encode its offset from the arena, the arena build its address. */
   for (i = s_sec_pair0; i < s_npairs; i++) {
     const Pair *q = &s_pairs[i];
-    if ((g << 2) - q->lo < q->len && p << 2 == (g << 2) - q->lo + q->to && (p ^ g) >> 30 == 0)
+    if (g == MEM_SUBDIV_HDR(q->lo) && p == MEM_SUBDIV_HDR(q->to))
       return 1;
   }
   if ((p ^ g) >> 24 == 0 && s_buf_hi) {
@@ -596,6 +595,8 @@ u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 
   const int k = stat_index(name);
   u32 rp, rg;
   PsxVcacheDeriveHook own_derive;
+  OtSlots *const own_slots = g_pres_ot_slots;
+  static OtSlots check_slots;
   if (!render_ctx_area())
     s_unavailable = 1;
   if (s_in || s_unavailable)
@@ -638,9 +639,22 @@ u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 
   set_pairs();
   save_game();
   set_presenter();
+  /* The check draws but never links a list. Give GpuBegin the game's
+   * list state, including whether this is a second draw into the same
+   * list. Keep the actual presenter's table for its own walk (#371). */
+  if (s_env_call && OT_SLOTS_NOW()) {
+    const OtSlots *const t = OT_SLOTS_NOW();
+    check_slots.linked = t->linked;
+    check_slots.lo = t->lo;
+    check_slots.hi = t->hi;
+    check_slots.gpu = t->gpu;
+    check_slots.bad = t->bad;
+    g_pres_ot_slots = &check_slots;
+  }
   trap_on(k);
   rp = pres(a0, a1, a2, a3);
   trap_off();
+  g_pres_ot_slots = own_slots;
   g_pres_rtp_derive_hook = own_derive;
   restore_game(k);
   rg = logic(a0, a1, a2, a3);
