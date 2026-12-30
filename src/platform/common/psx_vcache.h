@@ -453,6 +453,7 @@ void psx_vcache_rules_line(char *out, size_t len);
  * model, and the lit mobys (handover=4, #380), each with the projection of its
  * own (a HUD model's screen offset); Spyro's shadow and the dragon ring are
  * whole ones. */
+enum { VC_HAND_DEPTH = 2 };
 enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2,
        VC_HAND_MODEL = 256 };
 /* what a set can run out of (#387): the refusals and the most used are counted by it */
@@ -485,7 +486,7 @@ typedef struct VcHand {
   float ox, oy, h; /* its projection (psx_vc_hand_proj) */
   struct {
     uint32_t lo, hi; /* a draw's words in the pool, as byte offsets */
-    uint32_t exact;  /* #400: its entries' w is the depth as it is, below 0 behind the eye */
+    uint32_t exact;  /* 1: #400 signed XYZ entries. VC_HAND_DEPTH: #402 depth words before each record */
   } r[VC_HAND_RANGES];
   /* a place, as g_vcache_side's. w: 0 no projection (the eye's plane or
    * behind it: drawn at its key), negative the GTE clamped it (the depth is

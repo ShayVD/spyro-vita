@@ -7969,6 +7969,45 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
   if (VH_MUTANT(10) && s_hand_gen != s_rec[VC_LOGIC].gen)
     return 0;
 #endif
+  if (s->r[i].exact == VC_HAND_DEPTH) { /* #402: GT3/GT4, first x/y at word 3 */
+    VCacheVert *dst = side;
+    float depth[4];
+    int j;
+    if (async && side)
+      dst = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+    if (!dst || at - s->r[i].lo < (VC_HAND_HEAD + 3u + n) * 4)
+      return 0;
+    memcpy(depth, (const uint32_t *)xy[0] - 3 - n, n * sizeof(float));
+    for (j = 0; j < n; j++)
+      if (!(depth[j] > 0)) /* a piece at the eye still needs clipping */
+        return 0;
+    poly_found(vertex, xy, n, side);
+    /* A common scale cancels in perspective interpolation. Preserve the
+     * walk's rounding in that case. Only repair affine or mixed-scale
+     * pieces. Four is halfway between 1 and 16 on a ratio scale. */
+    {
+      uint32_t ref;
+      int scaled = 0;
+      memcpy(&ref, &vertex[0].tcx, sizeof ref);
+      if (ref & VREF_PERSP) {
+        for (j = 0; j < n; j++) {
+          const float w = dst[n == 4 && j == 3 ? 5 : j].w;
+          scaled += w > depth[j] * 4;
+        }
+        if (!scaled || scaled == n)
+          return 1;
+      }
+    }
+    for (j = 0; j < n; j++) {
+      uint32_t ref;
+      memcpy(&ref, &vertex[j].tcx, sizeof ref);
+      ref |= VREF_PERSP;
+      memcpy(&vertex[j].tcx, &ref, sizeof ref);
+    }
+    for (j = 0; j < (n == 4 ? 6 : 3); j++)
+      dst[j].w = depth[n == 4 ? k_prim[k_quad[j]] : j];
+    return 1;
+  }
   w = (const uint32_t *)xy[0] - 3 - VC_HAND_NAMES; /* the record's first x/y is its word 3 */
   id[0] = w[0] & 0x3FFF, id[1] = w[0] >> 14 & 0x3FFF;
   id[2] = w[0] >> 28 | (w[1] & 0x3FF) << 4, id[3] = w[1] >> 10 & 0x3FFF;

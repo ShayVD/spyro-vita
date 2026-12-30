@@ -975,6 +975,62 @@ int main(void) {
         s_pool[0][1] = keep;
       }
     }
+    { /* #402: whole pieces keep the walk's screen positions even when depth
+         spans more than 4:1. The repeated corners of a quad agree. */
+      static const float z[4] = {31.5f, 92.75f, 503.25f, 155.0f};
+      static const int order[4] = {0, 1, 3, 2};
+      int n;
+      for (n = 3; n <= 4; n++) {
+        uint32_t *const wp = s_pool[0] + VC_HAND_HEAD;
+        uint32_t first;
+        VcHand *s;
+        Rec o;
+        psx_vcache_ot_done();
+        memset(s_pool[0], 0, 64 * 4);
+        s = psx_vc_hand_begin(s_pool[0], sizeof s_pool[0], s_pool[0], 0, 0, 0, &first);
+        CHECK(s != NULL, "whole: no set");
+        if (!s)
+          break;
+        s->r[s->nr - 1].exact = VC_HAND_DEPTH;
+        o.rec = wp + n;
+        for (i = 0; i < n; i++) {
+          o.rec[3 + 3 * i] = key[i];
+          o.xy[i] = (short *)&o.rec[3 + 3 * (n == 4 ? order[i] : i)];
+        }
+        psx_vc_hand_end(s, o.rec + 2 + 3 * n, 0);
+        walk(&o, n, b); /* zero depths fall back to the ordinary walk */
+        memcpy(wp, z, n * sizeof(float));
+        walk(&o, n, a);
+        for (i = 0; i < n; i++) {
+          CHECK(a[i].w == z[i] && a[i].ref == (b[i].ref | VREF_PERSP), "whole: corner %d depth %g", i, a[i].w);
+          CHECK(a[i].x == b[i].x && a[i].y == b[i].y, "whole: corner %d moved", i);
+        }
+        if (n == 4)
+          CHECK(g_vcache_side[3].w == z[1] && g_vcache_side[4].w == z[2], "whole: repeated corners");
+        wp[n - 1] = 0;
+        walk(&o, n, a);
+        for (i = 0; i < n; i++)
+          CHECK(a[i].w == b[i].w && a[i].ref == b[i].ref, "whole: partial depth override");
+        if (n == 3) {
+          const NgteProj pr = proj();
+          float actual[3];
+          for (i = 0; i < 3; i++)
+            o.rec[3 + 3 * i] = rtp(&pr, v[i ? i + 1 : 0], 1).sxy;
+          walk(&o, n, b);
+          CHECK(b[0].ref & VREF_PERSP, "whole: expected perspective in the control");
+          for (i = 0; i < 3; i++)
+            actual[i] = (float)b[i].w / 16;
+          memcpy(wp, actual, sizeof actual);
+          walk(&o, n, a);
+          CHECK(same(a, b, n), "whole: common scale changed the walk");
+          actual[1] *= 16;
+          memcpy(wp, actual, sizeof actual);
+          walk(&o, n, a);
+          for (i = 0; i < 3; i++)
+            CHECK(a[i].w == actual[i], "whole: mixed-scale corner %d depth %g", i, a[i].w);
+        }
+      }
+    }
     psx_vcache_ot_done();
     memset(s_pool[0], 0, 64 * 4);
     { /* Spyro's draw where the ground's was */
