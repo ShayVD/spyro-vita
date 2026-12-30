@@ -79,6 +79,9 @@ LABELS, LABELS_BYTES = 0x8006BBE0, 61016
 PRIM_NEXT, PRIM_END, BUFFERS = 0x800757B0, 0x80075780, 0x800785D8
 SCREEN_DRAWS = 0x800758B8  # how often the pause was drawn
 LISTS = [(0x8006FCF4 + a, 0x8006FCF4 + a + 0x200) for a in (0x1C00, 0x1E00, 0x2000)]
+# moby_hand.c TBL_FACE_SAVE through the end of g_SonyImage (tools/layout/psx.map)
+FACE_START = 0x8006FCF4 + 0x2A00 - LABELS
+FACE_END = 0x8006FCF4 + 0x31A0 - LABELS
 # where the PAL and the Japanese disc's saves are under --save (region.c save_dir)
 SAVE_DIRS = {"SCES-01438": "pal", "SCPS-10083": "jp"}
 # the settings the host's --schedule changes during a run (schedule.c k_set)
@@ -156,6 +159,25 @@ def explain(a, b, ra, rb):
         if a0 <= a < a1 and b0 <= b < b1:
             return k
     return None
+
+
+def same_saved_face(pos, a, b, ca, cb, ra, rb):
+    """Recognize a packed moby face address in LABL (#349). RestoreFaces
+    decodes the top 24 bits, then copies the low byte's count of words.
+    Lit colours reuse the start of this table, so validate each surviving
+    record against the restored model in both blocks independently."""
+    n = a & 0xFF
+    end = pos + 4 + 4 * n
+    if not (FACE_START <= pos and end <= FACE_END and 1 <= n <= 127 and n == (b & 0xFF)):
+        return False
+    if len(ca["LABL"]) != LABELS_BYTES or len(cb["LABL"]) != LABELS_BYTES:
+        return False
+    offset = ((a >> 8) - ra["block"][0]) & 0xFFFFFF
+    if offset % 4 or offset != (((b >> 8) - rb["block"][0]) & 0xFFFFFF):
+        return False
+    saved = ca["LABL"][pos + 4:end]
+    return (saved == cb["LABL"][pos + 4:end]
+            and all(c.get("BLCK", b"")[offset:offset + 4 * n] == saved for c in (ca, cb)))
 
 
 def vram_part(x, y):
@@ -269,6 +291,8 @@ def compare(path_a, path_b, out=sys.stdout, show=12, leftovers=""):
             if a == b:
                 continue
             k = explain(a, b, ra, rb) if tag not in NO_ADDRESSES else None
+            if not k and tag == "LABL" and same_saved_face(i * 4, a, b, ca, cb, ra, rb):
+                k = "moby face-save (same block offset and restored words)"
             if k:
                 kinds[k] += 1
             else:
@@ -550,6 +574,36 @@ def places_self_test():
     return fails
 
 
+def face_self_test():
+    """A surviving face record and similar-looking words that must still differ."""
+    def record(base, pos, count, offset, data):
+        lab = bytearray(LABELS_BYTES)
+        header = (((base + offset) & 0xFFFFFF) << 8) | count
+        struct.pack_into("<3I", lab, pos, header, 1, 0x270)
+        return header, {"LABL": lab, "BLCK": data}, {"block": (base, base + len(data))}
+
+    block = struct.pack("<6I", 0, 1, 0x270, 1, 0x270, 0)
+    fails = 0
+    for what, pos, count, offset, other, data, want in (
+            ("relocated", FACE_START, 2, 4, 4, block, True),
+            ("last complete record", FACE_END - 12, 2, 4, 4, block, True),
+            ("before table", FACE_START - 4, 2, 4, 4, block, False),
+            ("past table", FACE_END - 8, 2, 4, 4, block, False),
+            ("other offset with same words", FACE_START, 2, 4, 12, block, False),
+            ("unaligned", FACE_START, 2, 5, 5, block, False),
+            ("short block", FACE_START, 2, 4, 4, block[:8], False),
+            ("other model data", FACE_START, 2, 4, 4, bytes(len(block)), False),
+            ("zero count", FACE_START, 0, 4, 4, block, False),
+            ("past block", FACE_START, 2, 20, 20, block, False),
+            ("different count", FACE_START, 1, 4, 4, block, False)):
+        a, ca, ra = record(0x88005000, pos, 2 if count else 0, offset, block)
+        b, cb, rb = record(0x3FBED000, pos, count, other, data)
+        got = same_saved_face(pos, a, b, ca, cb, ra, rb)
+        print(f"self-test: moby face {what}: {'ok' if got == want else 'WRONG'}")
+        fails += got != want
+    return fails
+
+
 def self_test():
     """compare() on made-up states of two builds (ctest bugrep_compare)."""
     import io
@@ -577,7 +631,7 @@ def self_test():
         ("a pointer to another place", lambda b, l, f: [b + 0x24] + words(b, l, f)[1:], [1, 2, 3, 4], 1),
         ("a chunk without addresses differs", lambda b, l, f: words(b, l, f), [1, 2, 3, 5], 1),
     ]
-    fails = session_self_test() + judge_self_test() + places_self_test()
+    fails = session_self_test() + judge_self_test() + places_self_test() + face_self_test()
     with tempfile.TemporaryDirectory() as d:
         a = os.path.join(d, "a.bin")
         open(a, "wb").write(state(*vita, words, [1, 2, 3, 4]))
