@@ -241,6 +241,64 @@ static void test_cd_read(const char *dir) {
   CHECK(CdReadCallback(NULL) == NULL);
 }
 
+/* Keep the worker's file timings independent of the test thread's waits. */
+static _Thread_local unsigned clock_step = 1;
+static unsigned long long test_clock(void) {
+  static _Thread_local unsigned long long now;
+  return now += clock_step;
+}
+
+/* D159 and #417. An async image or file read can complete at a vblank
+ * even with latency 0. Account for the game thread's completion only. */
+static void test_async_read(const char *dir) {
+  static unsigned char buf[3 * 2048], ref[3 * 2048];
+  PsxCdIo before, after;
+  PsxCdWait w;
+  CdlFILE wad = {0};
+  int base;
+  CHECK(CdInit() == 1);
+  CHECK(CdSearchFile(&wad, "\\WAD.WAD;1"));
+  base = CdPosToInt(&wad.pos);
+  CdReadCallback(read_done);
+  cb_count = 0;
+  psx_cd_set_read_latency(0);
+  psx_cd_set_read_async(1);
+  psx_cd_wait_take(&w);
+  psx_cd_io(&before);
+  start_read(base, 1, buf);
+  CHECK(cb_count == 0 && is_reading);
+  psx_cd_wait_take(&w);
+  CHECK(!w.loads && !w.wait_us);
+  for (int i = 0; i < 2000 && !psx_cdn_read_done(); i++)
+    usleep(1000);
+  clock_step = 2000;
+  psx_cd_vblank();
+  CHECK(cb_count == 1 && cb_intr == CdlComplete && !is_reading);
+  CHECK(CdReadSync(0, NULL) == 0);
+  CHECK(read_file(dir, "WAD.WAD", 0, ref, 2048) == 2048);
+  CHECK(memcmp(buf, ref, 2048) == 0);
+
+  clock_step = 48000;
+  start_read(base + 1000, 3, buf);
+  CHECK(cb_count == 1 && is_reading);
+  CHECK(CdReadSync(0, NULL) == 0);
+  CHECK(cb_count == 2 && cb_intr == CdlComplete && !is_reading);
+  CHECK(read_file(dir, "WAD.WAD", 1000L * 2048, ref, sizeof ref) == sizeof ref);
+  CHECK(memcmp(buf, ref, sizeof ref) == 0);
+
+  psx_cd_wait_take(&w);
+  CHECK(w.loads == 2 && w.wait_us == 50000 && w.longest_us == 48000);
+  CHECK(w.lba == base + 1000 && w.sectors == 3);
+  psx_cd_wait_take(&w);
+  CHECK(!w.loads && !w.wait_us && !w.longest_us && !w.lba && !w.sectors);
+  psx_cd_io(&after);
+  CHECK(after.loads - before.loads == 2 && after.wait_us - before.wait_us == 50000);
+  clock_step = 1;
+  psx_cd_set_read_async(0);
+  psx_cd_set_read_latency(1);
+  CdInit();
+}
+
 static void test_cd_xa(const char *dir) {
   const int start = 60000; /* PETEXA0.STR */
   u_char mode = CdlModeSF | CdlModeRT | CdlModeSpeed;
@@ -580,6 +638,16 @@ int main(int argc, char **argv) {
   char path[512];
   FILE *f;
 
+  psx_cd_set_clock(test_clock);
+  if (argc == 4 && !strcmp(argv[1], "--async-pal")) {
+    snprintf(path, sizeof path, "%s/WAD.WAD", argv[2]);
+    if (access(path, R_OK) || access(argv[3], R_OK))
+      return 77;
+    if (psx_cd_open(argv[3]) || g_Region != PSX_REGION_PAL || psx_cdn_start())
+      return 1;
+    test_async_read(argv[2]);
+    return failures ? 1 : 0;
+  }
   test_spu_transfer();
   test_spu_voices();
   test_cd_pos();
@@ -600,6 +668,7 @@ int main(int argc, char **argv) {
   test_cd_xa(dir);
   test_known_hashes("files");
   test_native("files");
+  test_async_read(dir);
   test_cd_read(dir); /* with the native reads on */
   test_cd_xa(dir);
   g_psx_cd_native = 0;
@@ -617,6 +686,7 @@ int main(int argc, char **argv) {
       test_cd_xa(dir);
       test_known_hashes("image");
       test_native("image");
+      test_async_read(dir);
       test_cd_read(dir);
       test_cd_xa(dir);
       g_psx_cd_native = 0;

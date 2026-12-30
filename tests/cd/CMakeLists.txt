@@ -8,3 +8,7 @@ target_link_options(test_cd PRIVATE -m32 -no-pie)
 add_test(NAME cd COMMAND test_cd "${CMAKE_SOURCE_DIR}/disc/files" "${CMAKE_SOURCE_DIR}/disc/image"
   "${CMAKE_CURRENT_BINARY_DIR}/disc-verified.txt")
 set_tests_properties(cd PROPERTIES SKIP_RETURN_CODE 77)
+# #417 was seen with SCES-01438 in BIN/CUE format. Its WAD starts at a different LBA.
+add_test(NAME cd_async_pal COMMAND test_cd --async-pal "${CMAKE_SOURCE_DIR}/disc/files-pal"
+  "${CMAKE_SOURCE_DIR}/disc/image-pal")
+set_tests_properties(cd_async_pal PROPERTIES SKIP_RETURN_CODE 77)
