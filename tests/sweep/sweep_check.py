@@ -21,12 +21,17 @@ quick).
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 
 OWNER = ["--tick60", "--interp", "--widescreen", "--draw-distance", "4", "--native-draw",
          "--vcache", "--free-camera", "--cam-invert-x", "--cam-invert-y", "--cam-speed", "150",
          "--no-cam-recentre"]
+# and the Vita's defaults since #404: the near ground from the GPU's own buffers
+# and the models' corners handed over (terrain_gpu=1, handover=4). One that is
+# set already stays: SPYRO_TERRAIN_GPU=0 VC_HANDOVER=0 is the row as it was
+OWNER_ENV = {"SPYRO_TERRAIN_GPU": "1", "VC_HANDOVER": "4"}
 ROWS = {
     "us_1x": ("disc/files", "tools/oracle/pads/newgame_host.txt", []),
     "us_owner": ("disc/files", "tools/oracle/pads/newgame_host.txt", OWNER),
@@ -37,7 +42,7 @@ ROWS = {
 }
 
 
-def report(path, row, rc):
+def report(path, row, rc, env=None):
     text = open(path, errors="replace").read()
     fails = []
     if rc is not None and rc != 0:
@@ -75,6 +80,15 @@ def report(path, row, rc):
         fails.append("load rule broken in: " + "; ".join(f"step {s} ({n} draws)" for s, n in far_in.items()))
     elif "--draw-distance" in " ".join(ROWS.get(row, ("", "", []))[2]) and loading == 0:
         fails.append("no draws while a level loaded (the lod lines changed?)")
+    if env:  # each setting did what its name says (#404)
+        terrain = re.findall(r"terrain1: .*?a list: HP (\d+) LP (\d+) sectors", text)
+        handed = re.findall(r"vcache handover: (\d+) draws handed over", text)
+        print(f"sweep {row}: terrain_gpu={env['SPYRO_TERRAIN_GPU']}, handover={env['VC_HANDOVER']}: "
+              f"{len(terrain)} reports of the GPU's terrain, {sum(map(int, handed))} draws handed over")
+        if env["SPYRO_TERRAIN_GPU"] == "1" and not terrain:
+            fails.append("the GPU's terrain was never on")
+        if env["VC_HANDOVER"] != "0" and not sum(map(int, handed)):
+            fails.append("no draw was handed over")
     for f in fails:
         print(f"sweep {row}: {f}")
     print(f"sweep {row}: {'FAILED' if fails else 'passed'}")
@@ -90,22 +104,29 @@ def main():
         print("sweep: skipped (set SPYRO_SWEEP=1 to run it; tests/sweep/CMakeLists.txt)")
         return 77
     disc, pad, flags = ROWS[row]
+    # an empty save folder: a run before this one left its cards there, in
+    # folders of their own (#369)
+    shutil.rmtree(f"{out}/save", ignore_errors=True)
     os.makedirs(f"{out}/save", exist_ok=True)
-    for f in os.listdir(f"{out}/save"):
-        os.remove(f"{out}/save/{f}")
+    left = os.listdir(f"{out}/save")
+    if left:
+        print(f"sweep {row}: can't clear {out}/save: {', '.join(left)}")
+        return 1
     if not os.access(spyro, os.X_OK):  # D136's lost execute bit (tools/tc)
         os.chmod(spyro, 0o755)
     # a blank card of its own (the pad is written for a new game), the
     # pictures in OUT; --frames only as a backstop: the sweep exits by itself
     cmd = [spyro, "--disc", disc, "--frames", "200000", "--pad", pad, "--sweep",
            "--save", f"{out}/save", "--shot-dir", out, "--lod-stats", "60"] + flags + extra
+    owner = OWNER_ENV if "--native-draw" in flags else {}
+    env = {**owner, **os.environ}
     with open(f"{out}/cmd.txt", "w") as f:
-        f.write(" ".join(cmd) + "\n")
+        f.write(" ".join([f"{k}={env[k]}" for k in owner] + cmd) + "\n")
     with open(f"{out}/out.txt", "w") as f:
-        rc = subprocess.call(cmd, cwd=repo, stdout=f, stderr=subprocess.STDOUT)
+        rc = subprocess.call(cmd, cwd=repo, stdout=f, stderr=subprocess.STDOUT, env=env)
     if rc < 0:
         print(f"sweep {row}: spyro killed by signal {-rc}")
-    return report(f"{out}/out.txt", row, rc)
+    return report(f"{out}/out.txt", row, rc, {k: env[k] for k in owner})
 
 
 if __name__ == "__main__":

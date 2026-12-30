@@ -44,14 +44,31 @@
 #define RENDER_READABLE 1 /* render_hand.h: no GTE data registers, scratchpad or spill area (D124) */
 #include "render_hand.h"
 #include "native_draw.h"
+#include "lod.h" /* port_lod_terrain_begin, _end (#360) */
+#include "present.h" /* port_present_hidden (#404) */
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
+#include "terrain_fill.h"
+#include "../platform/common/psx_arena.h" /* PSX_MEM_SIZE */
+#include "../platform/common/psx_terrain.h"
+#include "../platform/common/psx_vcache.h"
+
+/* #400: the last list's pieces hand their corners to the walk (SplitLast) */
+#if RENDER_PRES
+#define psx_vc_hand_begin pres_vc_hand_begin
+#define psx_vc_hand_end pres_vc_hand_end
+#define g_vc_near_split g_pres_vc_near_split
+#endif
 
 extern char g_Camera[];
 extern char g_Environment[];
 extern char g_EnvironmentAnimations[];
 extern char g_SkipLowPolyWorld[];
 extern char g_WorldOT[];
+extern int g_GameTick, g_LevelId, g_LoadStage, g_Gamestate;
+extern int g_terrain_gpu; /* gpu_walk.c */
+extern int g_nd_ab;
 extern char D_8006FCF4[]; /* the sector and polygon lists, polygon flags */
+extern char D_80075780[]; /* the primitive buffer's end */
 extern char D_800757B0[]; /* the primitive buffer's next free byte */
 extern char D_800771C8[]; /* a byte per sector, 0xFF when it was visible */
 /* Subdivision tables (asm/data/math.data.s). The words holding scratchpad
@@ -376,14 +393,97 @@ static void CullFlush(CullMvmva *m) {
 extern u32 g_pres_sec_anims[];
 void pres_sectors_reset(void);
 u32 pres_sector_copy(u32 sec);
+u32 pres_sector_room(u32 sec);
+void pres_draw_pool(const uint32_t **w, uint32_t *cap); /* pres_draw.h */
 #define SEC_ANIMS_OF(sec, seen) g_pres_sec_anims[(seen) - ADDR(D_800771C8)]
 #else
 #define SEC_ANIMS_OF(sec, seen) AT32((sec) + SEC_ANIMS)
 #endif
 
-static void SectorLists(s32 group, const CamPos *cam) {
+/* Longer draw distance (lod.c): some land has only a low-poly model, and its
+ * faces keep the original's distance (the fill rule, #354, terrain_fill.h).
+ * fill is NULL at 1x and nothing here changes. low_sector is beside the
+ * low-poly list: its sectors' numbers, and LOW_ONLY_FILL where the sector is
+ * there for those faces alone. */
+#define LOW_ONLY_FILL 0x100u
+enum { LOW_SECTORS = TF_SECTORS + 1 };
+
+/* terrain_gpu=1 (#357, docs/terrain-gpu.md section 4): the GPU draws a sector's
+ * opaque faces from the level's buffers (terrain_mesh.c), and the ones near
+ * the camera cut up as here (#359). gpu is this draw's packet, or NULL: everything here
+ * then goes as it always did. SectorLists decides which sectors may go, in
+ * low_sector and in high_sector, beside the high-poly list; the two passes
+ * put each in the packet where they would have drawn it, and leave out just
+ * those faces. A sector stays the CPU's when its faces aren't those the
+ * buffers were built from, or when the packet has no room for its near ones. One the game animates goes with
+ * its vertices and colours as this frame has them (#358). The in-between
+ * frame claims its own the same way, on the presenter's thread. */
+#define LOW_GPU 0x200u
+/* where the corners of the terrain the CPU still draws come from
+ * (psx_vcache.h) */
+#if RENDER_PRES
+#define NOTES(gpu) ((gpu) ? g_pres_vc_note : NULL)
+#define GPU_STAT(field) ((void)g_pres_terrain_stats.field++)
+#define GPU_ON(gpu) ((gpu) != NULL)
+#define terrain_claim pres_terrain_claim
+#define terrain_sector_moved pres_terrain_sector_moved
+#define terrain_frame_end pres_terrain_frame_end
+#define psx_vc_notes_begin pres_vc_notes_begin
+#define psx_vc_notes_end pres_vc_notes_end
+#else
+#define NOTES(gpu) ((gpu) ? g_vc_note : NULL)
+#define GPU_STAT(field) ((void)g_terrain_stats.field++)
+#define GPU_ON(gpu) (g_terrain_gpu == 1) /* (a draw without a packet moves the level's sectors too) */
+#endif
+#define HIGH_GPU 0x200u
+#define HIGH_SKIP 0x400u /* nobody looks at its faces' flags */
+enum { HIGH_SECTORS = 0x200 / 4 };
+
+/* The block of memory sec lies in: the arena, or the presenter's copies of
+ * the sectors it animates. */
+static TerrainLevel GpuLevel(u32 sec) {
   const u32 env = ADDR(g_Environment);
+  TerrainLevel lv;
+  lv.mem = (const u8 *)g_psx_arena_base;
+  lv.addr = ADDR(lv.mem);
+  lv.size = PSX_MEM_SIZE;
+#if RENDER_PRES
+  if (pres_sector_room(sec)) {
+    lv.mem = HPTR(const u8, sec);
+    lv.addr = sec;
+    lv.size = pres_sector_room(sec);
+  }
+#else
+  (void)sec;
+#endif
+  lv.sectors = AT32(env + 0x0);
+  lv.count = AT32(env + 0x4);
+  lv.tiles = AT32(env + 0x20); /* m_TextureCount */
+  lv.hq = AT32(env + 0x1C);    /* m_HQTexturePointer */
+  return lv;
+}
+
+/* After the sector's animations, so that its data is this frame's:
+ * may the GPU draw its low-poly faces, and its high-poly ones? low, high: its
+ * places in the two lists, or -1. */
+static void GpuSector(TerrainPacket *gpu, u32 num, u32 depth, u32 data, u16 *low, u16 *high) {
+  const TerrainLevel lv = GpuLevel(data);
+  uint32_t reach;
+  if (low && terrain_claim(gpu, &lv, data, num, 1, (s32)depth, &reach) == TERRAIN_CLAIMED)
+    *low |= LOW_GPU;
+  /* the flags (whole, 2x2, 4x4) are for the edges of the faces cut up on the
+   * CPU beside it: in a level with semi-transparent ones they have to be the
+   * game's. Elsewhere only a sector the packet has no room for reads them,
+   * and "whole" then closes every edge. */
+  if (high && terrain_claim(gpu, &lv, data, num, 0, (s32)depth, &reach) == TERRAIN_CLAIMED)
+    *high |= HIGH_GPU | ((s32)(depth - reach) >= TERRAIN_NEAR_DEPTH || !gpu->mesh->n.hp_semi ? HIGH_SKIP : 0);
+}
+
+static void SectorLists(s32 group, const CamPos *cam, u16 *low_sector, u16 *high_sector, TerrainPacket *gpu) {
+  const u32 env = ADDR(g_Environment);
+  const TerrainFill *const fill = port_terrain_fill();
   const u32 lod = PORT_LOD_ENV(AT32(env + 0x24)) >> 4; /* m_LodDistance */
+  const u32 lod1 = AT32(env + 0x24) >> 4;              /* the original's */
   const u32 sectors = AT32(env + 0x0);                    /* m_SectorPointer */
   u32 low = LIST_LOW, high = LIST_HIGH;
   u32 i = 0, n4 = AT32(env + 0x4) << 2; /* m_SectorCount */
@@ -402,6 +502,8 @@ static void SectorLists(s32 group, const CamPos *cam) {
 
   for (;;) {
     u32 raw, sec, w0, w1, kind, r, ra, rb, rc, rd, depth, sx, sy, v, anims, entry, seen, mask;
+    u16 *gpu_low = NULL, *gpu_high = NULL;
+    u32 data; /* where its data is, for the GPU's */
 #if RENDER_PRES
     const u32 low_at = low, high_at = high; /* the list slots this sector may take */
 #endif
@@ -419,6 +521,7 @@ static void SectorLists(s32 group, const CamPos *cam) {
       i += 4;
     }
     sec = MIPS_KUSEG(raw);
+    data = raw;
     w0 = AT32(sec + SEC_SPHERE);
     w1 = AT32(sec + SEC_SPHERE_Z);
     entry = raw | 1; /* "clip against the screen" */
@@ -468,7 +571,22 @@ static void SectorLists(s32 group, const CamPos *cam) {
     if (!(kind & SEC_NO_LOW)) {
       /* the asm stores the entry before it tests the distance */
       AT32(low) = entry;
-      if ((kind & SEC_ALWAYS_LOW) || (s32)(lod - (depth + r + 0x100)) < 0) {
+      int far = (kind & SEC_ALWAYS_LOW) || (s32)(lod - (depth + r + 0x100)) < 0;
+      if (fill) {
+        const u32 num = seen - ADDR(D_800771C8), at = (low - LIST_LOW) >> 2;
+        if (at < LOW_SECTORS)
+          low_sector[at] = (u16)(num | (far ? 0 : LOW_ONLY_FILL));
+        far = far || (tf_sector(fill, num) && (s32)(lod1 - (depth + r + 0x100)) < 0);
+      }
+      if (gpu && far) {
+        const u32 num = seen - ADDR(D_800771C8), at = (low - LIST_LOW) >> 2;
+        if (at < LOW_SECTORS) {
+          gpu_low = &low_sector[at];
+          if (!fill)
+            *gpu_low = (u16)num;
+        }
+      }
+      if (far) {
         low += 4;
         mask <<= 16;
       }
@@ -480,6 +598,13 @@ static void SectorLists(s32 group, const CamPos *cam) {
         if ((s32)(near_edge - 0x100) < 0)
           entry += 2; /* close: subdivide */
         if (!PORT_LOD_NEAR_FULL(high)) {
+          if (gpu) {
+            const u32 at = (high - LIST_HIGH) >> 2;
+            if (at < HIGH_SECTORS) {
+              gpu_high = &high_sector[at];
+              *gpu_high = (u16)(seen - ADDR(D_800771C8));
+            }
+          }
           AT32(high) = entry;
           high += 4;
         }
@@ -499,12 +624,19 @@ static void SectorLists(s32 group, const CamPos *cam) {
           AT32(copy + SEC_ANIMS) = SEC_ANIMS_OF(sec, seen);
           SectorAnimate(copy, anims);
           SEC_ANIMS_OF(sec, seen) = AT32(copy + SEC_ANIMS);
+          data = copy;
+        } else { /* the logic draw may be writing it at this moment */
+          gpu_low = gpu_high = NULL;
         }
       }
 #else
       SectorAnimate(sec, anims);
 #endif
+      if (GPU_ON(gpu))
+        terrain_sector_moved(seen - ADDR(D_800771C8), anims);
     }
+    if (gpu_low || gpu_high)
+      GpuSector(gpu, seen - ADDR(D_800771C8), depth, data, gpu_low, gpu_high);
   }
   CullFlush(&mv);
   PORT_LOD_ENV_LISTS(high);
@@ -523,6 +655,18 @@ static inline u32 LowVXY(u32 w, u32 ox, u32 oy) {
   return ox - ((w >> 10) & 0x7FF) + ((oy - (w & 0x3FF)) << 16);
 }
 
+/* A face the CPU draws whole beside the GPU's (NOTES): its corners in its
+ * record's order */
+static void NoteLow(VcNotes *note, const u32 *r, u32 sec, u32 w0, int n, u32 ox, u32 oy, u32 oz) {
+  struct VcNote *const f = psx_vc_note_face(note, r + 3);
+  int k;
+  for (k = 0; f && k < n; k++) {
+    const u32 w = AT32(sec + SEC_DATA + ((w0 >> (24 - 6 * k)) & 0xFC));
+    f->vxy[k] = LowVXY(w, ox, oy);
+    f->vz[k] = (s16)LowVZ(w, oz);
+  }
+}
+
 /* The 3-word primitive that sets a semi-transparent polygon's blend mode
  * (the tpage bits from the polygon's colour word), before the polygon. */
 static inline u32 EmitBlendMode(u32 fp, u32 slot, u32 w1) {
@@ -534,27 +678,84 @@ static inline u32 EmitBlendMode(u32 fp, u32 slot, u32 w1) {
   return fp + 0xC;
 }
 
+/* A sector listed for its marked faces alone (#368): those faces' numbers,
+ * and the vertices they name (used, a bit each), so that nothing else in it
+ * is transformed or looked at. Not the GPU's (claimed: its opaque ones).
+ * Returns how many. */
+static u32 MarkedFaces(const u32 mark[8], u32 face0, int claimed, u8 pick[255], u32 used[2]) {
+  u32 n = 0, k, m;
+  used[0] = used[1] = 0;
+  for (k = 0; k < 8; k++)
+    for (m = mark[k]; m; m &= m - 1) {
+      const u32 f = k * 32 + (u32)__builtin_ctz(m), w0 = AT32(face0 + f * 8);
+      int c;
+      if (claimed && !(AT32(face0 + f * 8 + 4) & 4))
+        continue;
+      for (c = 8 + 6 * TF_MUTANT(TF_MUT_VERTEX); c <= 26; c += 6)
+        used[w0 >> (c + 5) & 1] |= 1u << (w0 >> c & 31);
+      pick[n++] = (u8)f;
+    }
+  if (TF_MUTANT(TF_MUT_ALL))
+    used[0] = used[1] = ~0u;
+  return n;
+}
+
+/* Vertex w into the scratchpad at scr: SXY, or clipping SXY << 5 | flags, and
+ * SZ. Returns the flags, or ~0 without. */
+static inline u32 LowVertex(const NgteProj *P, u32 w, u32 ox, u32 oy, u32 oz, u32 clip, u32 scr) {
+  const NgteRtp t = ngte_rtps_w(P, LowVXY(w, ox, oy), LowVZ(w, oz));
+  const u32 f = clip ? ClipLowFlags(t.sxy, 4) : t.sxy;
+  AT32(scr + 4) = t.sz3;
+  AT32(scr) = f;
+  return f;
+}
+
 /* Low-poly polygon (8 bytes): word 0 the four vertices (6 bits each, x8 in
  * the scratchpad), double-sided (0x80) and a depth bias (0x1F); word 1 the
  * four colours (6 bits each, x4), an OT bias (0xF8), semi-transparent (4)
  * and its blend mode (3). Quads are POLY_G4, triangles POLY_G3. */
-static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
+static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam, const u16 *low_sector, TerrainPacket *gpu) {
   const u32 env = ADDR(g_Environment);
   const u32 cull = AT32(env + 0x28) >> 7; /* m_CullingDistance */
   const u32 lod = (PORT_LOD_ENV(AT32(env + 0x24)) >> 7) - 0x20;
+  const u32 lod1 = (AT32(env + 0x24) >> 7) - 0x20; /* the original's */
+  const TerrainFill *const fill = port_terrain_fill();
+  VcNotes *const note = NOTES(gpu);
   u32 list = LIST_LOW;
   const NgteProj P = s_proj;
   NgteSync sync;
   ngte_sync_init(&sync);
+  TF_ADD(draws, 1);
 
   for (;;) {
-    u32 entry, clip, sec, w, oz, ox, oy, counts, vp, vend, next, scr, all, cols, poly, pend;
+    u32 entry, clip, sec, w, oz, ox, oy, counts, nv, all, cols, face0, faces, k;
+    u32 num = 0; /* the sector's number, when it has faces that stay (#354) */
+    u32 mark[8], used[2]; /* and its marks; only: the vertices they name, */
+    u8 pick[255];         /* and their faces */
+    int filled = 0, only = 0, claimed = 0; /* claimed: its opaque faces are the GPU's */
+    const u32 at = (list - LIST_LOW) >> 2;
     entry = AT32(list);
     list += 4;
     if (PORT_LOD_ENV_FULL(fp, 0))
       entry = 0;
     if (!entry)
       break;
+    if (fill && at < LOW_SECTORS) {
+      num = low_sector[at];
+      only = (num & LOW_ONLY_FILL) != 0;
+      num &= 0xFF;
+      filled = tf_sector(fill, num);
+    }
+    if (gpu && at < LOW_SECTORS && (low_sector[at] & LOW_GPU) && gpu->nlp < TERRAIN_SECTORS) {
+      const u32 s = low_sector[at] & 0xFF;
+      gpu->lp_only[gpu->nlp] = only != 0;
+      gpu->lp[gpu->nlp++] = (u8)s;
+      if (!gpu->mesh->m.sec[s].lp_semi.count) {
+        GPU_STAT(whole);
+        continue;
+      }
+      claimed = 1;
+    }
     clip = entry & 1;
     sec = MIPS_KUSEG(entry ^ clip);
     w = AT32(sec + SEC_ORIGIN);
@@ -563,49 +764,48 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
     oy = (u32)cam->z - AT16(sec + SEC_ORIGIN_Z + 2);
     counts = AT32(sec + SEC_LOW);
 
-    /* Transform the vertices into the scratchpad, 8 bytes each: SXY (or,
-     * clipping, SXY << 5 | flags) and SZ. The asm loads two vertices ahead,
-     * so V0 ends up holding the word after the last (the first colour). */
-    vp = sec + SEC_DATA;
-    scr = SCRATCH_BASE;
-    all = ~0u;
-    {
-      /* vertex k is the word at SEC_DATA + 4k; counts & 0xFF of them, and
-       * V0 is left holding the next word */
-      const u32 nv = counts & 0xFF, v0 = sec + SEC_DATA;
-      u32 k;
-      ngte_rtps_run(&sync, nv);
-      for (k = 0; k < nv; k++) {
-        const u32 wk = AT32(v0 + k * 4), vz = LowVZ(wk, oz), vxy = LowVXY(wk, ox, oy);
-        const NgteRtp t = ngte_rtps_w(&P, vxy, vz);
-        if (k + 4 >= nv)
-          ngte_rtps_rec(&sync, vxy, vz, NGTE_RD_SZ3);
-        AT32(scr + 4) = t.sz3;
-        if (!clip) {
-          AT32(scr) = t.sxy;
-        } else {
-          const u32 f = ClipLowFlags(t.sxy, 4);
-          all &= f;
-          AT32(scr) = f;
-        }
-        scr += 8;
-      }
-      w = AT32(v0 + nv * 4);
-      ngte_v0(&sync, LowVXY(w, ox, oy), LowVZ(w, oz));
-      vend = v0 + nv * 4 + 8;
-      if (clip && (all & 0xF))
-        continue;
-    }
+    nv = counts & 0xFF;
+    faces = counts >> 16 & 0xFF;
+    cols = sec + SEC_DATA + nv * 4;
+    face0 = cols + ((counts >> 6) & 0x3FC);
+    if (filled)
+      tf_row(fill, num, faces, mark);
 
-    cols = vend - 8;
-    poly = cols + ((counts >> 6) & 0x3FC);
-    pend = poly + ((counts >> 13) & 0x7F8);
-    for (; poly != pend; poly += 8) {
+    /* Transform the vertices into the scratchpad, 8 bytes each: SXY (or,
+     * clipping, SXY << 5 | flags) and SZ. Vertex k is the word at
+     * SEC_DATA + 4k. */
+    all = ~0u;
+    TF_ADD(sectors, 1), TF_ADD(only_sectors, only);
+    if (only) {
+      faces = MarkedFaces(mark, face0, claimed, pick, used);
+      TF_ADD(faces, faces), TF_ADD(only_faces, faces);
+      for (k = 0; k < 2; k++)
+        for (w = used[k]; w; w &= w - 1) {
+          const u32 v = k * 32 + (u32)__builtin_ctz(w);
+          all &= LowVertex(&P, AT32(sec + SEC_DATA + v * 4), ox, oy, oz, clip, SCRATCH_BASE + v * 8);
+          TF_ADD(verts, 1), TF_ADD(only_verts, 1);
+        }
+    } else {
+      for (k = 0; k < nv; k++)
+        all &= LowVertex(&P, AT32(sec + SEC_DATA + k * 4), ox, oy, oz, clip, SCRATCH_BASE + k * 8);
+      TF_ADD(verts, nv);
+    }
+    if (clip && (all & 0xF))
+      continue;
+
+    for (k = 0; k < faces; k++) {
+      const u32 poly = face0 + (only ? pick[k] : k) * 8;
       const u32 w0 = AT32(poly), w1 = AT32(poly + 4);
       const u32 p0 = SC((w0 >> 23) & 0x1F8), p1 = SC((w0 >> 17) & 0x1F8);
       const u32 i2 = (w0 >> 11) & 0x1F8, i3 = (w0 >> 5) & 0x1F8;
       const u32 two_sided = w0 & 0x80, bias8 = (w0 & 0x1F) << 3;
       u32 xy0, xy1, xy2, z0, z1, z2, depth, fade, c0, slot, code;
+      u32 near = lod;
+      TF_ADD(faces, !only);
+      if (claimed && !(w1 & 4))
+        continue;
+      if (only ? !TF_MUTANT(TF_MUT_NEAR) : filled && (mark[k >> 5] >> (k & 31) & 1) && !TF_MUTANT(TF_MUT_BOTH))
+        near = lod1; /* nothing stands in for this face */
       xy0 = AT32(p0);
       xy1 = AT32(p1);
       xy2 = AT32(SC(i2));
@@ -640,12 +840,12 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
           if (back && a2 >= 0)
             continue;
         }
-        fade = bias8 + depth - lod;
+        fade = bias8 + depth - near;
         if ((s32)fade < 0) {
           u32 d;
           if ((s32)(fade + 0x20) <= 0)
             continue;
-          d = (lod - bias8) << 3;
+          d = (near - bias8) << 3;
           if ((s32)((z0 - d) & (z1 - d) & (z2 - d) & (z3 - d)) < 0)
             continue;
         }
@@ -655,6 +855,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
           u32 c2 = AT32(cols + ((w1 >> 12) & 0xFC));
           u32 c3 = AT32(cols + ((w1 >> 6) & 0xFC));
           slot = ot + (((depth + (w1 & 0xF8)) + 0x40) << 3);
+          TF_ADD(prims, 1), TF_ADD(only_prims, only);
           code = 0x38000000;
           if (w1 & 4) {
             code += 0x2000000;
@@ -663,6 +864,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
           {
             u32 *r = nd_open(4);
             if (r) { /* D86: the record from the values, the stores skipped */
+              if (note)
+                NoteLow(note, r, sec, w0, 4, ox, oy, oz);
               nd_mk_g4(r, c0 + code, xy0, c1, xy1, c2, xy2, c3, xy3);
               nd_put(r, slot, fp);
               fp += 0x24;
@@ -702,12 +905,12 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
         if ((s32)(depth - cull) >= 0)
           continue;
         c0 = AT32(cols + ((w1 >> 24) & 0xFC));
-        fade = bias8 + depth - lod;
+        fade = bias8 + depth - near;
         if ((s32)fade < 0) {
           u32 d;
           if ((s32)(fade + 0x20) <= 0)
             continue;
-          d = (lod - bias8) << 3;
+          d = (near - bias8) << 3;
           if ((s32)((z0 - d) & (z1 - d) & (z2 - d)) < 0)
             continue;
         }
@@ -715,6 +918,7 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
           u32 c1 = AT32(cols + ((w1 >> 18) & 0xFC));
           u32 c2 = AT32(cols + ((w1 >> 12) & 0xFC));
           slot = ot + (((depth + (w1 & 0xF8)) + 0x40) << 3);
+          TF_ADD(prims, 1), TF_ADD(only_prims, only);
           code = 0x30000000;
           if (w1 & 4) {
             code += 0x2000000;
@@ -723,6 +927,8 @@ static u32 DrawLowSectors(u32 fp, u32 ot, const CamPos *cam) {
           {
             u32 *r = nd_open(3);
             if (r) {
+              if (note)
+                NoteLow(note, r, sec, w0, 3, ox, oy, oz);
               nd_mk_g3(r, c0 + code, xy0, c1, xy1, c2, xy2);
               nd_put(r, slot, fp);
               fp += 0x1C;
@@ -757,6 +963,18 @@ static inline u32 HighVertexXY(u32 w, u32 oy, u32 oz) {
   u32 x = oy - ((w >> 8) & 0x1FFC);
   u32 y = oz - ((w << 2) & 0xFFC);
   return x + (y << 16);
+}
+/* NoteLow's for a high-poly face: a quad's record has corners 0, 1, 3, 2 */
+static void NoteHigh(VcNotes *note, const u32 *r, u32 sec, u32 counts, u32 w0, int n, u32 ox, u32 oy, u32 oz) {
+  const u32 vbase = sec + SEC_DATA + ((counts >> 22) & 0x3FC);
+  struct VcNote *const f = psx_vc_note_face(note, r + 3);
+  int k;
+  for (k = 0; f && k < n; k++) {
+    const int c = n == 4 && k > 1 ? 5 - k : k;
+    const u32 w = AT32(vbase + (w0 >> (24 - 8 * c) & 0xFF) * 4);
+    f->vxy[k] = HighVertexXY(w, oy, oz);
+    f->vz[k] = (s16)HighVertexZ(w, ox);
+  }
 }
 
 /* A vertex's colour faded from its near colour to its far one: F is 0x1000
@@ -890,12 +1108,16 @@ static inline u32 HighTriRecord(NgteSync *sp, u32 *r, u32 fp, u32 slot, u32 poly
   return fp + 0x28;
 }
 
-static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
+/* A face the GPU draws in a claimed sector: an opaque one */
+#define GPU_FACE(poly) (AT8((poly) + 8) < 0x80 || AT8((poly) + 8) == 0xFF)
+
+static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists, const u16 *high_sector, TerrainPacket *gpu) {
   const u32 env = ADDR(g_Environment);
   const u32 lod = PORT_LOD_ENV(AT32(env + 0x24));
   const u32 lqtex = AT32(env + 0x18); /* m_LQTexturePointer */
   u32 list = LIST_HIGH, l2x2 = LIST_LOW, l4x4 = LIST_4X4;
   const NgteProj P = s_proj;
+  VcNotes *const note = NOTES(gpu);
   NgteSync sync;
   ngte_sync_init(&sync);
   {
@@ -908,8 +1130,9 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
   for (;;) {
     u32 entry, mode, sraw, sec, kdelta, w, w3, ox, oy, oz, pf, counts, vp, vend, next, all, vz, vxy;
     u32 scr, sz16, near_t, far_t, poly, pend;
-    int clip_tests = 1;
+    int clip_tests = 1, claimed = 0; /* claimed: its opaque faces are the GPU's */
     u32 *r;
+    const u32 at = (list - LIST_HIGH) >> 2;
     entry = AT32(list);
     list += 4;
     if (PORT_LOD_ENV_FULL(fp, 1))
@@ -927,6 +1150,16 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
     oz = CFC2(C_BBK) - (w3 >> 14);
     pf = LISTS + (w3 & 0xFFFF); /* this sector's polygon flags */
     counts = AT32(sec + SEC_HIGH);
+    if (gpu && at < HIGH_SECTORS && (high_sector[at] & HIGH_GPU) && gpu->nhp < TERRAIN_SECTORS) {
+      const u32 s = high_sector[at] & 0xFF;
+      if ((high_sector[at] & HIGH_SKIP) && !gpu->mesh->m.sec[s].hp_semi.count) {
+        gpu->hp[gpu->nhp++] = (u8)s;
+        memset((void *)(uintptr_t)P32_DEC(pf), 1, counts >> 16 & 0xFF); /* drawn whole: their neighbours' edges look here */
+        GPU_STAT(whole);
+        continue;
+      }
+      claimed = 1;
+    }
 
     /* Transform: SXY (or flags) to the scratchpad's words, SZ to its
      * halves from 0x2A8. */
@@ -998,6 +1231,8 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
         clip_tests = 0;
       }
     }
+    if (claimed)
+      gpu->hp[gpu->nhp++] = (u8)high_sector[at];
 
     near_t = vend - 8;
     far_t = near_t + ((counts >> 6) & 0x3FC);
@@ -1055,12 +1290,19 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
             goto queue_2x2;
         }
         /* draw it */
+        if (claimed && GPU_FACE(poly)) {
+          AT8(pf) = 1;
+          GPU_STAT(faces);
+          continue;
+        }
         w1 = AT32(poly + 4);
         zavg = zsum >> 7;
         slot = ((zavg + ((w3p & 0x38) >> 1)) << 3);
         if ((r = nd_open(4)) != NULL) {
           /* native_draw (D86): the record from the values below, in the
            * primitive's vertex order (0, 1, 3, 2); its stores skipped */
+          if (note)
+            NoteHigh(note, r, sec, counts, w0, 4, ox, oy, oz);
           fp = HighQuadRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                               far_t, xy0, xy1, xy2, xy3, z0, z1, z2, z3);
           continue;
@@ -1161,10 +1403,17 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
         if (!(w3p & 0x40))
           goto queue_2x2;
       }
+      if (claimed && GPU_FACE(poly)) {
+        AT8(pf) = 1;
+        GPU_STAT(faces);
+        continue;
+      }
       w1 = AT32(poly + 4);
       zavg = zsum >> 7;
       slot = ((zavg + ((w3p & 0x38) >> 1)) << 3);
       if ((r = nd_open(3)) != NULL) {
+        if (note)
+          NoteHigh(note, r, sec, counts, w0, 3, ox, oy, oz);
         fp = HighTriRecord(&sync, r, fp, ot + slot, poly, pf, w1, w3p, lod, zavg, lqtex, near_t,
                            far_t, xy0, xy1, xy2, z0, z1, z2);
         continue;
@@ -1238,6 +1487,11 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
       continue;
 
     queue_2x2:
+      if (claimed && GPU_FACE(poly)) {
+        AT8(pf) = 2;
+        GPU_STAT(faces);
+        continue;
+      }
       if (!(sraw & 1))
         AT32(l2x2) = MEM_SUBDIV_HDR(sraw), l2x2 += 4;
       sraw |= 1;
@@ -1246,6 +1500,11 @@ static u32 DrawHighSectors(u32 fp, u32 ot, SubdivLists *lists) {
       AT8(pf) = 2;
       continue;
     queue_4x4:
+      if (claimed && GPU_FACE(poly)) {
+        AT8(pf) = 4;
+        GPU_STAT(faces);
+        continue;
+      }
       if (!(sraw & 2))
         AT32(l4x4) = MEM_SUBDIV_HDR(sraw), l4x4 += 4;
       sraw |= 2;
@@ -1297,12 +1556,30 @@ static inline void SubdivHeader(u32 entry, SubdivSector *h) {
   h->pbase = h->cols + ((counts >> 5) & 0x7F8) - ((w3 & 0xFFFF) << 4);
 }
 
+#ifdef SPLIT_TEST /* tests/terrain/test_split_last.c: its deliberate errors, words past the end it looks at */
+extern int g_split_mutant;
+#define SPLIT_MUTANT(n) (g_split_mutant == (n))
+#define SPLIT_GUARD 8
+int split_env_full(u32 fp);
+#undef PORT_LOD_ENV_FULL
+#define PORT_LOD_ENV_FULL(fp, tex) split_env_full(fp)
+#else
+#define SPLIT_MUTANT(n) 0
+#define SPLIT_GUARD 0
+#endif
+
+/* #400: near_split=1: the bytes of the game's primitive memory that the pieces
+ * taken back use in this draw (NearPiece). The draw distance's bound leaves
+ * them out, so it cuts the lists where it does without them. */
+static u32 s_lost;
+#define SUBDIV_FULL(fp) PORT_LOD_ENV_FULL((fp) - (SPLIT_MUTANT(18) ? 0 : s_lost), 1)
+
 /* The next polygon entry of a subdivision list (after any sector header,
  * which a polygon always follows), or 0 at its end. */
 static inline u32 SubdivNext(u32 *list, u32 fp, SubdivSector *h) {
   u32 e = AT32(*list);
   *list += 4;
-  if (PORT_LOD_ENV_FULL(fp, 1))
+  if (SUBDIV_FULL(fp))
     e = 0;
   if (!e)
     return 0;
@@ -1421,6 +1698,13 @@ static inline int GridVertex(u32 p, u32 *vz, u32 *vxy) {
   return 0;
 }
 
+/* #400: near_split=1 (psx_vcache.h). A 4x4 grid's points as the GTE's matrix
+ * left them, before its divide: the camera's x, y and z in the scale of 1, 16
+ * fraction bits (GridVertex's points are 16 times theirs, and nothing is
+ * translated: the world's grids are counted from the camera). */
+static int s_near;
+static long long s_grid_at[25][3];
+
 /* Transform N grid points in place. The asm clears point N's first word
  * and loads it into V0 after the last (its y half is whatever was there). */
 static void GridTransform(u32 n, int behind_flag) {
@@ -1438,6 +1722,11 @@ static void GridTransform(u32 n, int behind_flag) {
       was = small;
       small = GridVertex(p, &vz, &vxy);
       p += 0x10;
+      if (__builtin_expect(s_near, 0) && behind_flag) {
+        long long *const at = s_grid_at[(p - GRID(2)) >> 4];
+        const int up = was && !SPLIT_MUTANT(11) ? 0 : 4;
+        at[0] = t.m1 << up, at[1] = t.m2 << up, at[2] = t.m3 << up;
+      }
       if (was)
         f >>= 4;
       if (behind_flag && (s32)f <= 0)
@@ -1875,6 +2164,103 @@ static inline void NameCorner(u32 xy, u32 anchor, u32 i, u32 p) {
   PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_SELF, xy, xy, VCD_CORNER(anchor, i), (int)p, 0);
 }
 
+/* The last list's words (its pieces) end with D_8006FCF4's space (the original's symbol map) */
+#define LISTS_SIZE 0x31A0
+#define LAST_MAX ((LISTS_SIZE - 0x2000) / 4)
+
+/* #400: a queued piece's corners in 3D, by its place in the list: the grid's
+ * points, and a split point the mean of its edge's two. Past LAST_MAX (the
+ * asm has no bound) a piece's corners are looked up. The renderer's own, as
+ * s_last_off.
+ *
+ * A piece with a corner behind the eye is split there too, however small it
+ * looks: that corner's pixel is the GTE's limit, not its place, so drawn
+ * whole it would leave a gap beside a piece that is handed over. The asm also
+ * drops pieces beside the eye that are in view (NearSeen), a gap too: those are
+ * taken back. Neither is on the asm's list, so they have their own (s_eye), not
+ * D_8006FCF4's room, which the asm's pieces need, and their records hang from
+ * their own primitive (SplitChain). A piece the asm draws has that primitive
+ * already; one taken back needs it, 0x34 or 0x28 bytes of the game's primitive
+ * memory (s_lost), EYE_MAX a draw at most and only while the buffer has room
+ * (LostRoom). Without room there, here, in the record pool or in the hand-over
+ * set each is what it is in the asm: drawn whole, or dropped. */
+enum { EYE_MAX = 32, NEAR_NONE = -1 };
+static u32 s_eye[EYE_MAX + SPLIT_GUARD], s_eyes;
+static float s_last_at[LAST_MAX + EYE_MAX][4][3];
+
+/* Room for a piece taken back: what the frame may still write after it stays
+ * free, as much as the draw distance's bound leaves (lod.c ENV_MARGIN: the rest
+ * of a sector, and the most measured after the world). The asm has no bound. */
+enum { LOST_LEAVE = 0xB000 };
+static int LostRoom(u32 fp) {
+  const u32 end = AT32(ADDR(D_80075780));
+  return SPLIT_MUTANT(17) || (end > fp && end - fp >= 0x34 + LOST_LEAVE);
+}
+
+/* The piece at fp, queued (!small) or small, eye: 0, 1 a corner has depth 0, or
+ * the packet's bytes: the asm drops it. Its place in s_last_at, or NEAR_NONE */
+static inline int NearPiece(u32 fp, int small, u32 eye) {
+  if (__builtin_expect(!s_near, 1))
+    return NEAR_NONE;
+  if (!small) {
+    const u32 n = (AT32(SC(SC_LAST_END)) - 4 - LIST_LOW) >> 2;
+    return n < LAST_MAX ? (int)n : NEAR_NONE;
+  }
+  if (!eye || (s_eyes >= EYE_MAX && !SPLIT_MUTANT(8)))
+    return NEAR_NONE;
+  if (SPLIT_MUTANT(7))
+    QueueLast(fp, 1);
+  s_eye[s_eyes] = fp | (eye > 1);
+  s_lost += eye > 1 ? eye : 0;
+  return (int)(LAST_MAX + s_eyes++);
+}
+
+/* 1 if a piece the asm drops can be in view: grid points g. The asm goes by
+ * pixels: it counts a point behind the eye as off every side of the screen,
+ * and takes the piece's winding from the GTE's limit pixels. Here both come
+ * from the points in 3D: all beyond one plane through the eye and an edge of
+ * the screen, or all behind the eye; and the sign of their volume with the
+ * eye, which for points before it is that of their pixels' winding (w3: the
+ * polygon's flags, as PieceBack's). */
+static __attribute__((noinline)) int NearSeen(const u32 *g, u32 n, u32 w3) {
+  const double h = s_proj.h, ox = s_proj.ofx / 65536.0, oy = s_proj.ofy / 65536.0;
+  double p[4][3];
+  u32 off = 31, k, c;
+  for (k = 0; k < n; k++) {
+    double x, y, z;
+    for (c = 0; c < 3; c++)
+      p[k][c] = (double)s_grid_at[g[k]][c];
+    z = p[k][2], x = p[k][0] * h + ox * z, y = p[k][1] * h + oy * z;
+    off &= SPLIT_MUTANT(15) && z <= 0 ? 31 : (u32)(x <= 0) | (u32)(x >= 512 * z) << 1 | (u32)(y <= 0) << 2 | (u32)(y >= 256 * z) << 3 |
+           (u32)(z <= 0) << 4;
+  }
+  if (off)
+    return 0;
+  if (w3 & 4)
+    return 1;
+  for (k = 0; k + 3 <= n; k++) { /* a quad's halves are (0, 1, 2) and (3, 2, 1) */
+    const double *const a = p[k ? 3 : 0], *const b = p[k ? 2 : 1], *const d = p[k ? 1 : 2];
+    const double side = SPLIT_MUTANT(16) && (a[2] <= 0) != ((b[2] <= 0) != (d[2] <= 0)) ? -1 : 1;
+    const double v = a[0] * (b[1] * d[2] - b[2] * d[1]) - a[1] * (b[0] * d[2] - b[2] * d[0]) +
+                     a[2] * (b[0] * d[1] - b[1] * d[0]);
+    if ((w3 & 2 ? v < 0 : v > 0) != (side < 0))
+      return 1;
+  }
+  return 0;
+}
+static inline void NearCorner(int at, u32 i, u32 g) {
+  u32 c;
+  for (c = 0; c < 3; c++) {
+    const long long v = s_grid_at[g][c];
+    s_last_at[at][i][c] = (float)(s32)(v >> 16) + (float)(s32)(v & 0xFFFF) * (1.0f / 65536);
+  }
+}
+
+static int QuadSeen(u32 fp, u32 g, u32 w3) {
+  const u32 k = (g - GRID(0)) >> 4, at[4] = {k, k + 1, k + 5, k + 6};
+  return LostRoom(fp) && NearSeen(at, 4, w3);
+}
+
 static u32 Subdiv4x4Quad(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *h, u32 hqtex) {
   const u32 w0 = AT32(poly), w1 = AT32(poly + 4);
   u32 v0, v1, v2, v3, w2, w3, code, c0, c1, c2, c3, cc, m, pf, mask, tex, e, k;
@@ -1955,9 +2341,13 @@ static u32 Subdiv4x4Quad(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *
     const u32 g = SC_TABLE(AT32(ADDR(D_8006CF58) + k * 4)), uvp = tex + 0x28 + k * 8;
     u32 f0 = AT32(g + 0x4), f1 = AT32(g + 0x14), f2 = AT32(g + 0x54), f3 = AT32(g + 0x64);
     u32 uvw0 = AT32(uvp), uvw1, zs, xy0, xy1, xy2, xy3;
-    int small;
-    if (f0 & f1 & f2 & f3 & 0xF000)
-      continue;
+    int small, near;
+    u32 lost = 0; /* #400: its bytes: the asm drops it, though it can be in view */
+    if (f0 & f1 & f2 & f3 & 0xF000) {
+      if (__builtin_expect(!s_near, 1) || !err || !QuadSeen(fp, g, w3))
+        continue;
+      lost = 0x34;
+    }
     uvw1 = AT32(uvp + 4);
     zs = (f0 & 0xFFF) + (f1 & 0xFFF) + (f2 & 0xFFF) + (f3 & 0xFFF);
     AT32(fp + 0x4) = AT32(g + 0x8);
@@ -1969,9 +2359,12 @@ static u32 Subdiv4x4Quad(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *
     xy1 = AT32(g + 0x10);
     xy2 = AT32(g + 0x50);
     xy3 = AT32(g + 0x60);
-    if (err && PieceQuadBack(w3, xy0, xy1, xy2, xy3)) {
-      AT32(fp + 0x8) = xy0;
-      continue;
+    if (err && !lost && PieceQuadBack(w3, xy0, xy1, xy2, xy3)) {
+      if (__builtin_expect(!s_near, 1) || !QuadSeen(fp, g, w3)) {
+        AT32(fp + 0x8) = xy0;
+        continue;
+      }
+      lost = 0x34;
     }
     AT32(fp + 0x8) = xy0;
     AT32(fp + 0x14) = xy1;
@@ -1984,6 +2377,7 @@ static u32 Subdiv4x4Quad(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *
               Within(yb, yd, 0x200) && Within(yc, yd, 0x200) && Within(xa, xb, 0x400) &&
               Within(xa, xc, 0x400) && Within(xb, xc, 0x400) && Within(xb, xd, 0x400) &&
               Within(xc, xd, 0x400);
+      small |= lost != 0; /* (the game's list is for the asm's own pieces) */
       if (small ? !zs : !QueueLast(fp, zs))
         continue;
     }
@@ -1994,15 +2388,31 @@ static u32 Subdiv4x4Quad(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *
       NameCorner(xy2, an, 2, 19 - gi);
       NameCorner(xy3, an, 3, 18 - gi);
     }
+    /* #400 */
+    near = NearPiece(fp, small, lost ? lost : !(f0 & 0xFFF) || !(f1 & 0xFFF) || !(f2 & 0xFFF) || !(f3 & 0xFFF));
+    if (__builtin_expect(lost, 0) && near == NEAR_NONE)
+      continue;
+    if (__builtin_expect(near != NEAR_NONE, 0)) {
+      const u32 gi = (g - GRID(0)) >> 4;
+      NearCorner(near, 0, gi);
+      NearCorner(near, 1, gi + 1);
+      NearCorner(near, 2, gi + 5);
+      NearCorner(near, 3, gi + 6);
+    }
     AT32(fp) = 0xC000000;
-    /* a piece on the last list stays a primitive: SplitLast reads it back */
-    if (small)
+    /* a piece SplitLast splits stays a primitive: it reads it back */
+    if (small && near == NEAR_NONE)
       ND_OT(gt4, ot + PieceSlot(zs, w3), fp);
     else
       OtAppend(ot + PieceSlot(zs, w3), fp);
     fp += 0x34;
   }
   return fp;
+}
+
+static int TriSeen(u32 fp, u32 pa, u32 pb, u32 pc, u32 w3) {
+  const u32 at[3] = {(pa - GRID(0)) >> 4, (pb - GRID(0)) >> 4, (pc - GRID(0)) >> 4};
+  return LostRoom(fp) && NearSeen(at, 3, w3);
 }
 
 static u32 Subdiv4x4Tri(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *h, u32 hqtex) {
@@ -2069,13 +2479,17 @@ static u32 Subdiv4x4Tri(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *h
     const u32 w = AT32(ADDR(D_8006D0F8) + k);
     const u32 pa = SC((w >> 20) & 0xFF0), pb = SC((w >> 12) & 0xFF0), pc = SC((w >> 4) & 0xFF0);
     u32 fa, fb, fc, zs, xya, xyb, xyc;
-    int small;
+    int small, near;
+    u32 lost = 0;
     PieceTriUVs(fp, w, rot, ADDR(D_8006D388), 0x3C, uvp);
     fa = AT32(pa + 4);
     fb = AT32(pb + 4);
     fc = AT32(pc + 4);
-    if (fa & fb & fc & 0xF000)
-      continue;
+    if (fa & fb & fc & 0xF000) {
+      if (__builtin_expect(!s_near, 1) || !err || !TriSeen(fp, pa, pb, pc, w3))
+        continue;
+      lost = 0x28; /* #400 */
+    }
     AT32(fp + 0x4) = AT32(pa + 8);
     AT32(fp + 0x10) = AT32(pb + 8);
     AT32(fp + 0x1C) = AT32(pc + 8);
@@ -2083,9 +2497,12 @@ static u32 Subdiv4x4Tri(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *h
     xya = AT32(pa);
     xyb = AT32(pb);
     xyc = AT32(pc);
-    if (err && PieceBack(w3, xya, xyb, xyc)) {
-      AT32(fp + 0x8) = xya;
-      continue;
+    if (err && !lost && PieceBack(w3, xya, xyb, xyc)) {
+      if (__builtin_expect(!s_near, 1) || !TriSeen(fp, pa, pb, pc, w3)) {
+        AT32(fp + 0x8) = xya;
+        continue;
+      }
+      lost = 0x28;
     }
     AT32(fp + 0x8) = xya;
     AT32(fp + 0x14) = xyb;
@@ -2095,6 +2512,7 @@ static u32 Subdiv4x4Tri(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *h
       const u32 xa = GridX(pa), xb = GridX(pb), xc = GridX(pc);
       small = Within(ya, yb, 0x200) && Within(ya, yc, 0x200) && Within(yb, yc, 0x200) &&
               Within(xa, xb, 0x400) && Within(xa, xc, 0x400) && Within(xb, xc, 0x400);
+      small |= lost != 0;
       if (small ? !zs : !QueueLast(fp, zs))
         continue;
     }
@@ -2104,8 +2522,17 @@ static u32 Subdiv4x4Tri(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *h
       NameCorner(xyb, an, 1, 14 - ((pb - GRID(0)) >> 4));
       NameCorner(xyc, an, 2, 14 - ((pc - GRID(0)) >> 4));
     }
+    /* #400 */
+    near = NearPiece(fp, small, lost ? lost : !(fa & 0xFFF) || !(fb & 0xFFF) || !(fc & 0xFFF));
+    if (__builtin_expect(lost, 0) && near == NEAR_NONE)
+      continue;
+    if (__builtin_expect(near != NEAR_NONE, 0)) {
+      NearCorner(near, 0, (pa - GRID(0)) >> 4);
+      NearCorner(near, 1, (pb - GRID(0)) >> 4);
+      NearCorner(near, 2, (pc - GRID(0)) >> 4);
+    }
     AT32(fp) = 0x9000000;
-    if (small)
+    if (small && near == NEAR_NONE)
       ND_OT(gt3, ot + PieceSlot(zs, w3), fp);
     else
       OtAppend(ot + PieceSlot(zs, w3), fp);
@@ -2154,15 +2581,17 @@ static inline u32 ScreenFlags(u32 sxy) {
  * belong to the 3D midpoint; the vertex cache is told so and draws the
  * vertex there. #217: ANCHOR, the primitive's first vertex's key, under
  * which its corners were named (NameCorner; VCD_OWN), IA and IB the ends'
- * corner numbers. */
-static inline void SplitMid(u32 k, u32 xya, u32 xyb, u32 ca, u32 cb, u32 anchor, u32 ia, u32 ib) {
+ * corner numbers. #400: a piece of s_eye's isn't named (NAME 0): its corners
+ * are handed over, or it isn't split. */
+static inline void SplitMid(int name, u32 k, u32 xya, u32 xyb, u32 ca, u32 cb, u32 anchor, u32 ia, u32 ib) {
   const u16 mx = (u16)Mid((u32)(s32)(s16)xya, (u32)(s32)(s16)xyb);
   const u16 my = (u16)Mid((u32)((s32)xya >> 16), (u32)((s32)xyb >> 16));
   GRID_C(k, 0) = mx;
   GRID_C(k, 1) = my;
   AT32(GRID(k) + 4) = CMid(ca & COLOUR_HALF_MASK, cb & COLOUR_HALF_MASK);
-  PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_OWN | VCD_ENDS(ia, ib), (u32)mx | (u32)my << 16,
-                xya, xyb, 2048, (int)anchor);
+  if (name)
+    PSX_VC_DERIVE(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_OWN | VCD_ENDS(ia, ib), (u32)mx | (u32)my << 16,
+                  xya, xyb, 2048, (int)anchor);
 }
 static inline void SplitMidUV(u32 k, u32 ua, u32 ub) {
   AT16(GRID(k) + 8) = (u16)(((ua & 0xFF00) + (ub & 0xFF00)) >> 1);
@@ -2175,19 +2604,137 @@ static const u8 k_corner4[9] = {0, VCD_EDGE(0, 1), 1, VCD_EDGE(0, 2), VCD_EDGE(1
                                 VCD_EDGE(1, 3), 2, VCD_EDGE(2, 3), 3};
 static const u8 k_corner3[6] = {0, VCD_EDGE(0, 1), 1, VCD_EDGE(0, 2), VCD_EDGE(1, 2), 2};
 
+/* #399: which sides of the screen a split primitive's grid points are off
+ * (ScreenFlags), with the wobble fix on. The cache draws a split point at its
+ * edge's middle in 3D (#189), which can be on the screen where the middle of
+ * the edge's pixels, the asm's, is off it: dropped by that, a piece in view
+ * was missing. So a split point is off a side only when both ends of its edge
+ * are; a corner's sides are its pixel's, as before.
+ *
+ * No piece in view is dropped then. Off a side, a corner lies beyond the
+ * plane through the eye and that edge of the screen. That holds behind the
+ * camera and close to it too: the GTE's quotient h / z stops just under 2
+ * there, so the pixel is the screen's centre plus twice the point's x or y,
+ * and off a side only when the point itself is out on that side. The middle
+ * of two points beyond a plane is beyond it, and so is all between three.
+ * (The asm counts pixel 0 as off, so a piece can still miss its last pixel at
+ * the left or the top, as in every pass.)
+ *
+ * A GT3 queued again keeps its corners' sides here, by its place in the list:
+ * its keys no longer tell which of them were split points. The list's words
+ * end with D_8006FCF4's space; past that (the asm has no bound) a piece's
+ * corners count as on the screen. Its own memory, nothing the game reads, and
+ * the presenter's build has its own. */
+static u16 s_last_off[LAST_MAX + SPLIT_GUARD]; /* 4 bits a corner */
+
+static void SplitSides(u32 n, u32 at, u32 queued) {
+  static const u8 k_ends4[5][3] = {{1, 0, 2}, {3, 0, 6}, {4, 2, 6}, {5, 2, 8}, {7, 6, 8}};
+  static const u8 k_ends3[3][3] = {{1, 0, 2}, {3, 0, 5}, {4, 2, 5}};
+  const u8(*e)[3] = n == 9 ? k_ends4 : k_ends3;
+  u32 k;
+  if (at >= queued && !SPLIT_MUTANT(4)) { /* SplitLast's own, a GT3 */
+    const u32 off = at < LAST_MAX ? s_last_off[at] : 0;
+    AT8(GRID(0) + 0xF) = (u8)(off & 15);
+    AT8(GRID(2) + 0xF) = (u8)(off >> 4 & 15);
+    AT8(GRID(5) + 0xF) = (u8)(off >> 8 & 15);
+  }
+  for (k = 0; k < (n == 9 ? 5u : 3u); k++) {
+    const u8 a = AT8(GRID(e[k][1]) + 0xF), b = AT8(GRID(e[k][2]) + 0xF);
+    AT8(GRID(e[k][0]) + 0xF) = (u8)(SPLIT_MUTANT(2) ? 0 : SPLIT_MUTANT(3) ? a | b : a & b);
+    if (SPLIT_MUTANT(6) && (GridX(GRID(e[k][1])) + 1023u > 2045u || GridX(GRID(e[k][2])) + 1023u > 2045u))
+      AT8(GRID(e[k][0]) + 0xF) = 15; /* an end at the GTE's limit taken as off every side */
+  }
+}
+
+/* #400: the split primitive's grid in 3D (pt), from its place in s_last_at,
+ * and, handed over, its entries from FIRST on */
+static void SplitPlaces(VcHand *hand, u32 at, u32 n, float pt[9][3], u32 first) {
+  static const u8 k_ends4[5][3] = {{1, 0, 2}, {3, 0, 6}, {4, 2, 6}, {5, 2, 8}, {7, 6, 8}};
+  static const u8 k_ends3[3][3] = {{1, 0, 2}, {3, 0, 5}, {4, 2, 5}};
+  static const u8 k_own4[4] = {0, 2, 6, 8}, k_own3[3] = {0, 2, 5};
+  const u8(*e)[3] = n == 9 ? k_ends4 : k_ends3;
+  const u8 *const own = n == 9 ? k_own4 : k_own3;
+  u32 k, c;
+  for (k = 0; k < (n == 9 ? 4u : 3u); k++)
+    memcpy(pt[own[k]], s_last_at[at][k], sizeof pt[0]);
+  for (k = 0; k < (n == 9 ? 5u : 3u); k++)
+    for (c = 0; c < 3; c++)
+      pt[e[k][0]][c] = (pt[e[k][1]][c] + pt[e[k][SPLIT_MUTANT(12) ? 1 : 2]][c]) * 0.5f;
+  for (k = 0; hand && k < n; k++)
+    psx_vc_hand_eye(hand, first + k, pt[k], AT32(GRID(k)));
+}
+
+/* #400: the record just built at r hangs from the primitive at p, after the
+ * one at *last: p keeps its place in its slot's chain, as the marker of them all */
+static inline void SplitChain(u32 p, u32 *r, u32 *last) {
+  const u32 at = nd_at(r);
+  if (*last == ND_END) {
+    const u32 link = AT32(p) & 0xFFFFFF;
+    nd_mark(p, at);
+    AT32(p) |= SPLIT_MUTANT(13) ? 0 : link;
+  } else {
+    g_nd.base[*last] = at;
+    if (ND_SIDE_AT(p)->key == ND_SIDE_KEY(p))
+      ND_SIDE_AT(p)->last = at;
+  }
+  *last = at;
+}
+
 static u32 SplitLast(u32 fp, u32 ot) {
   u32 list = LIST_LOW, end = AT32(SC(SC_LAST_END));
+  const u32 low = list, queued0 = (end - list) >> 2;
+  const int wobble_fix = __builtin_expect(g_psyxRtpDeriveHook != 0, 0) && !SPLIT_MUTANT(1);
+  VcHand *hand = NULL;
+  u32 eyes = 0;
+  int room = 1; /* #400: from the first primitive without room on, none is handed over */
+  if (__builtin_expect(s_near, 0) && (end != list || s_eyes)) {
+    u32 first;
+    hand = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp, 0, 0, 0, &first);
+    if (hand) {
+      g_nd.wp += VC_HAND_HEAD;
+      psx_vc_hand_proj(hand, s_proj.ofx, s_proj.ofy, s_proj.h);
+      psx_vc_hand_exact(hand);
+    }
+  }
   for (;;) {
+    float pt[9][3];
+    u32 entry = 0, at, last = ND_END;
+    int named = 0, eye = 0;
     u32 graw, p, t3raw, t4, tbl, tend, clut, tpage, k, n;
     u32 anchor; /* #217: its first vertex's key; #229: its corners' keys and u/v mixed (PieceAnchor) */
     const u8 *corner; /* #217: each grid point's corner number (#229: a split point's edge's) */
     s32 len;
-    if (PORT_LOD_ENV_FULL(fp, 1))
+    if (!eyes && SUBDIV_FULL(fp))
       end = list;
-    if (list == end)
-      break;
-    graw = AT32(list);
-    list += 4;
+    if (list != end) {
+      at = (list - low) >> 2;
+      graw = AT32(list);
+      list += 4;
+    } else {
+      if (eyes == s_eyes)
+        break;
+      at = LAST_MAX + eyes; /* #400: then the pieces of s_eye */
+      graw = s_eye[eyes++];
+      eye = 1 + (graw & 1);
+      graw &= ~1u;
+    }
+    if (__builtin_expect(hand != NULL, 0)) {
+      const int quad = AT8(MIPS_KUSEG(graw) + 3) == 0xC;
+      if (at >= LAST_MAX && !eye)
+        room = 0;
+      named = (room || SPLIT_MUTANT(9)) &&
+              psx_vc_hand_model(hand, g_nd.wp, quad ? 9 : 6, 0,
+                                (quad ? 12 : 7) * (VC_HAND_NAMES + 2 + ND_BODY(ND_K_GT3)), &entry);
+      if (!named) {
+        room = 0;
+        psx_vc_hand_full(hand);
+      }
+    }
+    if (__builtin_expect(eye && !named && !(SPLIT_MUTANT(10) && hand), 0)) { /* without room */
+      if (eye == 2 && !SPLIT_MUTANT(14))
+        AT8(MIPS_KUSEG(graw) + 3) = 0; /* dropped, as the asm does */
+      continue; /* whole, as the asm draws it */
+    }
     p = MIPS_KUSEG(graw);
     len = (s8)AT8(p + 3);
     AT8(p + 3) = 0;
@@ -2199,11 +2746,11 @@ static u32 SplitLast(u32 fp, u32 ot) {
       const u32 u0 = AT32(p + 0xC), u1 = AT32(p + 0x18), u2 = AT32(p + 0x24), u3 = AT32(p + 0x30);
       anchor = PieceAnchor(p, 4); /* (#229) */
       corner = k_corner4;
-      SplitMid(1, xy0, xy1, c0, c1, anchor, 0, 1);
-      SplitMid(3, xy0, xy2, c0, c2, anchor, 0, 2);
-      SplitMid(4, xy1, xy2, c1, c2, anchor, 1, 2);
-      SplitMid(5, xy1, xy3, c1, c3, anchor, 1, 3);
-      SplitMid(7, xy2, xy3, c2, c3, anchor, 2, 3);
+      SplitMid(!eye, 1, xy0, xy1, c0, c1, anchor, 0, 1);
+      SplitMid(!eye, 3, xy0, xy2, c0, c2, anchor, 0, 2);
+      SplitMid(!eye, 4, xy1, xy2, c1, c2, anchor, 1, 2);
+      SplitMid(!eye, 5, xy1, xy3, c1, c3, anchor, 1, 3);
+      SplitMid(!eye, 7, xy2, xy3, c2, c3, anchor, 2, 3);
       AT32(GRID(0)) = xy0;
       AT32(GRID(2)) = xy1;
       AT32(GRID(6)) = xy2;
@@ -2233,9 +2780,9 @@ static u32 SplitLast(u32 fp, u32 ot) {
       const u32 u0 = AT32(p + 0xC), u1 = AT32(p + 0x18), u2 = AT32(p + 0x24);
       anchor = PieceAnchor(p, 3); /* (#229) */
       corner = k_corner3;
-      SplitMid(1, xy0, xy1, c0, c1, anchor, 0, 1);
-      SplitMid(3, xy0, xy2, c0, c2, anchor, 0, 2);
-      SplitMid(4, xy1, xy2, c1, c2, anchor, 1, 2);
+      SplitMid(!eye, 1, xy0, xy1, c0, c1, anchor, 0, 1);
+      SplitMid(!eye, 3, xy0, xy2, c0, c2, anchor, 0, 2);
+      SplitMid(!eye, 4, xy1, xy2, c1, c2, anchor, 1, 2);
       AT32(GRID(0)) = xy0;
       AT32(GRID(2)) = xy1;
       AT32(GRID(5)) = xy2;
@@ -2256,6 +2803,10 @@ static u32 SplitLast(u32 fp, u32 ot) {
     }
     for (k = 0; k < n; k++)
       AT8(GRID(k) + 0xF) = (u8)ScreenFlags(AT32(GRID(k)));
+    if (wobble_fix)
+      SplitSides(n, eye ? 0 : at, eye ? 1 : queued0);
+    if (__builtin_expect(s_near, 0) && (at < LAST_MAX || eye))
+      SplitPlaces(named ? hand : NULL, at, n, pt, entry);
 
     /* GT3s chained after the original (now a 0-length primitive), then
      * whatever followed it */
@@ -2267,6 +2818,16 @@ static u32 SplitLast(u32 fp, u32 ot) {
       u32 t3, queued = 0;
       if (((s32)(s8)AT8(a + 0xF) & (s32)(s8)AT8(b + 0xF) & (s32)(s8)AT8(c + 0xF)) > 0)
         continue;
+      if (__builtin_expect(eye, 0)) { /* #400: no larger than the piece, so never queued again */
+        u32 *r = g_nd.wp;
+        psx_vc_hand_name(hand, r, entry + ((a - GRID(0)) >> 4), entry + ((b - GRID(0)) >> 4),
+                         entry + ((c - GRID(0)) >> 4), 0);
+        r += VC_HAND_NAMES;
+        nd_mk_gt3(r, AT32(a + 4), AT32(a), AT16(a + 8) + clut, AT32(b + 4), AT32(b), AT16(b + 8) + tpage,
+                  AT32(c + 4), AT32(c), AT16(c + 8));
+        SplitChain(p, r, &last);
+        continue;
+      }
       AT32(fp + 0x4) = AT32(a + 4);
       AT32(fp + 0x10) = AT32(b + 4);
       AT32(fp + 0x1C) = AT32(c + 4);
@@ -2278,6 +2839,15 @@ static u32 SplitLast(u32 fp, u32 ot) {
                     Within(GridY(b), GridY(c), 0x200) && Within(GridX(a), GridX(b), 0x400) &&
                     Within(GridX(a), GridX(c), 0x400) && Within(GridX(b), GridX(c), 0x400);
         if (!small) {
+          if (wobble_fix && ((end - low) >> 2 < LAST_MAX || SPLIT_MUTANT(5)))
+            s_last_off[(end - low) >> 2] =
+                (u16)(AT8(a + 0xF) | AT8(b + 0xF) << 4 | AT8(c + 0xF) << 8);
+          if (__builtin_expect(s_near, 0) && (end - low) >> 2 < LAST_MAX) {
+            float(*const to)[3] = s_last_at[(end - low) >> 2];
+            memcpy(to[0], pt[(a - GRID(0)) >> 4], sizeof to[0]);
+            memcpy(to[1], pt[(b - GRID(0)) >> 4], sizeof to[0]);
+            memcpy(to[2], pt[(c - GRID(0)) >> 4], sizeof to[0]);
+          }
           AT32(MIPS_KUSEG(end)) = fp;
           end += 4;
           queued = 1;
@@ -2297,6 +2867,14 @@ static u32 SplitLast(u32 fp, u32 ot) {
                         AT32(g3[v]), VCD_CORNER(xya, v), cn >= 4, (int)VCD_CORNER(anchor, cn));
         }
       }
+      if (__builtin_expect(hand != NULL, 0) && !queued && g_nd.wp < g_nd.lim) {
+        if (named)
+          psx_vc_hand_name(hand, g_nd.wp, entry + ((a - GRID(0)) >> 4), entry + ((b - GRID(0)) >> 4),
+                           entry + ((c - GRID(0)) >> 4), 0);
+        else
+          psx_vc_hand_unnamed(hand, g_nd.wp);
+        g_nd.wp += VC_HAND_NAMES;
+      }
       if (!(g_nd.on && !queued && nd_gt3_chained(fp)))
         AT32(fp) = 0x9000000;
       t3 = MIPS_KUSEG(t3raw);
@@ -2305,6 +2883,8 @@ static u32 SplitLast(u32 fp, u32 ot) {
       t3raw = fp;
       fp += 0x28;
     }
+    if (__builtin_expect(eye, 0))
+      continue; /* its place in the slot is its own */
     if (t4) {
       u32 t3 = MIPS_KUSEG(t3raw);
       AT16(t3) = (u16)t4;
@@ -2317,23 +2897,86 @@ static u32 SplitLast(u32 fp, u32 ot) {
       AT32(slot) = t3raw;
     }
   }
+  if (hand)
+    psx_vc_hand_end(hand, g_nd.wp, 0);
   return fp;
 }
 
 /* ===================================================================== */
 
+/* This draw's packet for the GPU, or NULL (terrain_gpu=1). A list takes one:
+ * a second EnvDraw into it is the CPU's. Not while a level loads, and not in
+ * the title, cutscenes and credits: those stay as they are. The buffers are
+ * built from the level as it is here, before SectorLists animates it. The
+ * in-between frame's rule is the same, and looked at before its thread starts
+ * (pres_draw.c). */
+static TerrainPacket *GpuBegin(int *claim) {
+  const OtSlots *const t = OT_SLOTS_NOW();
+  *claim = 0;
+  if (!t || (!t->linked && (t->gpu || t->lo != t->hi)) || !g_nd.on)
+    return NULL;
+#if RENDER_PRES
+  return pres_terrain_frame(claim);
+#else
+  if (g_terrain_gpu != 1 || g_nd_ab || g_LoadStage >= 0 || g_Gamestate >= 13 /* GS_TitleScreen, common.h */)
+    return NULL;
+  {
+    const TerrainLevel lv = GpuLevel(0);
+    const u32 textures = AT32(ADDR(g_Environment) + 0x18);
+    if (port_present_hidden() && !terrain_frame_hidden(&lv, textures, g_LevelId, g_GameTick))
+      return NULL;
+    return terrain_frame(&lv, textures, g_LevelId, g_GameTick, claim);
+  }
+#endif
+}
+
+/* The camera, before the sectors are claimed: their near faces go by it */
+static void GpuCamera(TerrainPacket *gpu) {
+  const u32 cam = ADDR(g_Camera), env = ADDR(g_Environment);
+  const NgteProj P = ngte_proj_get(); /* (the offset and the distance; the matrix is still the view's) */
+  TerrainCamera *const c = &gpu->cam;
+  int k;
+  for (k = 0; k < 9; k++) /* what EnvDraw loads for the drawing */
+    c->r[k / 3][k % 3] = (int16_t)AT16(cam + (u32)k * 2);
+  for (k = 0; k < 3; k++) {
+    const s32 p = (s32)AT32(cam + 0x28 + (u32)k * 4);
+    c->pos[k] = (float)(p >> 2);
+    gpu->lp_pos[k] = (float)((p >> 4) * 4);
+  }
+  c->ofx = (float)P.ofx * (1.0f / 65536.0f);
+  c->ofy = (float)P.ofy * (1.0f / 65536.0f);
+  c->h = (float)P.h;
+  c->lod = (s32)PORT_LOD_ENV(AT32(env + 0x24));
+  c->lod1 = (s32)AT32(env + 0x24);
+  c->cull = (s32)AT32(env + 0x28);
+}
+
+/* The marks, and the packet's number for the list */
+static u32 GpuEnd(TerrainPacket *gpu) {
+  gpu->fill = port_terrain_fill();
+  return terrain_frame_end(gpu);
+}
+
 static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   const u32 cam = ADDR(g_Camera);
   u32 r1112 = AT32(cam + 0x14), r1321 = AT32(cam + 0x18);
   const u32 r2223 = AT32(cam + 0x1C), r3132 = AT32(cam + 0x20), r33 = AT32(cam + 0x24);
-  u32 fp, ot;
+  u32 fp, fp0, ot;
   CamPos pos;
   SubdivLists lists;
+  u16 low_sector[LOW_SECTORS], high_sector[HIGH_SECTORS];
+  int claim;
+  TerrainPacket *packet, *gpu;
   (void)a1;
   (void)a2;
   (void)a3;
 
   nd_begin();
+  packet = GpuBegin(&claim);
+  gpu = claim ? packet : NULL;
+  port_lod_terrain_begin(gpu != NULL); /* the GPU's terrain has a distance of its own (#360) */
+  if (packet)
+    GpuCamera(packet);
   /* the view matrix, no translation: for the sector culling */
   CTC2(r1112, 0);
   PORT_WS_VIEW_ROW0(r1112, r1321);
@@ -2347,7 +2990,7 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   pos.x = (s32)AT32(cam + 0x28) >> 4;
   pos.y = (s32)AT32(cam + 0x2C) >> 4;
   pos.z = (s32)AT32(cam + 0x30) >> 4;
-  SectorLists((s32)a0, &pos);
+  SectorLists((s32)a0, &pos, low_sector, high_sector, gpu);
 
   /* the projection matrix for drawing */
   CTC2(AT32(cam + 0x0), 0);
@@ -2356,22 +2999,99 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   CTC2(AT32(cam + 0xC), 3);
   CTC2(AT32(cam + 0x10), 4);
   s_proj = ngte_proj_get();
-  fp = AT32(ADDR(D_800757B0));
+  fp = fp0 = AT32(ADDR(D_800757B0));
   ot = MIPS_KUSEG(AT32(ADDR(g_WorldOT)));
+  ot_slots_terrain_begin(); /* terrain_gpu=1, 2, 3 (#355) */
+  if (packet) { /* without a claim too: the pool's last notes are of another list */
+#if RENDER_PRES
+    const uint32_t *base;
+    uint32_t cap;
+#else
+    const u32 *const base = g_nd_pool[g_nd_cur].w;
+    const u32 cap = g_nd_pool[g_nd_cur].cap;
+#endif
+    const int rows[9] = {s_proj.r11, s_proj.r12, s_proj.r13, s_proj.r21, s_proj.r22,
+                         s_proj.r23, s_proj.r31, s_proj.r32, s_proj.r33};
+#if RENDER_PRES
+    pres_draw_pool(&base, &cap);
+#endif
+    psx_vc_notes_begin(base, cap * sizeof *base, g_nd.wp, rows, s_proj.ofx, s_proj.ofy, s_proj.h);
+  }
   if (!AT32(ADDR(g_SkipLowPolyWorld)))
-    fp = DrawLowSectors(fp, ot, &pos);
-  fp = DrawHighSectors(fp, ot, &lists);
+    fp = DrawLowSectors(fp, ot, &pos, low_sector, gpu);
+  fp = DrawHighSectors(fp, ot, &lists, high_sector, gpu);
   AT32(lists.l2x2) = 0;
   AT32(lists.l4x4) = 0;
   fp = Subdiv2x2Pass(fp, ot);
   AT32(SC(SC_LAST_END)) = LIST_LOW;
+  s_near = g_vc_near_split && g_nd.on && g_nd.base && g_psyxRtpDeriveHook; /* #400 */
+  s_eyes = 0;
   fp = Subdiv4x4Pass(fp, ot, 0);
   fp = Subdiv4x4Pass(fp, ot, 1);
   fp = SplitLast(fp, ot);
+  s_near = 0;
+  s_lost = 0;
   PORT_LOD_ENV_END(fp);
+  psx_vc_notes_end(g_nd.wp);
+  ot_slots_terrain_end(AT32(ADDR(D_800757B0)), fp, packet ? GpuEnd(packet) : 0);
+  port_lod_terrain_end(fp - fp0, gpu ? gpu->verts : 0);
   AT32(ADDR(D_800757B0)) = fp;
   nd_end();
   return 0; /* v0 is dead at every caller (tools/oracle/ignore_ranges.txt) */
 }
 
 HAND_RENDERER(func_800258F0, EnvDraw)
+
+#ifdef SPLIT_TEST
+u32 split_last_test(u32 fp, u32 ot, u32 n) { /* n primitives on the last list */
+  AT32(SC(SC_LAST_END)) = LIST_LOW + n * 4;
+  return SplitLast(fp, ot);
+}
+u16 *split_last_off(u32 *max) {
+  *max = LAST_MAX;
+  return s_last_off;
+}
+/* #400: near_split=1 between here and the next split_near_test: the projection from the GTE's registers, no piece yet */
+void split_near_begin(void) {
+  s_proj = ngte_proj_get();
+  s_near = 1;
+  s_eyes = s_lost = 0;
+  AT32(SC(SC_LAST_END)) = LIST_LOW;
+}
+int split_near_piece(u32 fp, int small, u32 eye) { return NearPiece(fp, small, eye); }
+int split_near_queue(u32 fp) { return QueueLast(fp, 1) ? NearPiece(fp, 0, 0) : NEAR_NONE; }
+u32 split_near_end(void) { return (AT32(SC(SC_LAST_END)) - LIST_LOW) / 4; }
+u32 split_near_test(u32 fp, u32 ot) {
+  fp = SplitLast(fp, ot);
+  s_near = 0;
+  s_lost = 0;
+  return fp;
+}
+float (*split_near_at(void))[4][3] { return s_last_at; }
+u32 *split_near_eyes(u32 *max, u32 *n) {
+  *max = EYE_MAX, *n = s_eyes;
+  return s_eye;
+}
+/* the asm's fraction bits, as GridTransform's */
+int split_near_seen(u32 fp, const float (*at)[3], u32 n, u32 w3) {
+  static const u32 g[4] = {0, 1, 2, 3};
+  u32 i, c;
+  s_proj = ngte_proj_get();
+  for (i = 0; i < n; i++)
+    for (c = 0; c < 3; c++)
+      s_grid_at[i][c] = (long long)(at[i][c] * 65536);
+  return LostRoom(fp) && NearSeen(g, n, w3);
+}
+/* n points (z, x, y) through GridTransform */
+void split_near_grid(const s16 (*zxy)[3], u32 n, float (*at)[3]) {
+  u32 i, c;
+  for (i = 0; i < n; i++)
+    for (c = 0; c < 3; c++)
+      GRID_C(i, c) = (u16)zxy[i][c];
+  GridTransform(n, 1);
+  for (i = 0; i < n; i++) {
+    NearCorner(LAST_MAX, 0, i);
+    memcpy(at[i], s_last_at[LAST_MAX][0], sizeof at[i]);
+  }
+}
+#endif

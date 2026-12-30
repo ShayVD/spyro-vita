@@ -1,6 +1,6 @@
 # Spyro the Dragon → PS Vita: project setup
 
-The plan: build on the **TheMobyCollective/spyro-1** decomp (CC0) and **PsyCross** (MIT), and convert the unmatched functions to C. Render with vitaGL and SDL2. Don't use OpenPete's code: it's closed source and licensed noncommercial.
+The plan: build on the **TheMobyCollective/spyro-1** decomp (CC0) and **PsyCross** (MIT), and convert the unmatched functions to C. Render with vitaGL and SDL2. Don't use OpenPete's code: it's closed source and licensed noncommercial. (Written in October 2026. OpenPete has been public under MIT since 2026-11-20, and its own files may be used with credit since 2026-12-18: D306.)
 
 ## 1. Before writing any code (≈30 min)
 

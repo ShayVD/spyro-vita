@@ -524,8 +524,10 @@ void vita_pad_vblank(void) {
   if (m != s_last && g_vita_opts.stats > 1)
     vita_log("pad: buttons %04x", m);
   s_last = m;
-  if (!g_padCommEnable)
+  if (!g_padCommEnable) {
+    vita_bugrep_vblank(v, m, NULL); /* bugrep_vita.c (#339): nothing filled */
     return;
+  }
   if (g_vita_opts.analog) {
     unsigned char sticks[4];
     read_sticks(sticks);
@@ -534,6 +536,7 @@ void vita_pad_vblank(void) {
     fill(s_pad[0], 1, m, NULL);
   }
   fill(s_pad[1], 0, 0, NULL);
+  vita_bugrep_vblank(v, m, s_pad[0]); /* what the game got, for a bug report (#339) */
 }
 
 /* The psx_pad_* calls our libpad makes (psx_pad.h, D114). */

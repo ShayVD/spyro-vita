@@ -45,6 +45,12 @@ CONSTANT = {
     "g_fast_render",            # mips2c_rt.c: set at start-up, before any game code (D72)
     "env_hand.c:s_proj",        # read from the GTE at the start of every EnvDraw, before
                                 # use; a state is never taken inside a draw (D80, D124)
+    "env_hand.c:s_last_off",    # #399: a queued piece's corner sides, written and read
+                                # within one SplitLast call; a state is never taken inside a draw
+    # #400: near_split's, all written and read within one EnvDraw: a grid's points in 3D,
+    # the queued pieces' corners, the renderer's own list and the bytes its pieces use
+    "env_hand.c:s_near", "env_hand.c:s_grid_at", "env_hand.c:s_last_at",
+    "env_hand.c:s_eye", "env_hand.c:s_eyes", "env_hand.c:s_lost",
     "port.c:s_kuseg_sink",      # the native build's sink for stray stores, never read (D106)
     # a record's faces copied while the presenter draws beside the game's draw (D126):
     # written by ReplaceFaces, emptied by RestoreFaces in the same record, never across ticks

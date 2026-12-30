@@ -4,8 +4,14 @@
  * is created on first use); port B has one only if card1/ exists. Async
  * calls (Exist, Accept, ReadFile, WriteFile) complete at the next
  * MemCardSync, which reports them once and then returns -1 (idle).
- * Replaces PsyCross's LIBMCRD.C, which has no files behind it. */
+ * Replaces PsyCross's LIBMCRD.C, which has no files behind it.
+ * Port A's first use also imports the game's save from a card the player
+ * copied next to the save folder (a .vmp, .gme, .mem or raw .mcr; an unsafe
+ * Vita app also the PS1 Classics' own .vmp in ux0:pspemu), when port A has
+ * none yet (mcrd_import.c, issue #337). */
 #include "psx_hooks.h"
+#include "psx_mcrd_import.h"
+#include "psx_region.h"
 #include "psx_state.h"
 
 #include <errno.h>
@@ -35,6 +41,7 @@ typedef void (*MemCB)(int, int);
 
 static char s_root[512] = "save";
 static int s_pending_cmd, s_pending_rslt, s_have_pending;
+static int s_import_tried; /* per root: the import looks once */
 
 /* Save states (D51): the async result not yet reported. The cards' files
  * are the player's and stay as they are. */
@@ -44,7 +51,10 @@ void psx_mcrd_state(PsxStateIO *io) {
   psx_state_io(io, &s_have_pending, sizeof s_have_pending);
 }
 
-void psx_mcrd_set_root(const char *dir) { snprintf(s_root, sizeof s_root, "%s", dir); }
+void psx_mcrd_set_root(const char *dir) {
+  snprintf(s_root, sizeof s_root, "%s", dir);
+  s_import_tried = 0;
+}
 const char *psx_mcrd_root(void) { return s_root; } /* save states go there too (D51) */
 
 static int card_index(int chan) { return (chan >> 4) & 1; }
@@ -53,11 +63,51 @@ static void card_dir(int chan, char *out, size_t n) {
   snprintf(out, n, "%s/card%d", s_root, card_index(chan));
 }
 
+/* The folder the player copies a card into: the data folder holding the
+ * save folder (ux0:data/spyro for ux0:data/spyro/save, and for the PAL
+ * disc's save/pal), else the save root itself. */
+static void import_dir(char *out, size_t n) {
+  const char *sub = psx_region()->save_dir;
+  size_t len, sl = strlen(sub);
+  char *slash;
+  snprintf(out, n, "%s", s_root);
+  len = strlen(out);
+  if (sl && len > sl && out[len - sl - 1] == '/' && strcmp(out + len - sl, sub) == 0)
+    out[len - sl - 1] = 0;
+  slash = strrchr(out, '/');
+  if (strcmp(slash ? slash + 1 : out, "save") != 0)
+    snprintf(out, n, "%s", s_root); /* not a save folder: only the root is looked in */
+  else if (slash)
+    *slash = 0;
+  else
+    snprintf(out, n, ".");
+}
+
+static void import_once(void) {
+  char from[512], card[600], msg[1000];
+  const char *name = psx_region()->card;
+  int r;
+  if (s_import_tried)
+    return;
+  s_import_tried = 1;
+  snprintf(card, sizeof card, "%s/card0", s_root);
+  import_dir(from, sizeof from);
+  r = psx_mcrd_import_dir(from, card, name, msg, sizeof msg);
+  if (r == PSX_IMP_NO_SAVE && strcmp(from, s_root) != 0)
+    r = psx_mcrd_import_dir(s_root, card, name, msg, sizeof msg);
+  if (r == PSX_IMP_NO_SAVE && psx_mcrd_import_installed_on())
+    r = psx_mcrd_import_pspemu(card, name, msg, sizeof msg);
+  if (r != PSX_IMP_NO_SAVE && msg[0])
+    fprintf(stderr, "%s\n", msg);
+}
+
 static int card_present(int chan) {
   char d[600];
   struct stat st;
-  if (card_index(chan) == 0)
+  if (card_index(chan) == 0) {
+    import_once();
     return 1;
+  }
   card_dir(chan, d, sizeof d);
   return stat(d, &st) == 0 && S_ISDIR(st.st_mode);
 }

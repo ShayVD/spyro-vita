@@ -247,6 +247,29 @@
  *                       rect anyway; the same pixels). 1: the fills only.
  *                       3: 2's audit, poison where 2 writes nothing (a
  *                       picture that differs shows a reader; diagnostic)
+ *       terrain_gpu=0   the opaque terrain projected, fogged and linked by the
+ *                       CPU again. Default 1 (#404): with gpu=1,
+ *                       native_draw=1, subpixel=1 and tex_filter=0 the GPU
+ *                       draws it from the level's own buffers, near faces and
+ *                       moving sectors too, and the CPU skips those faces
+ *                       (#357 to #360, docs/terrain-gpu.md). See-through
+ *                       faces, loads, the title and its 16:9 demos, cutscenes
+ *                       and the credits stay the CPU's, and so does everything
+ *                       while one of those settings is another (the menu's
+ *                       WOBBLE FIX OFF): the picture is then the one with 0,
+ *                       and the log says so. Not in the options menu
+ *       terrain_check=1 with terrain_gpu=1: each level's vertices through the
+ *                       real vertex shader and through the C stage it copies,
+ *                       the differences logged (diagnostic; default 0)
+ *       terrain_gpu=2   with gpu=1 and native_draw 1 or 2: the opaque terrain
+ *                       drawn first with a depth, then the rest of the walk
+ *                       in its order, testing it (#355, docs/terrain-gpu.md;
+ *                       the trial of terrain on the GPU). 2: the depth is the
+ *                       triangle's place in the walk (the same picture). 3:
+ *                       its ordering-table slot, what drew before the terrain
+ *                       a slot farther (differs only where two terrain faces
+ *                       share a slot). Diagnostic: draws nothing faster
+ *                       (default 0; not in the options menu)
  *       parse_core=3    that thread on core 3, the system's, if the start-up
  *                       check ("cores" line) found a thread of ours may run
  *                       there; else core 1 (default 1; D71)
@@ -298,6 +321,45 @@
  *                       read up front, 1 the short path alone, 0 the full
  *                       body for every polygon (as before #233; D226; the
  *                       same pictures; #274)
+ *       handover=0      the models' corners recorded in the vertex cache and
+ *                       looked up by their pixels again. Default 4 (#404):
+ *                       with persp or subpixel and native_draw=1 their
+ *                       renderers give them to the walk at their exact places
+ *                       with their records (docs/moby-gpu.md). 1 only Spyro's
+ *                       (#375); 2 the regular and specular mobys' too (#376);
+ *                       3 the shadows', the glows' and the dragon ring's too
+ *                       (#329, #348); 4 the lit mobys' too (#380). Not in the
+ *                       options menu. A vcache handover line with 1 to 4
+ *       grid_corner=0   with persp or subpixel, a corner of the ground that
+ *                       the game moved on the screen close to the camera
+ *                       looked up by its pixel again, where it can get a
+ *                       model's point; default 1, drawn at its own (#386,
+ *                       #401; not in the options menu). A vcache grid
+ *                       corners line with 1
+ *       sky_cut=0       with persp or subpixel, the corners of the sky seen
+ *                       through a portal looked up by their pixels again:
+ *                       the horizon there tilts, and the portal's edge has
+ *                       notches, for a frame; default 1, drawn with the
+ *                       corners its clipper worked out (#381, #401; not in
+ *                       the options menu; 0.35 MB, none with 0). A vcache
+ *                       sky cut line with 1
+ *       near_split=1    with persp=1 and subpixel=1, the ground's nearest pieces (the
+ *                       renderer's last list) go to the walk with their
+ *                       corners in 3D, also those behind the camera, where
+ *                       the GPU cuts them: a wall beside the camera keeps
+ *                       its texture straight, and no hole opens in it
+ *                       (#400; not in the options menu); default 0. Off with
+ *                       persp=0 or subpixel=0. A vcache handover line with 1
+ *       handover_pins=0 with handover=1 to 4, the triangles dropped without
+ *                       area pin no corner and aren't looked at (cracks;
+ *                       it measures what that costs, #376); default 1
+ *       vc_helper=N     with persp or subpixel, the logic draw's kept
+ *                       projections: 1 worked out by a helper on core 2
+ *                       while the game thread records (#272, D270), 2
+ *                       every one kept for the walk while the store has
+ *                       room (a diagnostic: the game thread's cost of a
+ *                       kept projection), 0 (default) neither, as before.
+ *                       The same pictures in each; a vchelp line with 1, 2
  *       tex_filter=N    with gpu=1, filter textures after the palette lookup:
  *                       1 bilinear (the GPU's own, cheap), 2 3-point (N64
  *                       style, by hand, slower) (default 0: off; D43;
@@ -394,6 +456,7 @@
 #include "psx_cdimage.h"
 #include "psx_cdnative.h"
 #include "psx_hooks.h"
+#include "psx_mcrd_import.h"
 #include "psx_clock.h"
 #include "psx_region.h"
 #include "psx_spu.h"
@@ -428,11 +491,6 @@ void vita_lod_time_init(void);
 int _newlib_heap_size_user = 128 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
-/* the data folder and its save/ through Encore's enc_path (paths_init, #287);
- * log.c, audio.c, gpu_gl.c and savestate_vita.c declare them too */
-const char *vita_data_dir(void);
-const char *vita_save_dir(void);
-
 /* disc_dir: the data folder, set in main from enc_path (#287) */
 VitaOpts g_vita_opts = {.stats = 1, .filter = 1, .realtime = 1,
                         .gpu = 1, .gpu_readback = 1, .gpu_time = 0, .widescreen = 1, .interp = 4 /* D150 */,
@@ -461,12 +519,20 @@ extern int g_nd_fast;     /* D92 */
 extern int g_nd_ab; /* D91 */
 extern int g_nd_direct; /* D99 */
 extern int g_gpu_clear; /* gpu_soft.c, D111 */
+int psx_terrain_gpu(int mode); /* gpu_walk.c (#355) */
+extern int g_terrain_gpu, g_terrain_exact; /* gpu_walk.c, terrain_mesh.c */
+extern int g_terrain_check;    /* terrain_gl.c (#357) */
+static int s_terrain_gpu = 1;  /* terrain_gpu= (#355, #357; on since #404): 0 to 3 */
 extern int g_vita_pres_prio; /* pres_thread.c, pres_prio= (#195) */
 static int s_vc_lazy = 0;    /* vc_lazy= (#195): psx_vcache_set_lazy (#193); off since #198 */
 static int s_vc_lazy_logic = 1; /* vc_lazy_logic= (#196): psx_vcache_set_lazy_logic (D188) */
 static int s_vc_repeat = 2;     /* vc_repeat= (#228, #259): psx_vcache_set_repeat */
 static int s_vc_fast_rec = 7;   /* vc_fast_rec= (#259, D281): psx_vcache_set_fast_record */
 static int s_found_fast = 2;    /* found_fast= (#274): psx_vcache_set_found_fast (D226) */
+static int s_vc_helper = 0;     /* vc_helper= (#272, D270): psx_vcache_set_helper */
+static int s_handover = 4;      /* handover= (#375; on since #404): psx_vcache_set_handover */
+static int s_near_split = 0;    /* near_split= (#400): psx_vcache_set_near_split */
+int vita_vchelp_init(void);     /* pres_thread.c (#272) */
 void nd_init(void (*log)(const char *fmt, ...));
 
 /* src/game/port.c: the data labels' pointers into the arena (D25). */
@@ -718,6 +784,10 @@ static void read_config(void) {
       g_vita_opts.gpu_parts = atoi(v);
     else if (!strcmp(line, "gpu_clear"))
       g_gpu_clear = atoi(v);
+    else if (!strcmp(line, "terrain_gpu")) /* #355, #357: 0 to 3 */
+      s_terrain_gpu = atoi(v);
+    else if (!strcmp(line, "terrain_check")) /* #357 */
+      g_terrain_check = atoi(v);
     else if (!strcmp(line, "parse_thread"))
       g_vita_opts.parse_thread = atoi(v);
     else if (!strcmp(line, "native_draw"))
@@ -756,6 +826,22 @@ static void read_config(void) {
       const int m = atoi(v);
       s_found_fast = m < 0 ? 0 : m > 2 ? 2 : m;
     }
+    else if (!strcmp(line, "handover")) { /* #375, #376, #329, #380: 0 to 4 */
+      const int m = atoi(v);
+      s_handover = m < 0 ? 0 : m > 4 ? 4 : m;
+    }
+    else if (!strcmp(line, "near_split")) /* #400 */
+      s_near_split = atoi(v) != 0;
+    else if (!strcmp(line, "grid_corner")) /* #386 */
+      psx_vcache_set_grid_corner(atoi(v));
+    else if (!strcmp(line, "sky_cut")) /* #381 */
+      psx_vcache_set_sky_cut(atoi(v));
+    else if (!strcmp(line, "handover_pins")) /* #376: 0 only measures the pins' cost */
+      g_vc_hand_pins = atoi(v) != 0;
+    else if (!strcmp(line, "vc_helper")) { /* #272: 0 to 2 */
+      const int m = atoi(v);
+      s_vc_helper = m < 0 ? 0 : m > 2 ? 2 : m;
+    }
     else if (!strcmp(line, "interp_budget")) /* a menu row until D75 */
       g_vita_opts.interp_budget = atoi(v);
     else if (!strcmp(line, "gpu_meter"))
@@ -791,6 +877,8 @@ static void read_config(void) {
       g_lod.grow_free = atoi(v) != 0;
     else if (!strcmp(line, "state_test"))
       vita_savestate_config(v);
+    else if (vita_bugrep_config(line, v))
+      ; /* bug_report_secs=, bug_report_kb=, bug_report_test= (bugrep_vita.c, #339) */
     else if (vita_watchdog_config(line, v))
       ; /* hang_dump=, hang_test= (watchdog.c, D73) */
     else if (!strcmp(line, "vdm_ring"))
@@ -985,7 +1073,8 @@ int vpk_log_flush(void) {
  * read the pad (panel_wait), the pad (pad.c), and the video with gpu=1
  * (video.c, gpu_gl.c's GLES mode on the render thread). The backend also
  * sets sceCtrl's wide analog mode, starts the touch panels and sceMotion,
- * and runs its power callback's thread. If it fails, gpu=1 can't start
+ * and runs its power callback's thread, whose SUSPEND and RESUME the game
+ * thread reads each vblank (vblank.c's events, #288). If it fails, gpu=1 can't start
  * (video.c) and gpu=0 runs with no pad, as with no controller before. */
 static void enc_start(void) {
   static const EncPlatformConfig cfg = {"spyro", "Spyro Vita", 0, NULL};
@@ -1175,6 +1264,9 @@ int main(int argc, char **argv) {
   psx_cdimage_scan_installed(1);
   vita_log("disc: an unsafe build: with no image in %s, ux0:pspemu is searched for the digital copy "
            "(SPYRO_UNSAFE, D157)", g_vita_opts.disc_dir);
+  /* and the PS1 Classics' own memory cards (SCEVMC0/1.VMP in pspemu/PSP/SAVEDATA), which the
+   * card import reads when port A has no save yet (libmcrd.c, #337) */
+  psx_mcrd_import_installed(1);
 #endif
   {
     unsigned long long t0 = now_us();
@@ -1212,6 +1304,20 @@ int main(int argc, char **argv) {
       vita_log("cd: no worker thread for cd_native=1: the sector reads as before");
     }
   }
+  /* #404. 1's land is what EnvDraw leaves out of its records (env_hand.c
+   * GpuBegin); 2 and 3 only sort a walk that has some */
+  if (s_terrain_gpu && !(g_vita_gpu && (s_terrain_gpu == 1 ? g_native_draw == 1 && !g_nd_ab
+                                                          : g_native_draw == 1 || g_native_draw == 2))) {
+    vita_log("terrain_gpu=%d: off, it needs gpu=1 and %s", s_terrain_gpu,
+             s_terrain_gpu == 1 ? "native_draw=1 without nd_ab" : "native_draw 1 or 2");
+    s_terrain_gpu = 0;
+  }
+  if (s_terrain_gpu) /* before the shaders and the first list */
+    vita_log("terrain_gpu=%d: %s (#355)", s_terrain_gpu,
+             !psx_terrain_gpu(s_terrain_gpu) ? "not a mode: off"
+             : s_terrain_gpu == 1 ? "the opaque terrain from the GPU's own buffers"
+                                  : "the opaque terrain first, with a depth from its "
+                                    "place in the OT walk (2) or its OT slot (3)");
   if (vita_video_init() != 0) {
     /* once vitaGL has the display, SDL's renderer can't take it */
     vita_log("video: renderer set-up failed%s", g_vita_gpu ? " (try gpu=0 in config.txt)" : "");
@@ -1224,13 +1330,53 @@ int main(int argc, char **argv) {
   psx_vcache_set_repeat(s_vc_repeat);         /* #228, #259 */
   psx_vcache_set_fast_record(s_vc_fast_rec); /* #259 */
   psx_vcache_set_found_fast(s_found_fast);   /* #233 (D226), #274 */
+  psx_vcache_set_helper(s_vc_helper);         /* #272 (D270) */
+  if (s_handover && !(g_vita_gpu && g_native_draw == 1)) { /* #404 */
+    vita_log("handover=%d: off, it needs gpu=1 and native_draw=1", s_handover);
+    s_handover = 0;
+  }
+  psx_vcache_set_handover(s_handover);        /* #375 */
+  { /* #386, #381: read_config has set them, else vcache.c's default (#401) */
+    char line[320];
+    psx_vcache_rules_line(line, sizeof line);
+    vita_log("%s", line);
+  }
+  if (s_near_split && !(g_vita_gpu && g_vita_opts.persp && g_vita_opts.subpixel)) {
+    /* #400: a corner behind the eye needs its depth (psx_vcache.h). The menu's
+     * WOBBLE FIX row turns persp and subpixel on or off together, so one
+     * without the other is only ever a line in config.txt, read by now. */
+    vita_log("near_split=1: off, it needs gpu=1, persp=1 and subpixel=1 (#400)");
+    s_near_split = 0;
+  }
+  psx_vcache_set_near_split(s_near_split);
+  if (s_near_split)
+    vita_log("near_split=1: the ground's nearest pieces go to the walk with their corners in 3D (#400)");
+  if (s_handover)
+    vita_log("handover=%d: Spyro's%s corners go to the walk with their records (#375, #376, #329, #380)%s", s_handover,
+             s_handover > 3   ? ", the mobys', the lit mobys', the shadows', the glows' and the dragon ring's"
+             : s_handover > 2 ? ", the regular and specular mobys', the shadows', the glows' and the dragon ring's"
+             : s_handover > 1 ? " and the regular and specular mobys'"
+                              : "", g_vc_hand_pins ? "" : "; handover_pins=0: with cracks");
+  vita_log("the ground: terrain_gpu=%d, %s; the models' corners: handover=%d, %s (#404)", g_terrain_gpu,
+           g_terrain_gpu != 1 ? "drawn by the CPU"
+           : g_terrain_exact  ? "drawn by the GPU"
+                              : "off until subpixel=1 and tex_filter=0",
+           g_vc_handover,
+           !g_vc_handover                              ? "looked up"
+           : g_vita_opts.persp || g_vita_opts.subpixel ? "handed over"
+                                                       : "off until the wobble fix is on");
+  if (s_vc_helper == 1 && vita_vchelp_init() != 0) {
+    s_vc_helper = 0;
+    psx_vcache_set_helper(0);
+  }
   vita_log("threads: parse_thread=%d pres_thread=%d pres_core=%d pres_prio=0x%x "
            "pres_demo_inline=%d vc_lazy=%d vc_lazy_logic=%d vc_repeat=%d vc_fast_rec=%d "
-           "found_fast=%d: the presenter's placement, the projections' deferral, the record's "
-           "form and the walk's lookup (#195, D222, #193, D188, #259, D226)",
+           "found_fast=%d vc_helper=%d: the presenter's placement, the projections' deferral, "
+           "the record's form, the walk's lookup and the kept projections' helper (#195, D222, "
+           "#193, D188, #259, D226, #272)",
            g_vita_opts.parse_thread, g_vita_opts.pres_thread, g_vita_opts.pres_core,
            (unsigned)g_vita_pres_prio, g_present_demo_inline, s_vc_lazy, s_vc_lazy_logic,
-           s_vc_repeat, s_vc_fast_rec, s_found_fast);
+           s_vc_repeat, s_vc_fast_rec, s_found_fast, s_vc_helper);
   nd_init(vita_log);
   vita_log("native_draw=%d nd_fast=%d nd_ab=%d nd_direct=%d: %s", g_native_draw, g_nd_fast,
            g_nd_ab, g_nd_direct,

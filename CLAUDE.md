@@ -6,7 +6,7 @@ A native PS Vita homebrew port of Spyro the Dragon (1998), released as a VPK. It
 ## Foundation (and what is off-limits)
 - **Use:** `third_party/spyro-1` (TheMobyCollective decomp, CC0) and `third_party/PsyCross` (PsyQ reimplementation, MIT).
 - **Reference only:** `../psxrecomp-ref` (PolyForm Noncommercial 1.0.0, see its `LICENSE`). Read it to learn techniques. Don't copy its code into this repo.
-- **Off-limits:** OpenPete (closed source, PolyForm Noncommercial). Don't copy or reverse its code or assets.
+- **Usable with credit (D306):** OpenPete (`github.com/tyscorp/openpete`, MIT since it went public 2026-11-20; the owner's yes 2026-12-18). Its own files may be copied or adapted, with the MIT notice kept (`THIRD_PARTY_NOTICES.md`) and the source commit named in the translation log. **Not** its `third_party/` trees, anything under or derived from `third_party/psxrecomp` (PolyForm Noncommercial, same rule as `../psxrecomp-ref`), its DuckStation patches, or anything needing Sony's PsyQ headers. Never its assets.
 - **Never commit copyrighted game data:** no disc images, PSX.EXE, WAD.WAD, extracted assets or BIOS. All of it lives in the gitignored `disc/` folder. The BIOS for the emulator oracle is `disc/bios/SCPH1001.BIN`.
   - **One exception, the owner's decision (2026-10-31, D59):** the three LiveArea images in `assets/livearea/` (the Spyro the Dragon logo and Simon Kopp's Reignited Trilogy concept art). They aren't under MIT; see `assets/livearea/README.md`. Add nothing else there without asking.
 - **Never depend on Sony's PsyQ headers** (`third_party/spyro-1/psyq/include`, user-supplied) outside the matching build. The port compiles against PsyCross's `include/psx` headers.

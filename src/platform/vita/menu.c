@@ -19,8 +19,6 @@ enum { /* PS1 pad bits (pad.c) */
   B_LEFT = 0x0080, B_TRIANGLE = 0x1000, B_CIRCLE = 0x2000, B_CROSS = 0x4000,
 };
 
-#define CONFIG VITA_DATA_DIR "/config.txt"
-
 static int s_requested;
 static uint16_t s_swallow; /* buttons hidden from the game until released */
 static uint16_t s_prev;
@@ -112,6 +110,7 @@ int vita_menu_last_value(const char *key) {
 /* config.txt with the rows' keys replaced (other lines kept). */
 static void save(void) {
   const char *drop[12] = {"config_version"};
+  char config[160]; /* the data folder's top (main.c's paths_init, D297, G20) */
   char line[512] = "";
   size_t n = 0;
   int l, i, nd = 1;
@@ -130,8 +129,9 @@ static void save(void) {
     drop[nd++] = "pal60";
   for (i = 0; i < 4 && g_vita_config_rows_gone[i]; i++)
     drop[nd++] = g_vita_config_rows_gone[i];
-  if (menu_opts_save(k_lists, NLISTS, CONFIG, drop, "config_version=7\n") != 0) {
-    vita_log("menu: cannot write %s", CONFIG);
+  snprintf(config, sizeof config, "%s/config.txt", vita_data_dir());
+  if (menu_opts_save(k_lists, NLISTS, config, drop, "config_version=7\n") != 0) {
+    vita_log("menu: cannot write %s", config);
     return;
   }
   for (l = 0; l < NLISTS; l++)

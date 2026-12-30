@@ -80,6 +80,8 @@ int g_rt_active;
 /* src/game/native_draw.c: direct vertices (D99) */
 extern int g_nd_direct;
 int nd_direct_ranges(const uint32_t **r);
+extern int g_gl_show_why; /* gpu_gl.c's counts of presents and lists (#404) */
+extern unsigned g_gl_kept;
 
 #define RING (1u << 20)        /* commands; a frame's are ~40 KB */
 #define INLINE_MAX (192 << 10) /* a LoadImage bigger than this waits instead */
@@ -174,6 +176,14 @@ static unsigned s_cmds_since_look;
 static int s_skip;               /* this frame's draws skipped: 1 in-between, 2 real */
 static int s_verts_skipped;      /* the vertex buffer the next draws would use wasn't taken */
 static int s_presented;          /* a picture was just drawn and swapped (posted, or due) */
+/* terrain_gpu=1 (#404): the GPU's ground is its list's first split, and the
+ * rest of the list is tested against the depth it leaves. A present ends the
+ * GPU's scene, and the depth goes with it, so the two due presents that can
+ * come between two commands wait while s_ground is set: from that split to
+ * the last draw of its vertex buffer, or any command that isn't a split's */
+static int s_ground;
+static int s_kept; /* a frame that was to be shown during it waits: rt_look asks right after it */
+static int s_nverts; /* the vertex buffer's vertices: the last split ends there */
 static volatile uint32_t s_commits_posted; /* frames filed into the ring */
 static uint32_t s_commits_run;
 static volatile uint32_t s_rt_pictures; /* pictures shown: due ones and posted ones */
@@ -228,26 +238,39 @@ static int game_waits_for_pools(void) {
 static volatile uint32_t s_pool_waits; /* counted up by game_wait() */
 static uint32_t s_pool_waits_shown;
 
-static void rt_due(int min_past) {
-  int i, best = -1, past = 0, p0;
-  if (!s_npend)
-    return;
-  /* The game thread waits for the slabs or the ring: this thread is the
-   * wall, and every present is time not spent on the draws it waits for.
-   * At most a picture every two display vblanks then, so it costs
-   * pictures, not the game's ticks. */
-  if (((vita_display_vcount() - s_vc_shown) & 0xffffu) < 2 &&
-      (s_pool_waits != s_pool_waits_shown || game_waits_for_pools())) {
-    s_due_held++;
-    return;
-  }
-  p0 = vita_vblank_past_due(s_pend[0].due);
+/* The game thread waits for the slabs or the ring: this thread is the
+ * wall, and every present is time not spent on the draws it waits for.
+ * At most a picture every two display vblanks then, so it costs
+ * pictures, not the game's ticks. */
+static int due_held(void) {
+  return ((vita_display_vcount() - s_vc_shown) & 0xffffu) < 2 &&
+         (s_pool_waits != s_pool_waits_shown || game_waits_for_pools());
+}
+
+/* which of the frames filed (s_npend > 0) rt_due(min_past) shows, or -1;
+ * *past: the vblanks it is past its due */
+static int due_frame(int min_past, int *past) {
+  const int p0 = vita_vblank_past_due(s_pend[0].due);
+  int i, best = -1;
+  *past = 0;
   for (i = 0; i < s_npend; i++) {
     int p = p0 - (s_pend[i].due - s_pend[0].due);
     if (p >= 0)
-      best = i, past = p;
+      best = i, *past = p;
   }
-  if (best < 0 || past < min_past)
+  return *past < min_past ? -1 : best;
+}
+
+static void rt_due(int min_past) {
+  int best, past;
+  if (!s_npend)
+    return;
+  if (due_held()) {
+    s_due_held++;
+    return;
+  }
+  best = due_frame(min_past, &past);
+  if (best < 0)
     return;
   s_due_never += (uint32_t)best;
   if (past > 0 && past != VITA_DUE_UNCOUNTED) {
@@ -260,6 +283,31 @@ static void rt_due(int min_past) {
   s_due_shown++;
   pend_drop(best + 1);
   s_presented = 1; /* picture_done() once its time is counted */
+}
+
+/* A new display vblank between two commands (vc, not the last one seen),
+ * with frames filed: 1, the list being drawn has the GPU's ground, so no
+ * rt_due(min_past) now. If that would have shown a frame, it is counted (a
+ * vblank once) and ground_over() has rt_look ask at once. */
+static int ground_keeps(unsigned vc, int min_past) {
+  static unsigned at;
+  int past;
+  if (s_ground && vc != at && !due_held() && due_frame(min_past, &past) >= 0)
+    at = vc, g_gl_kept++, s_kept = 1;
+  return s_ground;
+}
+
+/* The list with the GPU's ground is over (or there was none). A frame kept
+ * back that is a vblank late goes on the screen now, before this list's own
+ * is filed: that one is often due by then too, and only the newest that is
+ * due is shown. One kept back in an idle moment at its own vblank isn't
+ * late yet: rt_look leaves it for the next boundary, where this list's own
+ * may take its place (#411). */
+static void ground_over(void) {
+  s_ground = 0;
+  if (s_kept)
+    s_cmds_since_look = LOOK_EVERY;
+  s_kept = 0;
 }
 
 static void rt_due_timed(int min_past) {
@@ -432,6 +480,7 @@ static void run_buf(const CBuf *k) {
       rt_look(); /* 7c: a new display vblank? (as for the ring's commands) */
     }
     s_pb_running = NULL;
+    ground_over(); /* whatever its last command was */
     s_pb_run++;
   } else {
     s_pb_passed++; /* not ready by its vblank: never shown */
@@ -444,6 +493,8 @@ static void run_buf(const CBuf *k) {
 }
 
 static void run(const Cmd *c) {
+  if (c->type > C_DRAW || c->type == C_VERTS)
+    ground_over(); /* not a split's: the list before it is over */
   switch (c->type) {
   case C_WRAP:
     break;
@@ -456,6 +507,8 @@ static void run(const Cmd *c) {
     break;
   }
   case C_TEX:
+    if ((TextureID)((const CTwo *)c)->a == PSX_TERRAIN_TEXTURE && !s_skip)
+      s_ground = 1;
     gl_GR_SetTexture((TextureID)((const CTwo *)c)->a, (TexFormat)((const CTwo *)c)->b);
     break;
   case C_BLEND:
@@ -464,6 +517,7 @@ static void run(const Cmd *c) {
   case C_VERTS: {
     const CVerts *k = (const CVerts *)c;
     s_verts_skipped = s_skip != 0;
+    s_nverts = k->count;
     if (!s_skip)
       gl_vertices(s_slab[k->slab], k->side ? s_slab_side[k->slab] : g_vcache_side, k->count,
                   (const uint32_t *)(k + 1), k->ndr);
@@ -473,6 +527,8 @@ static void run(const Cmd *c) {
   case C_DRAW:
     if (!s_skip && !s_verts_skipped)
       gl_GR_DrawTriangles(((const CTwo *)c)->a, ((const CTwo *)c)->b);
+    if (((const CTwo *)c)->a + 3 * ((const CTwo *)c)->b >= s_nverts)
+      ground_over(); /* the list's last */
     break;
   case C_CLEAR: {
     const CClear *k = (const CClear *)c;
@@ -543,6 +599,7 @@ static void run(const Cmd *c) {
   case C_PVERTS: { /* stage 7f: a presenter's buffer's vertices */
     const CPVerts *k = (const CPVerts *)c;
     s_verts_skipped = s_skip != 0;
+    s_nverts = k->count;
     if (!s_skip && s_pb_running)
       gl_vertices(s_pb_running->verts + k->voff,
                   k->side ? s_pb_running->side + k->voff : g_vcache_side, k->count,
@@ -565,9 +622,11 @@ static void rt_look(void) {
   if (s_npend && ++s_cmds_since_look >= LOOK_EVERY) {
     unsigned vc = vita_display_vcount();
     s_cmds_since_look = 0;
-    if (vc != s_vc_seen) {
+    if (vc != s_vc_seen && !ground_keeps(vc, 1)) {
       s_vc_seen = vc;
+      g_gl_show_why = 1;
       rt_due_timed(1); /* mid-frame: only a frame a vblank late */
+      g_gl_show_why = 0;
     }
   }
 }
@@ -617,9 +676,11 @@ static int rt_main(SceSize args, void *argp) {
     if (__atomic_load_n(&s_wpub, __ATOMIC_ACQUIRE) == r) {
       if (s_npend) { /* 7c: idle, at a new display vblank */
         unsigned vc = vita_display_vcount();
-        if (vc != s_vc_idle) {
+        if (vc != s_vc_idle && !ground_keeps(vc, 0)) {
           s_vc_idle = vc;
+          g_gl_show_why = 2;
           rt_due_timed(0);
+          g_gl_show_why = 0;
           continue;
         }
       }

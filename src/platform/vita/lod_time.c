@@ -9,7 +9,8 @@
  * was busy 71.5% on average). Here the budget follows the time the frame
  * actually has left. lod.c still does all the limiting: this file only
  * picks the number (lod_set_budget, which clamps it between LOD_BUDGET_60
- * and the span the draw has).
+ * and the span the draw has; after several late frames whose terrain the GPU
+ * had, LOD_BUDGET_GPU, #360).
  *
  * The time: once a logic frame, at the start of the next shown draw (lod.c
  * calls frame() through lod_set_budget_hook, on the game thread), the game

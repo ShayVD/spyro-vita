@@ -8,8 +8,8 @@ or statically linked. Their licences apply to their parts. Full licence texts ar
 ## The game itself is not included
 
 *Spyro the Dragon* (1998) is © its respective owners. This repository and the VPK contain none of
-its data: no executable, levels, models, textures, sounds or music. Players supply their own disc
-and extract its files themselves (`tools/extract_disc.py`).
+its data: no executable, levels, models, textures, sounds or music. Players supply their own disc:
+the port reads its data from the player's own disc image or digital copy.
 
 ## LiveArea artwork (not under the MIT licence)
 
@@ -29,22 +29,25 @@ draws original art instead (`tools/vita/make_livearea.py`, decisions D55 and D59
 
 The list comes from the linker map of the Vita build (`-Wl,-Map`): every archive that adds at least
 one object to `eboot.bin`. It was built with VitaSDK 2026.08 (built 2026-08-25, as in the
-`vitasdk/vitasdk` Docker image CI uses).
+`vitasdk/vitasdk` Docker image CI uses, which `.github/workflows/build.yml` names by its digest).
+CI's build stops when a library marked `vdpm` below isn't the version named here
+(`tools/ci/notice_versions.py`).
 
 | Component | Version | Licence | Text |
 |---|---|---|---|
 | [TheMobyCollective/spyro-1](https://github.com/TheMobyCollective/spyro-1) (the decompilation) | submodule `d2ac00b` | CC0 1.0 | [licenses/CC0-1.0.txt](licenses/CC0-1.0.txt) |
 | [PsyCross](https://github.com/OpenDriver2/PsyCross) (PsyQ reimplementation) | submodule `e56e4cd` | MIT | below |
-| [vitaGL](https://github.com/Rinnegatamante/vitaGL) | vdpm `0.0.0.r1488.g2bdbe89` | LGPL-3.0 (with parts under other licences, below) | [licenses/LGPL-3.0.txt](licenses/LGPL-3.0.txt), [licenses/GPL-3.0.txt](licenses/GPL-3.0.txt) |
-| [vitaShaRK](https://github.com/Rinnegatamante/vitaShaRK) | vdpm `1.7` | LGPL-3.0; xxHash BSD-2-Clause | as vitaGL; xxHash below |
-| [SceShaccCgExt](https://github.com/bythos14/SceShaccCgExt) | vdpm `1.0.1` | LGPL-2.1 | [licenses/LGPL-2.1.txt](licenses/LGPL-2.1.txt) |
-| [math-neon](https://github.com/Rinnegatamante/math-neon) (`libmathneon`) | vdpm `0.0.0.r11.g0faab81` | MIT | below |
+| Encore (the port's shared platform code: video, input, sound, the menu's panel, the disc image) | vendored in `third_party/encore`, commit `c51130f` | MIT | [LICENSE](LICENSE): the same text and copyright line as `third_party/encore/LICENSE` |
+| [vitaGL](https://github.com/Rinnegatamante/vitaGL) | vdpm `vitaGL 0.0.0.r1488.g2bdbe89` | LGPL-3.0 (with parts under other licences, below) | [licenses/LGPL-3.0.txt](licenses/LGPL-3.0.txt), [licenses/GPL-3.0.txt](licenses/GPL-3.0.txt) |
+| [vitaShaRK](https://github.com/Rinnegatamante/vitaShaRK) | vdpm `vitaShaRK 1.7` | LGPL-3.0; xxHash BSD-2-Clause | as vitaGL; xxHash below |
+| [SceShaccCgExt](https://github.com/bythos14/SceShaccCgExt) | vdpm `SceShaccCgExt 1.0.1` | LGPL-2.1 | [licenses/LGPL-2.1.txt](licenses/LGPL-2.1.txt) |
+| [math-neon](https://github.com/Rinnegatamante/math-neon) (`libmathneon`) | vdpm `libmathneon 0.0.0.r11.g0faab81` | MIT | below |
 | [SDL2](https://www.libsdl.org) | vdpm `sdl2 2.32.8` | zlib; yuv2rgb BSD-3-Clause | below |
 | [newlib](https://github.com/vitasdk/newlib) (`libc`, `libm`) | VitaSDK 2026.08 | BSD-style and others, per file | [licenses/newlib-COPYING.NEWLIB.txt](licenses/newlib-COPYING.NEWLIB.txt) |
 | GCC runtime (`libgcc`, `libstdc++`) | GCC of VitaSDK 2026.08 | GPL-3.0 with the GCC Runtime Library Exception 3.1 | [licenses/GCC-RUNTIME-EXCEPTION-3.1.txt](licenses/GCC-RUNTIME-EXCEPTION-3.1.txt), [licenses/GPL-3.0.txt](licenses/GPL-3.0.txt) |
 | [vita-headers](https://github.com/vitasdk/vita-headers) (the `Sce*_stub` import stubs) | VitaSDK 2026.08 | MIT | below |
-| [taiHEN](https://github.com/yifanlu/taiHEN) (`taihen_stub`) | vdpm `0.11` | MIT | below |
-| [tiny-AES-c](https://github.com/kokke/tiny-AES-c) (AES-128 for the digital copy's header, D157) | vendored, upstream commit `2385675` | Unlicense (public domain) | [third_party/tiny-AES-c/unlicense.txt](third_party/tiny-AES-c/unlicense.txt) |
+| [taiHEN](https://github.com/yifanlu/taiHEN) (`taihen_stub`) | vdpm `taihen 0.11` | MIT | below |
+| [tiny-AES-c](https://github.com/kokke/tiny-AES-c) (AES-128 for the digital copy's header, D157) | vendored, upstream commit `2385675` | Unlicense (public domain) | below |
 
 `libpthread` (pthread-embedded, LGPL-2.1) is on the link line, but the map shows no object taken
 from it.
@@ -226,6 +229,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 By bythos14, under the GNU Lesser General Public License 2.1
 ([licenses/LGPL-2.1.txt](licenses/LGPL-2.1.txt)).
 
+The library contains a list of the shader compiler's built-in functions as text (about 11 KB), which
+begins "SCE CONFIDENTIAL" and a 2012 copyright notice of Sony Computer Entertainment Inc. ("All
+Rights Reserved"). It comes with upstream's library and is linked into `eboot.bin` with it. This
+project added nothing of Sony's itself.
+
 ### math-neon
 
 ```
@@ -402,9 +410,60 @@ SOFTWARE.
 
 ```
 This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
 ```
 
-(the full text in `third_party/tiny-AES-c/unlicense.txt`).
+### OpenPete
+
+Since D306 (2026-12-18), code in this repository may be copied or adapted from OpenPete
+(<https://github.com/tyscorp/openpete>), its own files only, not its `third_party/` trees. Each
+use names the OpenPete commit and file in `docs/translation-log.md`.
+
+```
+MIT License
+
+Copyright (c) 2026 Tyson Cleary
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ### The PS1 Classics format (research credits, no code)
 
@@ -419,7 +478,10 @@ constants are Sony's.
 
 `../psxrecomp-ref` (PolyForm Noncommercial 1.0.0) was read for techniques during development and
 nothing from it is in this repository. `tools/check_reference_overlap.py` compares every line of 40
-or more characters of its own code with this repository's tracked files. Run on 2026-10-31, the
-35 shared lines were CMake idioms, `glTexParameteri` calls, `sys.path` lines and the PS1 GTE
-register lists that come from PsyCross's `MFC2` (`src/psx/INLINE_C.C`), none from psxrecomp.
-OpenPete was not used at all.
+or more characters of its own code with this repository's tracked files. Run on 2026-12-29, the
+102 shared lines beside those of the licence texts were CMake, Python and shell idioms,
+`glTexParameteri` and other OpenGL and SDL calls, one-line helpers' signatures, and the PS1 GTE
+register lists that come from PsyCross's `MFC2` (`src/psx/INLINE_C.C`): none from psxrecomp.
+OpenPete was not used before D306 (2026-12-18). Since then its own files are usable under MIT
+(above, "OpenPete"); its `third_party/psxrecomp` and anything derived from it stay excluded, by the
+same PolyForm Noncommercial rule.

@@ -15,9 +15,10 @@ tick as on a PS1, is one option away (the options menu's 60 FPS row). The pictur
 There is also a **PS4 build** (a fake PKG for jailbroken PS4s, at 1080p and 60 fps): see
 [On a PS4](#on-a-ps4).
 
-**You need your own copy of the game.** The VPK contains no game data at all: no code, levels,
-textures, music or logos from the disc. You dump your own *Spyro the Dragon* disc (USA or Europe)
-and copy the disc image to your Vita.
+**You need your own copy of the game.** The VPK contains no files from the disc: no levels, models,
+textures, sounds or music. (The decompiled program it is built from includes the original
+program's own menu texts and small tables.) You dump your own *Spyro the Dragon* disc (USA or
+Europe) and copy the disc image to your Vita.
 
 *Spyro the Dragon* and its characters are trademarks and copyrights of their respective owners.
 None of the game is included here. This project is not affiliated with, endorsed by or connected
@@ -172,7 +173,7 @@ other two places fail.
 
 ## 4. Play
 
-Start **Spyro Vita**. The first start takes longer: the shaders compile (about 8 seconds), and the
+Start **Spyro Vita**. The first start takes longer: the shaders compile (about 10 seconds), and the
 game checks once that your image is a good dump of its release (it hashes the level data, with a
 progress panel; it remembers the image in `ux0:data/spyro/save/disc-verified.txt`, or in
 `save/pal/` for the European disc, so later starts skip this). The executable is checked on every
@@ -213,7 +214,7 @@ is open. Up/down picks a row, left/right or ✕ changes it, ○ closes it. Setti
 |---|---|---|
 | PICTURE | Widescreen 16:9 | on |
 | | 60 FPS (off / interpolated / 60 Hz). 60 Hz runs the game's logic itself at 60 Hz in play, so the game is 60 pictures a second of its own; menus, cutscenes and the attract demos stay at the game's 30 Hz with a blended picture in between. Interpolated keeps the game at 30 Hz and adds that blended picture everywhere. Off is the original 30 fps. 60 Hz starts or stops only when the game starts, so choosing it or leaving it asks whether to restart now or undo; ○ leaves it for the next start, and a 60 HZ LOGIC row says ON/OFF AT RESTART meanwhile | 60 Hz |
-| | PSX wobble (on: the PS1's warping textures and jittering vertices; off: perspective-correct textures and sub-pixel vertices) | off |
+| | Wobble fix (on: perspective-correct textures and sub-pixel vertices; off: the PS1's warping textures and jittering vertices) | on |
 | | Resolution (native / PS1) | native (960×544) |
 | | Draw distance (normal / max (adaptive): further where the picture leaves room. With 60 FPS set to 60 Hz, in play it draws up to 4× the original distance, only as far as the frame keeps 60 fps; on the title, in cutscenes and with interpolated or off, up to 2×) | normal |
 | CONTROLS | Analog stick | on |
@@ -223,12 +224,13 @@ is open. Up/down picks a row, left/right or ✕ changes it, ○ closes it. Setti
 | | Camera recentre (off: the camera keeps its heading instead of swinging back behind Spyro; flight levels always recentre) | on |
 | | Rear touch L2/R2 | off |
 | | Touch to open menu | on |
-| GAME | Skip intro logos | off |
+| GAME | Bug reports, save bug report ([below](#sending-a-bug-report)) | on |
+| | Skip intro logos | off |
 | | 99 lives, levels open, credits, warp to level | the game's own cheats, applied once |
 | SAVE | State slot, save state, load state | slot 1 |
 
 Every option, and the extra ones `config.txt` takes, is described in
-[docs/vita-testing.md](docs/vita-testing.md#4-optional-ux0dataspyroconfigtxt).
+[docs/vita-testing.md](docs/vita-testing.md#3-optional-ux0dataspyroconfigtxt).
 
 ### Saving
 
@@ -243,6 +245,72 @@ Every option, and the extra ones `config.txt` takes, is described in
   card, and a state only loads in the build that made it: after installing a new VPK, old states
   show `OTHER BUILD`. Nothing is saved automatically when you close the app.
 - The log of the last run is `ux0:data/spyro/spyro.log`. Please include it with any bug report.
+
+### Bringing over a save from another player
+
+Spyro Vita can take the game's save from a memory card file made elsewhere:
+
+| Where the save comes from | The file |
+|---|---|
+| The PS1 Classic on this Vita (or a PSP) | `SCEVMC0.VMP` or `SCEVMC1.VMP`, in that game's folder under `ux0:pspemu/PSP/SAVEDATA/` |
+| A DexDrive | a `.gme` file |
+| Connectix VGS | a `.mem` file |
+| An emulator or a card dumped with a PC tool | a raw 128 KB `.mcr` or `.mcd` file |
+
+With VitaShell, **copy the file into `ux0:data/spyro/`** (beside the `save` folder) and start
+Spyro Vita. The first time the game opens its memory card, the port finds the Spyro save on that
+card and copies it into `ux0:data/spyro/save/card0` (the European disc's into `save/pal/card0`).
+The log then has a line starting with `memory card: imported`. Your file is only read, never
+changed, and other games' saves on the card are left out.
+
+- **It only fills an empty slot.** If Spyro Vita already has a save, nothing is imported and the
+  log says `a save is already there`. To replace it, move `ux0:data/spyro/save/card0/BASCUS-94228SPYRO`
+  (the European save is `save/pal/card0/BESCES-01438SPYRO`) somewhere safe first.
+- **The save must come from the same release as your disc.** A PS1 Classic's save works with the USA
+  disc or the Store copy, and not with the European disc: the Store's copy is the USA game in Europe
+  too. The log then says there is no Spyro save on the card.
+- **A damaged card is refused.** A `.vmp` is signed: one that was edited after signing, or a card
+  whose header, directory or save checksums don't add up, is not imported, and the log says why.
+- **The unsafe VPK** (`spyro-vita-unsafe.vpk`) can also read the PS1 Classic's cards where the
+  Vita keeps them, in `ux0:pspemu/PSP/SAVEDATA/`, so there is nothing to copy. The safe VPK can't
+  open that folder: copy the file as above.
+
+### Sending a bug report
+
+When something goes wrong, press **L1 + R1 + SELECT** together right after it happens (or choose
+*Save bug report* at the top of the menu's GAME section). The game pauses for a moment and shows
+`BUG REPORT SAVED`. The report is a folder in `ux0:data/spyro/reports/`, named by date, time and
+frame. It holds:
+
+- `session.txt`: the whole session since the game started, in order: your controller input,
+  settings you changed in the menu, save states you saved and loaded, cheats, and the moments the
+  game ran late;
+- your controller input on its own, with the last 60 seconds also on their own;
+- `report.txt`: the settings the game ran with, and checksums of the game's memory at that moment,
+  which show a developer whether the replay came out the same;
+- the saves on your memory cards as they were when the game started;
+- the log and your `config.txt`.
+
+It holds no copy of the game's memory and no levels, pictures, sounds or code from your disc. The
+one thing in it that came from the disc is in your own saves: as on a PS1, the game writes its title
+and its small memory card icon into each of them. If you'd rather not share your saves, delete the
+`card0` and `card1` folders and say so in the issue; the replay may then not match.
+
+To send the report, copy the folder off the Vita (VitaShell's FTP or USB), zip it and attach it to a
+[GitHub issue](https://github.com/ShayVD/spyro-vita/issues) with a line saying what went wrong. A
+developer can replay it on a PC with the same build and see what you saw
+(`tools/bugrep_replay.py`). A `state1.bin` is only in the folder if you set `bug_report_state=1` in
+`config.txt`, a setting for developers: that file is a copy of the game's memory with parts of your
+disc in it, so never share it.
+
+The replay follows save states saved and loaded in the same session, menu changes, switching
+between the analog and digital pad, and the menu's cheats. Two things cut it short, and the tool
+says at which frame: loading a save state made before this session (if you can, start the game
+again and play up to the problem without loading one), and a setting the PC can't change
+mid-game, such as turning the wobble fix on or off or switching 60 FPS to or from 60 Hz.
+
+The recorder only keeps your button presses and the session's events, a few kilobytes a minute, and costs nothing you can
+measure. *Bug reports* in the GAME section turns it off.
 
 ### The European (PAL) disc
 
@@ -264,7 +332,8 @@ contains no game data: you give it your own disc image.
 
 - A PS4 that runs [GoldHEN](https://github.com/GoldHEN/GoldHEN), with its FTP server (or a USB
   stick) to copy files. Tested on a PS4 Slim on firmware 13.04.
-- `spyro-ps4-*.pkg` from the [releases](https://github.com/ShayVD/spyro-vita/releases).
+- `spyro-ps4-*.pkg`. No [release](https://github.com/ShayVD/spyro-vita/releases) has one yet:
+  build it yourself, see [docs/ps4-build.md](docs/ps4-build.md).
 - Your own *Spyro the Dragon* disc dumped to `.bin` + `.cue`, as in
   [step 1](#1-dump-your-disc-to-bincue). The same formats work and are refused as on the Vita.
 
@@ -291,8 +360,8 @@ reported on screen.
 **Controls:** as on a PS1. OPTIONS is START and a click of the touch pad is SELECT. The left stick
 moves Spyro (analog), the right stick turns the free camera, L2/R2 turn it 90° as on the PS1.
 **Options menu:** tap the touch pad, or hold its click and press OPTIONS. It has the Vita's rows
-(widescreen, 60 FPS, PSX wobble, resolution, draw distance, controls, cheats, save states) except
-the Vita's rear-touch row.
+(widescreen, 60 FPS, wobble fix, resolution, draw distance, controls, cheats, save states) except
+the rear-touch and bug report rows.
 
 **PS5:** a jailbroken PS5 runs PS4 fpkgs through etaHEN. The PS5 has not been tested yet.
 
@@ -306,26 +375,25 @@ in `licenses/`). Building it: [docs/ps4-build.md](docs/ps4-build.md).
 - **60 FPS's 60 Hz, the default, isn't the PS1's game tick for tick.** Every enemy and object
   runs at 60 Hz with the original's speeds, but the steps in between are new (`docs/tick60.md`).
   For the original's timing exactly, choose interpolated (still 60 pictures a second) or off.
-  On hardware 60 fps holds in play in every level measured; the attract demo's flight scenes can
-  still slip below it.
+  On hardware 60 fps holds in play in every level measured; the demo that plays when you wait on
+  the title screen runs below it.
 - **Draw distance MAX (ADAPTIVE) reaches its full distance only where the scene leaves room.**
   With 60 Hz in play, MAX draws up to 4× the original distance, but each picture keeps under a
   work budget (on the Vita sized from the measured frame time), so it goes only as far as the frame
-  keeps 60 fps: where a scene is already heavy at the original distance, such as Artisans, it keeps
-  the original distance there instead of losing frames. On the title, in cutscenes and with 60 FPS
+  keeps 60 fps: the heavier the scene, the less far it draws. On the title, in cutscenes and with 60 FPS
   interpolated or off, nothing measures the frame, so MAX goes up to 2× and can drop frames in big
   open levels. Objects past the original distance use their low-detail models. Scenes that drop
   frames at 60 Hz on NORMAL still drop them. `dd_budget=0` in `config.txt` turns the budget off (up
   to 2× everywhere, but more dropped frames). `draw_distance=150` in `config.txt` still works (the
   menu then shows 150%).
-- **WOBBLE FIX ON, the default, costs frames at 60 fps.** Its perspective-correct textures and
-  sub-pixel vertices (measured on hardware, interpolated) still hold 60 fps in quiet levels such as
-  Toasty and the title, but busy ones drop frames: in Stone Hill about one vblank in six is late.
-  Turning WOBBLE FIX off gives those frames back, with the PS1's wobble. (The row was called PSX
-  WOBBLE before, with ON meaning the PS1's wobble; your `config.txt` reads the same either way.)
-- **The first start-up takes a few seconds longer** while the GPU's shader programs compile,
-  since the wobble fix is on from the start. Turning WOBBLE FIX off for the first time in a
-  session pauses the menu for a moment while its programs compile, once per start-up.
+- **WOBBLE FIX ON, the default, costs some speed.** If a busy place drops frames, turn it off: the
+  picture then has the PS1's wobble. (Up to v1.2.2 these were two rows, PERSPECTIVE TEXTURES and
+  SUB-PIXEL VERTICES, both off by default. They are one row now, on by default, also after an
+  update. If you had only one of the two on, delete the lines `persp=` and `subpixel=` from
+  `config.txt`: until then the row doesn't hold.)
+- **The first start after an install or update takes about ten seconds longer** while the GPU's
+  shader programs compile. They are kept, so later starts skip it. The first time you turn WOBBLE
+  FIX off, the menu pauses for a moment while its programs compile.
 - **Opening the game's pause or inventory screen hitches for a moment.** The game copies the frame
   for the menu's background, and the GPU renderer has to rebuild that copy on the CPU.
 - Not yet tested on every Vita model and firmware. Report what you find with `spyro.log`.
@@ -363,7 +431,7 @@ The other builds are for development:
   the pre-compiled shaders as a check; the release fpkg is built with `tools/ps4/release.sh`.
 
 How it works: [docs/porting-plan.md](docs/porting-plan.md), decisions with their reasons in
-[docs/decisions.md](docs/decisions.md) (D1–D102), [docs/decisions-2.md](docs/decisions-2.md) (D103–D161) and [docs/decisions-3.md](docs/decisions-3.md) (D162 on), and every translated function in
+[docs/decisions.md](docs/decisions.md) (D1–D102), [docs/decisions-2.md](docs/decisions-2.md) (D103–D161) [docs/decisions-3.md](docs/decisions-3.md) (D162–D285) and [docs/decisions-4.md](docs/decisions-4.md) (D286 on), and every translated function in
 [docs/translation-log.md](docs/translation-log.md).
 
 ## Licence and credits
@@ -376,9 +444,14 @@ keep their own licences, listed with their full texts in
   Spyro the Dragon this port is built on (CC0).
 - [PsyCross](https://github.com/OpenDriver2/PsyCross) by the REDRIVER2 / OpenDriver2 project: the
   PsyQ library reimplementation (MIT).
+- [OpenPete](https://github.com/tyscorp/openpete) by tyscorp: the memory card formats, and the
+  methods behind the fog levels at a longer draw distance and three details of the 60 fps pictures
+  (MIT).
 - [vitaGL](https://github.com/Rinnegatamante/vitaGL), vitaShaRK and math-neon (Rinnegatamante,
   Lachlan Tychsen-Smith): OpenGL on the Vita's GPU (LGPL-3.0, MIT).
 - [SDL2](https://www.libsdl.org) (zlib), and the [VitaSDK](https://vitasdk.org) toolchain,
   headers and libraries.
+- Contributors: mistial-dev (the PlayStation Store copy, the Peace Keepers crash, the 60 Hz
+  transitions) and aaerays-boop (the free camera report).
 
 The LiveArea icon and gate are the *Spyro the Dragon* logo (a trademark of Activision Publishing, Inc.). The background is concept art by Simon Kopp for *Spyro Reignited Trilogy* (Airborn Studios). Neither is our work, and neither is under the MIT licence: see [`assets/livearea/README.md`](assets/livearea/README.md).

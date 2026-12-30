@@ -35,8 +35,6 @@
 #include <stdio.h>
 #include <string.h>
 
-const char *vita_data_dir(void); /* main.c: ux0:data/spyro through enc_path (#287) */
-
 #define RATE 44100
 
 /* The interface's open: s16 stereo at the mix's rate, paced by the vblank,

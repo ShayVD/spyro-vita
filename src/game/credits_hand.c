@@ -25,6 +25,7 @@
 #include "gamestates/draw.h"
 #include "graphics.h"
 #include "hand_shadow.h"
+#include "pres/credits_letter.h"
 #include "libspu.h"
 #include "loaders.h"
 #include "memory.h"
@@ -43,25 +44,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* A letter of the credits: a HUD moby spelling a line, flying in, waiting,
- * then falling away. 100 of them at the overlay's end (D_8007589C),
- * D_800756E4 in use. */
-typedef struct {
-  u_char unk_0x0[4];
-  u_char m_State;    /* LETTER_* */
-  u_char m_Angle[3]; /* x, y, z, the moby's rotation */
-  u_char m_Spin[3];  /* added to m_Angle each tick */
-  u_char m_Timer;    /* ticks of flying in left */
-  short m_Vel[3];    /* x, y, z */
-  short m_Pos[3];    /* x, y, z: screen x and y, and the depth */
-  short m_Line;      /* the line it spells */
-  short m_Model;     /* its HUD model, the character */
-} CreditsLetter;
 static_assert(sizeof(CreditsLetter) == 0x1C && offsetof(CreditsLetter, m_Vel) == 0xC &&
                   offsetof(CreditsLetter, m_Pos) == 0x12 && offsetof(CreditsLetter, m_Line) == 0x18,
               "CreditsLetter");
-enum { LETTER_FREE, LETTER_IN, LETTER_PLACED, LETTER_OUT, LETTER_GONE };
-#define LETTER_SLOTS 100
 
 /* A line of the credits (D_80075708, from the part's data). */
 typedef struct {

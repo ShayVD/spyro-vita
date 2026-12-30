@@ -159,7 +159,44 @@ typedef struct PsxGpuWalk {
   int nd;                  /* with own: the records' mode of its list (g_psx_walk_nd's) */
   const uint32_t *nd_pool; /* with own: its records' pool (native_draw.c), nd_pool_cap words */
   uint32_t nd_pool_cap;
+  int keyed; /* terrain_gpu=2, 3 (#355): the vertices so far have depth keys */
+  int noted; /* the list being walked has a packet for the GPU (psx_vcache.h's notes); the game's walk's */
 } PsxGpuWalk;
+
+/* terrain_gpu=1, 2 and 3 (#355, docs/terrain-gpu.md; config: the Vita's default
+ * is 1 since #404, 0 everywhere else): each vertex a list's walk makes carries
+ * its triangle's depth key, 16 bits in the two bytes no GPU renderer reads:
+ * dither (high) and a (low). The low
+ * bit is 0 for an opaque terrain triangle, 1 for any other, and a larger key
+ * is nearer. A renderer draws the opaque terrain first, with a depth of
+ * 1 - key / 65536 tested (less or equal) and written, then the rest in
+ * order, tested only.
+ *  2: twice the triangle's place in the walk, so the picture is the walk's;
+ *  3: from its OT slot. What was put into the OT before the terrain counts
+ *     as one slot farther, so it stays under the terrain of its own slot,
+ *     and what came after it over it. The HUD's chain is over everything.
+ *  1: 3's keys, and the GPU draws the far and middle opaque terrain from the
+ *     level's buffers (#357, psx_terrain.h). Such a list begins with a split
+ *     of texture PSX_TERRAIN_TEXTURE: one triangle, a point, whose r, g and
+ *     b are the packet's number, low byte first.
+ * Vertices the walk left without keys (mode 0, a list it can't key, with 1 a
+ * list without a packet) have a = 255: not terrain. */
+#define PSX_KEY_OF(v) ((unsigned)(v)->dither << 8 | (v)->a)
+#define PSX_KEY_TERRAIN(v) (!((v)->a & 1))
+#define PSX_TERRAIN_TEXTURE ((TextureID)0x7E22A115u)
+#define PSX_TERRAIN_ID(v) ((uint32_t)(v)->r | (uint32_t)(v)->g << 8 | (uint32_t)(v)->b << 16)
+extern int g_terrain_gpu;
+/* The mode, before the first list; returns the mode now on (0 if there is no
+ * memory for its tables, or it isn't one) */
+int psx_terrain_gpu(int mode);
+/* since the last call (the platform's report): the lists keyed and those
+ * drawn as with 0, the triangles by kind, and for mode 3 the packets the
+ * tie rule puts on the other side of a terrain packet of their slot than the
+ * list has them */
+typedef struct {
+  unsigned lists, plain, terrain, semi, before, other, ties;
+} PsxTerrainStats;
+void psx_terrain_stats_take(PsxTerrainStats *out);
 
 /* What a walk of its own (stage 7f) draws with, in place of the GR_* calls,
  * which on the Vita are the game thread's command ring (D63): the vertex
@@ -180,6 +217,7 @@ void psx_gpu_draw_splits_own(PsxGpuWalk *w);
 
 /* the game thread's walk */
 PsxGpuWalk *psx_gpu_game_walk(void);
+extern int g_psx_own_noted; /* noted, of the presenter's (vcache.c): one walk at a time */
 
 /* The OT from p to its end: each packet's GP0 commands into the splits and
  * the vertex buffer (PsyCross's ParsePrimitivesLinkedList). single: p is

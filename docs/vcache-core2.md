@@ -328,7 +328,7 @@ Its maths is integer, so x87 precision doesn't matter, and its commit follows `r
 - **The helper commits on a private copy of the entry and publishes it with one CAS; the owner copies it in** (or takes the entry from the helper at any time and redoes it).
   - For: no owner ever waits, even when the helper is preempted.
   - Against: the commit needs a second, staged form for far places, log answers and the repeat record. The helper's snapshot of the entry races with an owner that takes it mid-copy, unless every `Entry` access becomes an atomic.
-  - Plan B if the wait counters show stalls.
+  - Plan B if the wait counters show stalls. **Since #272 attempt 2 this is the code** (see "Plan B in the code"): the staged form is a copy of the entry, its repeat and its records' log answers; the snapshot's race is a seqlock's read, checked against the claim word.
 - **The helper works out only the maths into a per-record array, and owners commit** (no claim at all).
   - For: the simplest. The helper writes nothing the others read.
   - Against: it moves the commit, plus a line from core 2 per record, onto the walk: ~1.5 ms more on core 1, which is 85% busy at 11,400.
@@ -358,3 +358,87 @@ Its maths is integer, so x87 precision doesn't matter, and its commit follows `r
 4. **Hardware A/B, with the owner's yes:** Artisans `owner60`, virtual vblanks, the owner's settings at MAX 400. Run `vc_helper=0, 1, 0, 1` and one `vc_helper=2`, then the Toasty route in real time, `0` and `1`.
    - Win: the game thread's ms at 6,900–9,000 and in the 11,400 stretch lower by more than the two base runs' spread; 2x where 1x held; the render thread's pictures and late vblanks unchanged; the walk's join no worse; worst wait under 100 µs.
    - Then the owner decides the default.
+
+## Plan B in the code (#272 attempt 2)
+
+Attempt 1 built the design above, in place. Vita3K then showed owners waiting up to 13 ms (owner60) and 62 ms (toasty60) on an entry the helper held, against the design's 100 µs.
+
+**Why the wait came from the protocol, not only from Vita3K.**
+- In the code a claim is never left unreleased: once the helper's CAS to H succeeds, `vh_segment` runs to its end with no exit, and the release of DONE follows.
+- `vh_table` checks `stop` only between entries. A segment's work is bounded by the entry's records above `cov`.
+- But the hold is not bounded in time. On the Vita the helper runs on core 2 at 0xA8, below the render thread (0x80) and a presenter there (0x9A) (`pres_thread.c` `vita_vchelp_init`). The kernel preempts it whenever either wakes, H or not. An owner that needs that entry then spins (`lz_collect`; `yield` is only a hint) until those threads block again: a picture's worth of the render thread's time, milliseconds.
+- So the length of a wait is the scheduler's, but the protocol allows it: any wait on H lasts as long as the holder is descheduled. Vita3K's host threads (the Mac's scheduler, no priorities, other sessions' processes) make it longer and rarer: 5–9 waits per 300 vblanks in attempt 1, 1.5–13 ms each.
+- The waits are bounded by the protocol only if an owner never needs the holder to run. That is plan B.
+
+**The protocol** (`vcache.c`: `vh_segment`, `vh_table`, `lz_collect`, `vh_adopt`, `stg_answer`):
+
+| `cl[e]` | Meaning | Who may move it |
+|---|---|---|
+| FRESH, Q\|idx, OWN | as above | as above |
+| W | the helper is working on its copy (was H) | helper → S (release CAS); owner → OWN (relaxed CAS: the copy dropped) |
+| S | its copy is staged, worked out up to `scov[e]` (was DONE) | owner → OWN (acquire CAS: the copy adopted) |
+
+- **The helper** takes FRESH or Q\|idx to W as before. Then:
+  - It copies the entry (and RP_ARRAY's `Rp`) and reads `cov` and the run's links (relaxed atomics). An acquire fence follows, and the claim word is read again: if it isn't W, an owner took the entry and may have written into what was read, so the copy is dropped.
+  - This is a seqlock's read. The owner's take is the writer's sequence step: after its CAS W → OWN it issues a release fence before writing the entry or turning its list round (`lz_flush`), so a copy that read any of those writes sees OWN in the check.
+  - A link that doesn't point down (`next ≥ r`, turned round under it) ends the run early. The check then fails.
+- It then works the run out oldest first on the copy, with `rtp_apply_in`, the same code as every other path. A constant `NULL` stage argument leaves the other callers' code as before. The repeat skip and keep go through `rp_skip_in`/`rp_keep_in` on the copy. Each record's log answer goes to the stage (`sans[r]`, and `sflag[r]` for the log word's `LOG_LC`/`LOG_CL`; 0 means none). The answer comes from `ans_in`, which `log_answer_in` uses too.
+- Then it stores the copy (`se[e]`, `srp[e]`) and its end (`scov[e] = top + 1`) and stages with a release CAS W → S. If the CAS fails, an owner took the entry meanwhile: the copy is dropped, and its projections are taken off the helper's worked-out count, since the owner counts them.
+- An lfar or far slot the dropped copy took stays unused until the table's reset. The count of such slots shows in `far_full` if a frame ever fills the array.
+- **It never writes the entry, its log places, `cov` or the list.** It doesn't take an entry twice: once an entry is S or OWN, its later records are the owner's, and the helper passes it by. Attempt 1 took DONE back for records after `cov`.
+- **The owner** (`lz_collect`) never waits:
+  - FRESH/Q → OWN as before.
+  - W → OWN: takes the entry from the helper. The release fence above follows, and `VCR_DROP` counts it.
+  - S → OWN with acquire, then `vh_adopt`. It walks the records from `scov − 1` down to `cov` and writes their staged answers into `lc[q]` and the log word's flags. It copies the entry's candidates and tag (relaxed, as the probes read it) and RP_ARRAY's `Rp`, then sets `cov = scov`. `VCR_ADOPT` counts it.
+  - Then `lz_flush` works out what is above `cov` and clears `T_PEND`, as before.
+- **The game thread** treats W and S as attempt 1 treated H and DONE: a new keep is appended after `top` and left for the owner. The keep rule still keeps under W, so an at-once record doesn't drop the helper's copy.
+- **Why the answers are the same.** Each of an entry's projections is worked out once, in record order, by the same `rtp_apply_in`, from the same starting state. That state is either the entry itself (the owner, OWN) or a copy of it that no owner wrote into (the seqlock's check). Exactly one of the two results is kept: the owner's if it took W, the copy if it adopted S. The log answers it adopts are the ones the owner would have written to the same places.
+- **What it costs:**
+  - The helper: a 40-byte copy and a fence per entry.
+  - The owner, on an adopted entry: the records' list walked again, one answer copied per logged record, a 40-byte copy. Attempt 1 needed one acquire CAS instead. The lines are the ones the owner read from core 2 in attempt 1 anyway: the entry, and the `lc` places the helper wrote.
+  - Memory: the stage is about 530 KB a table (`se` 330 KB, `srp` 99 KB, `sans` 64 KB, `scov` and `sflag` 16 KB each), in the helper's words, allocated once per table (`vh_begin`).
+
+**What still waits:** the table's reuse (`vh_stop`, at most once a frame). The game thread spins while the helper is inside the table it is about to reset. Without the spin, a stale helper could claim an entry of the new frame. A helper preempted inside that table makes the game thread wait as long. The `vchelp` line now gives the count and the worst (`hs_max`). Bounding it would need the frame's generation in the claim word; not done.
+
+**The race test** (`test_vcache_helper_real`):
+- It gains a pause: 1 in 4–64 of the helper's segments sleeps 20–275 µs, at W, before the copy's check or before the stage. Owners then take entries from it, as the render thread's preemptions make them do on the Vita (about 500 drops in a run).
+- Plan B's mutants:
+  1. The helper stages with a plain store whatever the claim word, so an owner's take is lost.
+  2. An owner adopts a copy but not its end (`cov`).
+  3. `lz_flush` ignores `cov` (unchanged).
+- Attempt 1's mutants 1 (an owner works out an entry the helper holds) and 2 (the helper clears `T_PEND`) have no place left.
+- The model test (`test_vcache_helper.c`) still models attempt 1's protocol.
+
+**Checked (#272 attempt 2, run folder `runtime/autopilot/runs/vita/issue-272-2`):**
+- **Race test** on the i686 host under ctest: 54/54, `vcache_helper_real` and its stress pass, and its three mutants fail as they must. Natively on Apple silicon (arm64, weakly ordered like the A9) under ThreadSanitizer: 0 reports with the pauses, 500+ copies dropped a run, 0 answers different, and the three mutants fail. In attempt 1 the i686 toolchain had no TSan, so this run is new.
+- **Host same answers, strict** (FNV per polygon from clean objects, D168): the plan B build (b0065f3's code) against develop 74e7cd6, which has #331's names table (D309). Route Si included:
+  - `VC_HELPER=1`: 8/8 routes identical (`sa-summary-h1.txt`).
+  - `VC_HELPER=2`: 8/8 (`sa-summary-h2.txt`).
+  - `VC_HELPER=0`: 8/8 (`sa-summary-h0.txt`).
+  - The other lazy modes with `VC_HELPER=1` (`--walk-lazy` on Tw, D60w, Hw; `VC_LAZY_LOGIC=3` on Sq, D60q): 5/5 (`sa-summary-h1x.txt`).
+  - On the host the helper takes most kept projections: on Si at 16,500 it worked out 3,248 projections (1,804 entries), and dropped no copies.
+  - Before plan B, the branch at 6f1b75b passed Si with `VC_HELPER` 0, 1 and 2 (`sa-pre-planb/`): D309 removed attempt 1's Si difference.
+- **Vita3K, 25 runs** (the 9 routes with the default, 8 with `vc_helper=2`, 8 with `vc_helper=1`): every picture identical to `base-e603aaa`, and dark-hollow to `issue-311-1`, at `--max-diff 0 --tol 0 --edge 0`, each on its first try.
+- **Vita3K's `vchelp` lines with `vc_helper=1`:**
+  - owner60: the helper works out about 2,300 projections a vblank (6,600–9,000) and adopts 1,700 entries. Owners take 90 a vblank before it, and drop 37 copies in the whole run, without waiting.
+  - toasty60 (11,500–15,000): 2,900 a vblank.
+  - The table handovers never waited (worst 0 µs) on any route, and `far_full` is 0 everywhere.
+- **Counters against `issue-318-1`** (the post-D281 base):
+  - The deterministic counters are the same in every mode: `gl.*`, `vbo.bytes`, `ot.packets`, `vc.proj`, `vc.polys`, `vc.verts`, `vc.probe`.
+  - `vc.walk.rec` falls from 936 to 75 a vblank (owner60) and from 979 to 188 (toasty60); the helper takes them.
+  - `vc.div`, `vc.lines`, `vc.invalid` and `vc.clamped` rise with modes 1 and 2, as in attempt 1: the at-once record is lean (D281, uncounted) and the kept ones are counted.
+  - Two default runs of the one VPK spread `vc.invalid`/`vc.clamped` by 8% and `vc.rec.*`/`vc.walk.*` by up to 18% (owner60), and `vc.div` by 5% (toasty60). Only changes past that spread are real.
+
+## Where #272's code departs from this design
+
+Recorded by #272 attempt 1 (the code in `vcache.c`, `pres_thread.c`, `main.c` and `tests/vcache/test_vcache_helper_real.c`):
+
+- **The Vita thread lives in `pres_thread.c`** (`vita_vchelp_init`, `spyro_vchelp`, the semaphore `spyro_vchelp_go`), not a new `vchelp.c`: the issue's file list had no new platform file, and the presenter's file already holds the other core-2 thread. Priority, stack, core and the 1 ms timeout are as above. The `vchelp N:` line is printed from `vita_pres_report`, only when `vc_helper` isn't 0.
+- **The host's pthread lives in `vcache.c`** (`VH_HOST_THREAD`: Linux and macOS builds that aren't the Vita), not the linux32 layer, for the same reason; `VC_HELPER=1` starts it once from `psx_vcache_enable`, and falls back to 0 if it can't be created. Its sleep is a condition variable with a signal flag.
+- **The generation word of a published row** (`PROJ_GEN`, which `same_ngte` may rewrite on a row the helper reads) is stored and read as a relaxed atomic. Either value names the same registers, so the answers can't change; the atomic only removes the data race.
+- **The helper publishes its counts (`Sink` 2) when it goes idle**, not only at the frame's end: on a single-table run (the host's inline walk) it is always stopped before the end, and its counts would never reach `g_vcache_rec[2]`.
+- **No fast path on `final`**: the helper rereads `pub` and `final` each scan; the publish every 32 keeps is the only batching.
+- **`far_full`** already reached the Vita's log on the `vcache far:` line (#296) and reaches the `vchelp` line; the perfcount keys (`vc.far_full`, `vc.help.rec`, `vc.help.ents`, `vc.help.behind`, `vc.help.steal`, `vc.help.wait`) need `src/platform/vita/perfcount.c`, which #272's file list left out. They are a checked patch (`runs/vita/issue-272-1/perfcount.patch`, built clean) for the coordinator to apply.
+- **The counters' homes:** `VCR_BEHIND` is the game thread's (`g_vcache_rec[0]`), `VCR_STEAL` and `VCR_WAIT`/`VCR_WAIT_US` the owner's that took or waited (`[0]` or `[1]`), `VCR_ENTS` and the helper's work `[2]`. The worst wait, the busy time and the handshake's waits are plain words read by `psx_vcache_helper_stats`.
+- **The race test against the real code** (`test_vcache_helper_real`) is built with `VH_TEST`, which adds a delay hook in the helper's segment and three mutants (the owner skips the claim; the helper leaves `T_PEND` set; `lz_flush` ignores `cov`). In the shipped builds the hooks compile to nothing. ThreadSanitizer isn't in the i686 toolchain, so that run of the race test was not done.
+- **Same answers, route Si (closed by D309).** In attempt 1, one polygon of Si (30 Hz, `--interp`) differed from develop 8fb93ee with every `vc_helper` (`runs/vita/issue-272-1/`). The cause was the names table's layout-dependent placement (#331, D309), not #272. With develop 74e7cd6, attempt 2 matches on every route, in every mode (above).

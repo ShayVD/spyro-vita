@@ -1,0 +1,17 @@
+# Settings for Encore's v3k_run.sh and hw_run.sh, for the draw-path test (README.md). It shares the game's
+# data folder, and with it the lock that keeps two runs apart; the runner sets the game's files aside.
+HW_TITLE_ID=SPYT00367
+HW_NAME="Spyro drawpath test"
+HW_DATA=ux0:data/spyro
+HW_LOG=drawpath.log
+HW_STOP_RE='done, exiting'
+HW_HANG_RE=
+HW_VPK=build/drawpath/drawpath.vpk
+HW_TIMEOUT=180
+HW_QUIET_S=0
+HW_POLL_S=3
+HW_NAMES=()
+HW_COLLECT=()
+HW_SAVE_DIR=
+hw_config_base() { :; }
+v3k_config_base() { :; }

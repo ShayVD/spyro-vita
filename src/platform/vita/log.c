@@ -32,8 +32,6 @@ static int s_async;
 static char s_early[4096]; /* lines before vita_log_open (enc_platform_init's) */
 static int s_early_n;
 
-const char *vita_data_dir(void); /* main.c: ux0:data/spyro through enc_path (#287) */
-
 static void put(const char *buf, int n) {
   if (s_fd < 0 && n > 0 && n <= (int)sizeof s_early - s_early_n) { /* not open yet: kept */
     memcpy(s_early + s_early_n, buf, n);

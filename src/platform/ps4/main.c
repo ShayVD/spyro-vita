@@ -265,6 +265,10 @@ static void read_config(void) {
       g_ps4_opts.shader_compile = n;
     else if (!strcmp(key, "gpu_vsync"))
       g_ps4_opts.gpu_vsync = n;
+    else if (!strcmp(key, "grid_corner")) /* the Vita's (#386, #401), as the next */
+      psx_vcache_set_grid_corner(n);
+    else if (!strcmp(key, "sky_cut")) /* (#381, #401) */
+      psx_vcache_set_sky_cut(n);
     else if (!strcmp(key, "menu_test"))
       parse_list(v, g_ps4_opts.menu_test, &g_ps4_opts.nmenu_test, PS4_MAX_MENU_TEST);
     else if (!strcmp(key, "config_version"))
@@ -397,6 +401,11 @@ static void *game_thread(void *arg) {
   psx_vcache_set_lazy(0);
   psx_vcache_set_lazy_logic(1);
   ps4_picture_init(); /* the PICTURE rows: the GPU's options, the draw distance */
+  {
+    char rules[320];
+    psx_vcache_rules_line(rules, sizeof rules); /* #401 */
+    host_log("%s", rules);
+  }
   nd_init(host_log);
   if (ps4_pad_init() != 0)
     ps4_notify("Spyro: no controller (scePad). See spyro.log.");

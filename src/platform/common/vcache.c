@@ -200,36 +200,119 @@
 #ifdef __vita__
 #include <psp2/kernel/processmgr.h>
 #endif
+/* #272: the host's helper thread (psx_vcache_set_helper; the Vita's is
+ * pres_thread.c's) */
+#if !defined(__vita__) && (defined(__linux__) || defined(__APPLE__))
+#define VH_HOST_THREAD 1
+#include <pthread.h>
+#include <sched.h>
+#else
+#define VH_HOST_THREAD 0
+#endif
 
 #include "psx_arena.h" /* #222: g_psx_arena_base, PSX_MEM_SIZE (cx_ofs) */
 #include "psx_gpu.h"
+#include "psx_sky_cut.h" /* #381 */
 #include "psx/gtereg.h"
 #include "psx/libgpu.h"
 #include "../../game/gte_native.h" /* NgteProj, NgteRtp: the native projections' record (#205) */
 
 void PsyX_Log(const char *fmt, ...); /* the platform's log (gpu_walk.c's too) */
 
+/* tests/vcache/test_vcache_helper_real.c compiles this file with VH_TEST: a
+ * delay before each of the helper's projections (to widen the windows), a
+ * pause now and then while it has an entry in W (a preemption: before its
+ * copy's check, 0, and before it stages it, 1; #272 attempt 2) and its
+ * mutants, one deliberate error each, which it must catch. Every other
+ * build compiles them out. */
+#ifdef VH_TEST
+extern int g_vh_test_mutant;
+void vh_test_delay(void);
+void vh_test_pause(int where);
+#define VH_MUTANT(m) (g_vh_test_mutant == (m))
+#define VH_DELAY() vh_test_delay()
+#define VH_PAUSE(w) vh_test_pause(w)
+#else
+#if VC_CHECK /* tools/vcache_check.sh's host build (below, ck_env) */
+static int s_ck_mutant;
+#define VH_MUTANT(m) (s_ck_mutant == (m))
+#else
+#define VH_MUTANT(m) 0
+#endif
+#define VH_DELAY() ((void)0)
+#define VH_PAUSE(w) ((void)0)
+#endif
+
 /* 8192 entries (320 KB) stay in the A9's L2; a frame projects up to ~4100
  * distinct points (logs/run6-host-demo-vcache2), and recording stops at
  * 3/4 full rather than probe far */
+#ifndef VC_CHECK
+#define VC_CHECK 0
+#endif
+#if VC_CHECK
+/* tools/vcache_check.sh's host builds: 1 writes every polygon's answers (ck_poly,
+ * VC_CHECK_OUT), 2 is the reference as well: room for every key and every place, and
+ * it stops where it has none after all (CK_ROOM). VC_CHECK_MUTANT: a VH_MUTANT, to
+ * show the check catches it. No other build has any of it. */
+__attribute__((constructor)) static void ck_env(void) {
+  const char *const m = getenv("VC_CHECK_MUTANT");
+  s_ck_mutant = m ? atoi(m) : 0;
+}
+#endif
+#if VC_CHECK == 2
+#define CK_ROOM(ok, what)                                                                          \
+  do {                                                                                             \
+    if (!(ok)) {                                                                                   \
+      fprintf(stderr, "vcache_check: the reference has no room for " what "\n");                   \
+      abort();                                                                                     \
+    }                                                                                              \
+  } while (0)
+#else
+#define CK_ROOM(ok, what) ((void)0)
+#endif
 #define VC_BITS 13
+#if VC_CHECK == 2 /* (level 51 at 4x: over 8,191 keys and 16,384 points in a frame) */
+#define VC_SIZE (1u << (VC_BITS + 1))
+#define VC_PROBE VC_SIZE
+#define VC_MAX (VC_SIZE - 1)
+#define VC_LOG 49152 /* (never full, so resolve reads every frame's) */
+#define VC_XLOG 8192u
+#define VC_XLFAR 8192
+#define VC_FAR 8192
+#define VC_LFAR 8192
+typedef uint32_t LogW;
+#define LOG_LC 0x80000000u
+#define LOG_CL 0x40000000u
+#define LOG_NONE 0xFFFFFu
+#define LOG_E(x) ((x) & LOG_NONE)
+#else
 #define VC_SIZE (1u << VC_BITS)
 #define VC_PROBE 32
+#define VC_MAX (VC_SIZE * 3 / 4) /* entries per frame before recording stops */
+#define VC_FAR 1024 /* exact positions out of a candidate's int16 range, per frame (#178) */
+#define VC_LFAR 1024   /* those places out of a candidate's int16 range, per frame (#192) */
+#define VC_LOG 8192  /* projections a frame in the order they came (#183) */
+#define VC_XLOG 8192 /* places past a full log (#237), and the far ones' positions */
+#define VC_XLFAR 512
+#define LOG_LC 0x8000u /* a log place's flag: lc holds its answer (#181) */
+#define LOG_CL 0x4000u /* ... a clamped projection's (#192: its own place, in lc or lfar) */
+#define LOG_E(x) ((x) & 0x3FFFu) /* a log place's entry (#378: the overflow's too), or LOG_NONE */
+/* #378: the place of a projection with no entry at all (its probe ran out and the
+ * overflow is full, or the frame has its VC_MAX entries). It is kept so the places
+ * after it stay where the renderers' grids expect them (derive_place's a + b - o),
+ * and it names no entry: never a slot's index, see each reader. */
+#define LOG_NONE 0x3FFFu
+typedef uint16_t LogW; /* a log place's word */
+#endif
 /* #221: entries a frame for records whose probe ran out, apart from the
  * table's slots (s[VC_SIZE...]; ov_find) */
 #define VC_OV 64
-#define VC_MAX (VC_SIZE * 3 / 4) /* entries per frame before recording stops */
 #define VC_CANDS 4
-#define VC_FAR 1024 /* exact positions out of a candidate's int16 range, per frame (#178) */
 #define FAR_MARK INT16_MIN /* a candidate's dy: dx is the far array's index (fix8 never gives it) */
 #define VREF_CAND_SHIFT 24 /* which of the entry's candidates (VREF bits 24-25) */
 #define VC_DER 512   /* keys a frame's polygons derived (#183) */
-#define VC_LOG 8192  /* projections a frame in the order they came (#183) */
 #define VC_NOSEQ 0xFFFFu
-#define LOG_LC 0x8000u /* a log place's flag: lc holds its answer (#181) */
-#define LOG_CL 0x4000u /* ... a clamped projection's (#192: its own place, in lc or lfar) */
-#define VC_LFAR 1024   /* those places out of a candidate's int16 range, per frame (#192) */
-#define LOG_E(x) ((x) & 0x1FFFu) /* a log place's entry */
+#define VC_DROP 65536u /* bits (a power of two): a frame of level 51 at 4x has up to 2,109 such keys, 3 in 100 of them */
 
 enum { E_VALID = 1, E_INVALID = 2, E_AMBIGUOUS = 3 };
 
@@ -311,7 +394,7 @@ _Static_assert(sizeof(Entry) == 40, "an entry stays 40 bytes (#159)");
 #define VC_TAG_LD(e) __atomic_load_n(&(e)->tag, __ATOMIC_RELAXED)
 #define VC_TAG_ST(e, v) __atomic_store_n(&(e)->tag, (uint32_t)(v), __ATOMIC_RELAXED)
 #define VC_LOG_LD(tb, r) ((unsigned)__atomic_load_n(&(tb)->log[r], __ATOMIC_RELAXED))
-#define VC_LOG_ST(tb, r, v) __atomic_store_n(&(tb)->log[r], (uint16_t)(v), __ATOMIC_RELAXED)
+#define VC_LOG_ST(tb, r, v) __atomic_store_n(&(tb)->log[r], (LogW)(v), __ATOMIC_RELAXED)
 
 /* A key with no entry whose position a polygon derived (#183): the same
  * for every polygon of the frame that uses it, so they don't crack apart.
@@ -348,10 +431,10 @@ typedef struct {
 #define HK_NOPROJ(h) (!(h)->placed && (h)->low && !(h)->dead)
 
 /* A renderer context's primitives in a frame (#211, psx_vcache.h VCX_*):
- * [lo, hi), when w24 the primitive buffer's offsets in the game's memory
- * (cx_ofs, #222: the walk may read them from walk.c's copy, whose
- * addresses map to the same offsets; usable only if ok, both ends in one
- * block), else a record pool's whole addresses (native_draw). #244: the
+ * [lo, hi), when pb the primitive buffer's by cx_ofs (#222: the walk may
+ * read them from walk.c's copy, whose addresses map to the same offsets;
+ * usable only if ok, all in one block: #366, wherever its 16 MB boundaries
+ * are), else a record pool's whole addresses (native_draw). #244: the
  * counters and the placement's gates alike; until #244 the gates compared
  * the low 24 bits, which in the native build (the Vita's, neither block
  * 16 MB-aligned) never matched a primitive read from the copy */
@@ -363,7 +446,7 @@ typedef struct {
 #define FR_ALT(key) VCD_CORNER(key, 15u)
 typedef struct {
   uintptr_t lo, hi;
-  uint8_t cx, w24, ok;
+  uint8_t cx, pb, ok;
 } Cx;
 
 /* #216: a glow's or moby shadow's own point (psx_vcache.h VCD_OWN,
@@ -394,9 +477,17 @@ typedef struct {
   float dx, dy;
   float w[VC_CANDS];
   uint8_t n, dead, placed;
+  uint8_t back; /* #386: ... and how many projections before its grid's last */
   uint16_t r; /* a moved corner's projection, its place in the frame's order (SP_NOR: a split point) */
 } Sp;
 #define SP_NOR 0xFFFFu
+#define GK_BITS 4096u /* (#386: a frame moves up to about 300) */
+static inline unsigned gk_bit(uint32_t key) { return key * 0x9E3779B1u >> 20 & (GK_BITS - 1); }
+/* #401: on in every build unless a value is set: the one place for both defaults */
+int g_vc_grid = 1;         /* grid_corner= (psx_vcache.h) */
+static int s_sky_want = 1; /* sky_cut=, the wish: g_sky_cut is whether it has its lists */
+VcGridStats g_vc_grid_stats[2];
+#define GS_ADD(c) __atomic_store_n(&(c), (c) + 1, __ATOMIC_RELAXED) /* (one walk writes it, the report reads it) */
 
 /* #310: a saturated projection named by the renderer that made it. A far
  * moby's vertex whose IR1 or IR2 saturated, or a close one's whose SX or SY
@@ -419,7 +510,8 @@ typedef struct {
  * VCD_NAMED is the who past psx_vcache.h's list (VCD_WHO_N): no hand-over
  * counter (hooked) has a place for it, and none is made. */
 #define VCD_NAMED VCD_WHO_N
-#define VC_NM 4096 /* names and kept vertices a frame */
+#define VC_NM_BITS 12
+#define VC_NM (1u << VC_NM_BITS) /* names and kept vertices a frame */
 #define NM_NEAR 0.5f /* two named points this close under one key and anchor: the first kept (nm_put) */
 #define NM_LIM 1048576.0f /* a named point's place from its key: a clamped one lies far off the screen */
 /* the counters, per kind of frame (the `vcache named:` line) */
@@ -438,6 +530,9 @@ enum {
   NM_SEV_SPYRO,
   NM_SEV_LIT,
   NM_SEV_OTHER,
+  NM_UV_TRIED, /* #325: MobyDraw and SpecDraw polygons looked at again by u/v or colour */
+  NM_UV_FOUND, /* ... vertices found from a kept one */
+  NM_UV_POLYS, /* ... their polygons */
   NM_N
 };
 static unsigned s_nm[2][NM_N];
@@ -455,6 +550,23 @@ enum {
   OP_INV_RING,   /* DragonRing */
   OP_INV_MOBY,   /* MobyDraw */
   OP_INV_OTHER,
+  /* #312: polygons found whole whose depths no choice brought under 4 times
+   * apart (spread), drawn perspective-correct after all (spread_fix): a
+   * MobyDraw polygon, every vertex one candidate; a world polygon with a
+   * corner the grid moved onto another point's key (its vertices so) */
+  OP_SPR_MOBY,
+  OP_SPR_MOVED,
+  OP_SPR_MOVED_V,
+  /* #336: a near model's polygons drawn at the GTE's capped divide
+   * (near_model), by renderer, their vertices capped, and the polygons left
+   * as they were since a vertex's capped place isn't its key's */
+  OP_NR_MOBY,
+  OP_NR_LIT,
+  OP_NR_SPEC,
+  OP_NR_SPYRO,
+  OP_NR_V,
+  OP_NR_MIXED, /* ... those with a vertex past the cap too */
+  OP_NR_OFF,
   OP_N
 };
 static unsigned s_op[2][OP_N];
@@ -464,19 +576,22 @@ static unsigned s_opv[OP_N]; /* the report's: the run's or the window's (op_take
 /* #237: a frame's order past its log. A frame whose log is full (VC_LOG
  * projections: only the host's 2x Stone Hill has had one) keeps placing its
  * later projections here, at places VC_LOG on, with their own answers
- * (lc's, #181) and far places (lfar's, #192), apart from the log. Only the
- * names read them (the own points, #216, a moved corner's place, #229, and
- * the walk's own-point step): derive's order and resolve (log_index's
- * last/prev chains, idx_gen) read the log alone, as before, and resolve
- * still gives up on such a frame (RW_FULL), so every answer the log gave is
- * the same. Made the first time a table's log fills (malloc, as the lazy
- * store): a table that never fills one gains nothing. */
-#define VC_XLOG 8192
-#define VC_XLFAR 512
+ * (lc's, #181) and far places (lfar's, #192), apart from the log. The names
+ * read them (the own points, #216, a moved corner's place, #229, and the
+ * walk's own-point step), and since #378 derive's order (derive_place): the
+ * last/prev chains go on through them (log_index), so a corner the grid
+ * moved late in such a frame is found at its own projection as one early in
+ * it is; it used to stay at the pixel it was moved to, up to 37 pixels
+ * off. resolve still gives up on such a frame (RW_FULL) and so never walks
+ * a chain with a place past the log. Made the first time a table's log fills
+ * (malloc, as the lazy store): a table that never fills one gains nothing. */
 typedef struct {
-  uint16_t log[VC_XLOG]; /* as Table log: the entry, LOG_LC, LOG_CL */
+  LogW log[VC_XLOG]; /* as Table log: the entry, LOG_LC, LOG_CL */
   Cand lc[VC_XLOG];
   float lfar[VC_XLFAR][2];
+  /* #378: Table prev of the whole order, the log's places and these, in such
+   * a frame (written by the walk, log_index; ord_prevs) */
+  uint16_t prev[VC_LOG + VC_XLOG];
 } Xlog;
 
 struct Lazy; /* the projections kept for later (#193, #179; below) */
@@ -493,10 +608,19 @@ typedef struct {
    * they're recorded. The walk's
    * first derivation of the frame (idx_gen) indexes them: each entry's
    * last (last, VC_NOSEQ: none) and the one before it under the same
-   * entry (prev). */
+   * entry (prev; #378: xl's prev in a frame with places past the log). */
   unsigned nlog;
   uint32_t idx_gen;
-  uint16_t log[VC_LOG], prev[VC_LOG], last[VC_SIZE + VC_OV];
+  unsigned idx_n; /* #378: ... and how many it had then (ord_n) */
+  LogW log[VC_LOG];
+  uint16_t prev[VC_LOG], last[VC_SIZE + VC_OV];
+  /* #378: how many of the frame's projections have no entry (LOG_NONE), and a bit
+   * for the key of each, by a hash (VC_DROP bits, made the first time the table has
+   * one; NULL: none yet, or no memory): a corner on one has no entry because of
+   * that, not because its grid moved it (derive_place). And for the key such a
+   * point was moved to (own_self): nothing says where it belongs */
+  unsigned ndrop;
+  uint32_t *drop;
   /* The answer of each projection a key with different points (or one
    * made ambiguous) had after its first (#181), at its log place, flagged
    * LOG_LC there: position as a candidate's, w > 0 its depth, w < 0 minus
@@ -545,6 +669,9 @@ typedef struct {
   Rp rp[VC_SIZE + VC_OV];
   /* #229 (last, as above): the world's points kept as their piece's own */
   Sp sp[VC_SP];
+  /* #386 (last, as above): with grid_corner=1, the keys the grids' moved
+   * corners were named under in frame gk_gen, a bit each by their hash */
+  uint32_t gk_gen, gk[GK_BITS / 32];
   /* #221 (last, as above): the frame whose records last made an overflow
    * entry (the walk looks there only in that frame; 0: none) */
   uint32_t ov_gen;
@@ -569,6 +696,10 @@ typedef struct {
   /* #310 (last, as above): the saturated projections their renderers named,
    * and the drawn vertices kept at them (VCD_NAMED, above) */
   Ow nm[VC_NM];
+  /* #336 (last, as above): H, OFX and OFY of a projection of this table's
+   * whose divide overflowed (near_note; H 0: none yet), relaxed: the owner
+   * and the core-2 helper both write them, every renderer's the same */
+  int nr_h, nr_ofx, nr_ofy;
 } Table;
 
 /* #237: the frame's order, the places past the log too: how many, and
@@ -672,8 +803,12 @@ typedef struct {
   VCacheStats st;
   unsigned lc_line; /* #296: Sink lc_line */
 } __attribute__((aligned(64))) Acc;
-static Acc s_acc[2]; /* [0] the game thread's (the logic draw's records), [1] its walk's */
-unsigned g_vcache_rec[2][VCR_N];
+/* [0] the game thread's (the logic draw's records), [1] its walk's, [2] the
+ * core-2 helper's (#272, vc_helper=1; published by its own thread as it
+ * leaves a frame's table) */
+static Acc s_acc[3];
+unsigned g_vcache_rec[3][VCR_N];
+static int s_vh_mode; /* #272: psx_vcache_set_helper (0, 1 or 2; below, with the store) */
 #define SINK_ACC(side)                                                                             \
   {s_acc[side].work, s_acc[side].cost, &s_acc[side].st, s_acc[side].rec, &s_acc[side].lc_line}
 static unsigned s_pres_lc_line; /* #296: the presenter's Sink lc_line (one frame at a time) */
@@ -753,10 +888,13 @@ static inline void rp_clear(Table *tb, int i) {
  * fan was missed. Such a record now makes its entry in the overflow, apart
  * from the slots, so every slot holds what it held before (a later key's
  * probe ends where it did). An overflow entry takes no place in the frame's
- * order (#183), is worked out at once (not kept, #179), is no hand-over's
- * source (those look in the slots), and the walk looks there only for a
- * SkyDraw polygon's vertex with no entry (the sky's records are its own
- * exact projections): every other polygon finds what it found before. */
+ * order (#183), is worked out at once (not kept, #179) and is no
+ * hand-over's source (those look in the slots). The walk looks there for a
+ * vertex with no entry in the slots, and only in a frame that has one there.
+ * Until #379 it did so for SkyDraw's polygons alone: another's vertex whose
+ * key was there was taken for one the grid had moved (derive), and found in
+ * an order its own projection is not in, so at a neighbour's place: a wall's
+ * corner 142 pixels off (Stone Hill at 2x). */
 static int s_ov = 1;
 void psx_vcache_set_overflow(int on) { s_ov = on != 0; }
 /* #228: the exact repeats whose maths was skipped, per kind of frame (each
@@ -793,9 +931,9 @@ static void cost_line(void) {
 #undef PER
   }
   { /* #179: the logic draw's records, the game thread's work and its walk's */
-    static unsigned rl[2][VCR_N];
-    unsigned r[2][VCR_N];
-    for (t = 0; t < 2; t++)
+    static unsigned rl[3][VCR_N];
+    unsigned r[3][VCR_N];
+    for (t = 0; t < 3; t++) /* (#272: [2] the helper's) */
       for (i = 0; i < VCR_N; i++) {
         const unsigned v = __atomic_load_n(&g_vcache_rec[t][i], __ATOMIC_RELAXED);
         r[t][i] = v - rl[t][i];
@@ -806,7 +944,16 @@ static void cost_line(void) {
              "walk worked out %u (%u divisions, %u table lines); %u never needed",
              r[0][VCR_KEPT], r[0][VCR_ONCE], r[0][VCR_WORKED], r[0][VCR_DIV], r[0][VCR_PROBES],
              r[0][VCR_LINES], r[0][VCR_STORE], r[1][VCR_WORKED], r[1][VCR_DIV], r[1][VCR_LINES],
-             r[0][VCR_KEPT] + r[0][VCR_ONCE] - r[0][VCR_WORKED] - r[1][VCR_WORKED]);
+             r[0][VCR_KEPT] + r[0][VCR_ONCE] - r[0][VCR_WORKED] - r[1][VCR_WORKED] -
+                 r[2][VCR_WORKED]);
+    if (s_vh_mode) /* #272: the helper's line, only with it */
+      PsyX_Log("vcache helper: vc_helper=%d; the helper worked out %u projections (%u entries, "
+               "%u divisions); the game thread worked out %u at once with the helper behind; "
+               "owners took %u entries before the helper (the game thread %u, the walk %u), "
+               "%u while it worked on them (its copies dropped) and adopted %u of its copies",
+               s_vh_mode, r[2][VCR_WORKED], r[2][VCR_ENTS], r[2][VCR_DIV], r[0][VCR_BEHIND],
+               r[0][VCR_STEAL] + r[1][VCR_STEAL], r[0][VCR_STEAL], r[1][VCR_STEAL],
+               r[0][VCR_DROP] + r[1][VCR_DROP], r[0][VCR_ADOPT] + r[1][VCR_ADOPT]);
   }
   { /* #228: the exact repeats skipped, since the last line */
     static unsigned hl[2], tl[2];
@@ -909,8 +1056,8 @@ static void sum_report(const VCacheStats k[2], VCacheStats *out) {
            out->sp_res, out->sp_part);
   /* #221 */
   PsyX_Log("vcache overflow: %u projections recorded in the overflow, their probe past %u slots "
-           "(none recorded before); %u vertices of SkyDraw polygons found there; %u not recorded "
-           "(table and overflow full) (ov=%d, #221)",
+           "(none recorded before); %u vertices found there; %u not recorded "
+           "(table and overflow full) (ov=%d, #221, #379)",
            out->ov_kept, VC_PROBE, out->ov_found, out->full, s_ov);
   /* #242 */
   PsyX_Log("vcache Spyro and shadows own: %u vertices found from their polygon's own clip point "
@@ -979,10 +1126,12 @@ static void nm_line(int window) {
            "(%u polygons of %u looked at); %u projections named, %u not their key's last; %u "
            "drawn vertices kept, %u with no name usable, %u not kept (full), %u a second within "
            "%g pixels of the first; left a clamped point among several: MobyDraw %u, SpecDraw %u, "
-           "SpyroDraw %u, LitDraw %u, other %u (#310)",
+           "SpyroDraw %u, LitDraw %u, other %u (#310); by u/v or colour: %u vertices found (%u "
+           "polygons of %u looked at again) (#325)",
            v[NM_FOUND], v[NM_POLYS], v[NM_TRIED], v[NM_NAMED], v[NM_NOSRC], v[NM_KEPT],
            v[NM_NONAME], v[NM_FULL], v[NM_MERGED], (double)NM_NEAR, v[NM_SEV_MOBY],
-           v[NM_SEV_SPEC], v[NM_SEV_SPYRO], v[NM_SEV_LIT], v[NM_SEV_OTHER]);
+           v[NM_SEV_SPEC], v[NM_SEV_SPYRO], v[NM_SEV_LIT], v[NM_SEV_OTHER], v[NM_UV_FOUND],
+           v[NM_UV_POLYS], v[NM_UV_TRIED]);
 }
 
 /* #318: s_opv, the run's or (window) the window's, before sum_report's
@@ -999,6 +1148,9 @@ static void op_take(int window) {
   }
 }
 
+static void hand_lines(int window); /* #375 */
+static void grid_lines(int window); /* #386 */
+static void sky_lines(int window); /* #381 */
 static void op_line(void) {
   PsyX_Log("vcache one point: %u vertices left ambiguous on a polygon with every vertex at one "
            "screen point, no area here or on the PS1 (SpyroDraw %u, other %u); left an invalid "
@@ -1007,6 +1159,17 @@ static void op_line(void) {
            s_opv[OP_ONE_SPYRO] + s_opv[OP_ONE_OTHER], s_opv[OP_ONE_SPYRO], s_opv[OP_ONE_OTHER],
            s_opv[OP_INV_SPYRO], s_opv[OP_INV_SHADOW], s_opv[OP_INV_RING], s_opv[OP_INV_MOBY],
            s_opv[OP_INV_OTHER]);
+  PsyX_Log("vcache spread kept: %u polygons found whole with depths 4x apart drawn "
+           "perspective-correct: MobyDraw %u (every vertex one candidate), world %u (%u corners "
+           "the grid moved onto another point's key, at their own projection) (#312)",
+           s_opv[OP_SPR_MOBY] + s_opv[OP_SPR_MOVED], s_opv[OP_SPR_MOBY], s_opv[OP_SPR_MOVED],
+           s_opv[OP_SPR_MOVED_V]);
+  PsyX_Log("vcache near models: %u polygons with a vertex nearer than H / 2 drawn at the GTE's "
+           "capped divide: MobyDraw %u, LitDraw %u, SpecDraw %u, SpyroDraw %u (%u vertices capped, "
+           "%u polygons with others past the cap); %u left at their exact places (#336)",
+           s_opv[OP_NR_MOBY] + s_opv[OP_NR_LIT] + s_opv[OP_NR_SPEC] + s_opv[OP_NR_SPYRO],
+           s_opv[OP_NR_MOBY], s_opv[OP_NR_LIT], s_opv[OP_NR_SPEC], s_opv[OP_NR_SPYRO],
+           s_opv[OP_NR_V], s_opv[OP_NR_MIXED], s_opv[OP_NR_OFF]);
 }
 
 /* (the host's, on the game thread with no other: the counts of the frame
@@ -1019,6 +1182,9 @@ void psx_vcache_stats_sum(VCacheStats *out) {
   sev_line(0);
   nm_line(0); /* #310 */
   op_line();  /* #318 */
+  hand_lines(0); /* #375 */
+  grid_lines(0); /* #386 */
+  sky_lines(0); /* #381 */
 }
 
 /* #181: the counters are never written by the report's thread (only the
@@ -1045,6 +1211,9 @@ void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
   sev_line(1);
   nm_line(1); /* #310 */
   op_line();  /* #318 */
+  hand_lines(1); /* #375 */
+  grid_lines(1); /* #386 */
+  sky_lines(1); /* #381 */
 }
 
 static inline uint32_t hash(uint32_t key) { return (key * 0x9E3779B1u) >> (32 - VC_BITS); }
@@ -1083,9 +1252,10 @@ static int find(Rec *r, int kind, uint32_t key, int add, unsigned *probes, Touch
 
 /* #221: key's entry in tb's frame gen in the overflow (s[VC_SIZE...]), or
  * (add, kind) a free one made for it, or -1. Only a record whose probe ran
- * out makes one, and only the walk's lookup of a SkyDraw polygon's vertex
- * reads one, so a scan of the few each frame. Its last (#183) is VC_NOSEQ:
- * no place in the frame's order. */
+ * out makes one, and only the walk's lookup of a vertex with no entry in
+ * the slots (#379: any polygon's) reads one, in such a frame, so a scan of
+ * the few each frame. Its last (#183) is VC_NOSEQ until log_index finds its
+ * places in the frame's order (#378: it has them, as a slot's entry does). */
 static int ov_find(Table *tb, uint32_t gen, uint32_t key, int add, int kind, unsigned *probes) {
   int i, fr = -1;
   for (i = VC_SIZE; i < (int)(VC_SIZE + VC_OV); i++) {
@@ -1223,6 +1393,7 @@ static int add_cand(Table *tb, Entry *s, int16_t dx, int16_t dy, float px, float
      * run past the cap, which reads as full until the table's reset. */
     const unsigned f = __atomic_fetch_add(&tb->nfar, 1u, __ATOMIC_RELAXED);
     if (f >= VC_FAR) {
+      CK_ROOM(0, "a far place");
       k->st->far_full++;
       return -1;
     }
@@ -1258,21 +1429,15 @@ static void xlog_answer(Table *tb, int q, unsigned state, int clamped, int16_t f
                         float px, float py, float w, float w_alt, unsigned *cost);
 /* (#259: cnt, a constant: the cost model's lines counted; 0 in the lean
  * record, FR_LEAN, which takes it inlined; log_answer, below, elsewhere) */
-static inline __attribute__((always_inline)) void log_answer_in(Table *tb, int q, unsigned state,
-                                                              int clamped, int16_t fx, int16_t fy,
-                                                              float px, float py, float w,
-                                                              float w_alt, const Sink *k, int cnt) {
+/* (#272 attempt 2: its answer into l and its log word's flags into lw,
+ * which it returns; the place's word is written by the caller:
+ * log_answer_in, or the helper's stage, stg_answer) */
+static inline __attribute__((always_inline)) unsigned ans_in(Table *tb, Cand *l, unsigned lw,
+                                                         unsigned state, int clamped, int16_t fx,
+                                                         int16_t fy, float px, float py, float w,
+                                                         float w_alt, const Sink *k, int cnt) {
   unsigned *const cost = k->cost;
-  unsigned lw;
-  Cand *l;
-  int keep;
-  if (__builtin_expect(q >= (int)VC_LOG, 0)) { /* #237: a place past the log */
-    xlog_answer(tb, q, state, clamped, fx, fy, px, py, w, w_alt, cost);
-    return;
-  }
-  l = &tb->lc[q];
-  lw = VC_LOG_LD(tb, q) | LOG_LC;
-  keep = state == E_VALID;
+  int keep = state == E_VALID;
   if (keep && fy == FAR_MARK) {
     const unsigned f = __atomic_fetch_add(&tb->nlfar, 1u, __ATOMIC_RELAXED);
     if (f < VC_LFAR) {
@@ -1282,6 +1447,7 @@ static inline __attribute__((always_inline)) void log_answer_in(Table *tb, int q
       if (cnt)
         cost[VCC_REC_LINES]++; /* a model: a line each */
     } else {
+      CK_ROOM(0, "a far place");
       k->st->far_full++;
       keep = 0;
     }
@@ -1296,7 +1462,20 @@ static inline __attribute__((always_inline)) void log_answer_in(Table *tb, int q
     l->dx = l->dy = 0;
     l->w = 0;
   }
-  VC_LOG_ST(tb, q, lw);
+  return lw;
+}
+static inline __attribute__((always_inline)) void log_answer_in(Table *tb, int q, unsigned state,
+                                                              int clamped, int16_t fx, int16_t fy,
+                                                              float px, float py, float w,
+                                                              float w_alt, const Sink *k, int cnt) {
+  unsigned *const cost = k->cost;
+  if (__builtin_expect(q >= (int)VC_LOG, 0)) { /* #237: a place past the log */
+    xlog_answer(tb, q, state, clamped, fx, fy, px, py, w, w_alt, cost);
+    return;
+  }
+  VC_LOG_ST(tb, q,
+            ans_in(tb, &tb->lc[q], VC_LOG_LD(tb, q) | LOG_LC, state, clamped, fx, fy, px, py, w,
+                   w_alt, k, cnt));
   if (cnt && (unsigned)q / 4 + 1 != *k->lc_line) { /* a model: written in order, 4 a line */
     *k->lc_line = (unsigned)q / 4 + 1;
     cost[VCC_REC_LINES]++;
@@ -1321,6 +1500,7 @@ static void xlog_answer(Table *tb, int q, unsigned state, int clamped, int16_t f
   const unsigned r = (unsigned)q - VC_LOG;
   Cand *const l = &x->lc[r];
   x->log[r] |= LOG_LC;
+  CK_ROOM(state != E_VALID || fy != FAR_MARK || tb->nxlfar < VC_XLFAR, "a far place past the log");
   if (state == E_VALID && (fy != FAR_MARK || tb->nxlfar < VC_XLFAR)) {
     if (clamped)
       x->log[r] |= LOG_CL;
@@ -1346,18 +1526,22 @@ static void xlog_answer(Table *tb, int q, unsigned state, int clamped, int16_t f
 /* #237: entry i's projection a place past the log (Xlog), made the first
  * time the table's log fills; -1 none (both full, or no memory: counted in
  * nlost, as every projection past a full log was before) */
+/* (#378: i LOG_NONE, a projection with no entry) */
 static int xlog_put(Table *tb, int i, unsigned *cost) {
   unsigned r;
   if (!tb->xl && !tb->xl_tried) {
     tb->xl_tried = 1;
     tb->xl = malloc(sizeof *tb->xl);
   }
-  if (!tb->xl || tb->nx >= VC_XLOG) {
+  if (!tb->xl || tb->nx >= VC_XLOG || VH_MUTANT(30)) { /* (30: the test's, no memory) */
+    CK_ROOM(0, "a place in the order");
     tb->nlost++;
+    if (!VH_MUTANT(31) && i != (int)LOG_NONE)
+      tb->last[i] = VC_NOSEQ; /* #378: (log_index sets it if i has a place; else it held an earlier frame's) */
     return -1;
   }
   r = tb->nx++;
-  tb->xl->log[r] = (uint16_t)i;
+  tb->xl->log[r] = (LogW)i;
   cost[VCC_REC_LINES] += (r & 15) == 0; /* written in order: a line every 16 */
   return (int)(VC_LOG + r);
 }
@@ -1385,6 +1569,13 @@ typedef struct {
   int tr; /* the translation isn't 0 */
   int ofx, ofy, h;
 } Pt;
+
+/* #336: the registers of a projection whose divide overflowed, for near_model */
+static __attribute__((noinline)) void near_note(Table *tb, const Pt *a) {
+  __atomic_store_n(&tb->nr_ofx, a->ofx, __ATOMIC_RELAXED);
+  __atomic_store_n(&tb->nr_ofy, a->ofy, __ATOMIC_RELAXED);
+  __atomic_store_n(&tb->nr_h, a->h, __ATOMIC_RELAXED);
+}
 
 static inline void pt_words(Pt *a, const int *proj, int vx, int vy, int vz) {
   const int *rm = proj, *tr = proj + PROJ_TR;
@@ -1414,24 +1605,38 @@ static inline void pt_ngte(Pt *a, const NgteProj *p, const NgteRtp *o, int vx, i
   a->ofx = p->ofx, a->ofy = p->ofy, a->h = p->h;
 }
 
+/* #272 attempt 2: the helper's copy of the entry it is working on, and
+ * where its log answers go (rtp_apply_in's stg: NULL elsewhere; the stage,
+ * LzHelp, below) */
+typedef struct VhStg {
+  Entry *e;
+  struct LzHelp *h;
+  unsigned r; /* the record's index */
+} VhStg;
+static void stg_answer(Table *tb, const VhStg *g, unsigned state, int clamped, int16_t fx,
+                       int16_t fy, float px, float py, float w, float w_alt);
+
 /* The projection's work once its entry (slot i of table tb) and its place
  * in the frame's order (q, -1: none) are known: the exact point, and the
  * entry's candidates and state (rtp_point, or lz_flush, #193, #179). k: where
  * its counts go. tp: the lines it touches, which the caller adds to the
  * cost. Returns whether the projection was clamped (its answer's, for the
  * repeat's record, #228). cnt (a constant): the cost model's counts (0:
- * the lean record, #259; every answer the same). */
+ * the lean record, #259; every answer the same). stg (#272 attempt 2): NULL,
+ * or the helper's copy of the entry, which it works on in place of slot i,
+ * and its stage, which takes the log answers (a constant NULL elsewhere:
+ * their code as before). */
 static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const Sink *k,
                                                               const Pt *a, uint32_t key, int sz,
                                                               int sf, int i, int q, Touch *tp,
-                                                              int cnt) {
+                                                              int cnt, const VhStg *stg) {
   unsigned *const cost = k->cost, *const work = k->work;
   VCacheStats *const st = k->st;
   const int sx = (short)(key & 0xFFFF), sy = (short)(key >> 16), h = a->h;
   const int vx = a->vx, vy = a->vy, vz = a->vz;
   const int64_t mx = a->mx, my = a->my, mz = a->mz; /* the 44-bit sums (Pt) */
   float x, y, z, r, iz, isz, ox, oy, ex, ey, gx, gy, qd, px = 0, py = 0, w = 0, w_alt = 0;
-  Entry *const s = &tb->s[i];
+  Entry *const s = stg ? stg->e : &tb->s[i];
   const unsigned prev = T_STATE(VC_TAG_LD(s));
   unsigned state = E_INVALID;
   int16_t fx = 0, fy = 0;
@@ -1441,6 +1646,13 @@ static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const S
    * still worked out, for the lookup's log of answers (its counters are
    * left as they were: only the answer is kept). */
   amb = prev == E_AMBIGUOUS;
+#define RTP_ANSWER()                                                                               \
+  do {                                                                                             \
+    if (stg)                                                                                       \
+      stg_answer(tb, stg, state, clamped, fx, fy, px, py, w, w_alt);                               \
+    else                                                                                           \
+      LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);                         \
+  } while (0)
   if (cnt && k->rec)
     k->rec[VCR_WORKED]++;
   /* Spyro's renderers always set sf. A depth of 0 or less (the GTE's SZ3
@@ -1482,6 +1694,8 @@ static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const S
     st->inv_key += !amb;
     goto done;
   }
+  if (__builtin_expect(h >= 2 * sz, 0))
+    near_note(tb, a); /* #336 */
   /* Maybe r_environment's x16 precision path: no translation, every
    * coordinate times 16 within +-4096. The grids' (env_hand.c GridVertex)
    * put x << 4 and y << 20 in one word, so a negative x borrows 1 from y:
@@ -1509,7 +1723,7 @@ static inline __attribute__((always_inline)) int rtp_apply_in(Table *tb, const S
 done:
   if (amb) { /* #181: only its answer */
     if (q >= 0)
-      LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);
+      RTP_ANSWER();
     return clamped;
   }
   if (state == E_INVALID)
@@ -1532,7 +1746,7 @@ done:
       set_state(s, E_AMBIGUOUS);
     }
     if (q >= 0) /* #181 */
-      LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);
+      RTP_ANSWER();
     return clamped;
   }
   /* Another projection under this key: the same point again (shared by
@@ -1550,14 +1764,15 @@ done:
    * projection's own answer after its first; under any other, every
    * projection is the first's point at one of the candidates' depths */
   if (prev != 0 && q >= 0 && (T_STATE(VC_TAG_LD(s)) != E_VALID || (VC_TAG_LD(s) & T_MULTI)))
-    LOG_ANSWER(cnt, tb, q, state, clamped, fx, fy, px, py, w, w_alt, k);
+    RTP_ANSWER();
   return clamped;
+#undef RTP_ANSWER
 }
 /* (#259: rtp_apply_in inlined in the logic draw's native record, rtp_apply
  * elsewhere: the same code) */
 static int rtp_apply(Table *tb, const Sink *k, const Pt *a, uint32_t key, int sz, int sf, int i,
                      int q, Touch *tp) {
-  return rtp_apply_in(tb, k, a, key, sz, sf, i, q, tp, 1);
+  return rtp_apply_in(tb, k, a, key, sz, sf, i, q, tp, 1, NULL);
 }
 
 /* Projections worked out when they're needed (#193, #179).
@@ -1634,7 +1849,104 @@ typedef struct Lazy {
    * helper (step 2) allocates it with its claim words; until then, and with
    * vc_helper=0, it is NULL: every record is above it, as before. */
   uint16_t *cov;
+  /* #272: the helper's words for this table (LzHelp, below), NULL with
+   * vc_helper=0 or 2 (lz_add, lz_collect: today's paths); cl its claim
+   * words, the same allocation */
+  struct LzHelp *h;
+  uint16_t *cl;
 } Lazy;
+
+/* The core-2 helper (#272, D270; docs/vcache-core2.md, the design and its
+ * proofs; tests/vcache/test_vcache_helper.c its model's race test,
+ * test_vcache_helper_real.c this code's).
+ *
+ * In Artisans at 60 Hz the game thread works out most of its projections
+ * at once, because the walk on core 1 has no time for more (D261, D264),
+ * while core 2 (the render thread's) has some. With vc_helper=1 a thread
+ * there works out the logic draw's kept projections while the game thread
+ * records, in record order, an entry at a time, on a copy (#272 attempt 2:
+ * docs/vcache-core2.md's plan B, so an owner never waits for it):
+ *  - the claim word cl[e] (CL_*) says who has entry e: FRESH or Q|idx
+ *    (kept records offered up to idx), OWN (the owner side: the game thread
+ *    while the frame records, the walk after the handover), W (the helper
+ *    is working on its copy), S (its copy, worked out up to scov[e], is
+ *    staged for the owner);
+ *  - the game thread offers its keeps with relaxed stores and CASes and
+ *    publishes the store (pub) with a release store every VH_PUB keeps and
+ *    at the frame's end (final);
+ *  - the helper takes an entry with a relaxed CAS below the pub it
+ *    acquired (-> W), copies it (a seqlock's read: the copy, an acquire
+ *    fence, the claim word again, so a copy an owner wrote into is never
+ *    used), works out its records from top down to cov[e] oldest first on
+ *    the copy with rtp_apply_in (their log answers into the stage, sans and
+ *    sflag), and stages it with a release CAS W -> S; it never writes the
+ *    entry, its log places or cov;
+ *  - an owner takes an entry in lz_collect, never waiting: FRESH/Q -> OWN
+ *    (relaxed, the helper then passes it by), W -> OWN (the helper's copy
+ *    is dropped: its CAS to S fails), S -> OWN (acquire; the staged copy,
+ *    its log answers and its cov adopted, vh_adopt); lz_flush then works
+ *    out what is above cov[e];
+ *  - before a table records again (done_hook) a seq_cst stop/inside pair
+ *    makes the helper leave it.
+ * Every projection of an entry is worked out once, in record order, on the
+ * entry or on the one copy that is adopted, with the same code: the same
+ * answers. The game thread keeps while the helper is less than VH_BACKLOG
+ * records behind, or by today's rule, or under an entry the helper is
+ * working on; else it works the projection out at once, as today. */
+#define CL_FRESH 0u
+#define CL_OWN 1u
+#define CL_W 2u
+#define CL_S 3u
+#define CL_Q 0x8000u
+#define CL_IDX(c) ((unsigned)(c)&0x1FFFu) /* (VC_LOG: 13 bits) */
+#define VH_BACKLOG 512 /* records the helper may be behind before the game thread works out at once */
+#define VH_PUB 32      /* keeps a publish */
+#define VH_WAKE 32     /* records behind before a publish wakes the helper */
+_Static_assert(VC_CHECK == 2 || VC_LOG <= 0x2000u, "a claim word's index is 13 bits"); /* (a kept record's, not a log word's entry) */
+_Static_assert(VC_SIZE + VC_OV <= LOG_NONE, "a log word's entry is 14 bits, one of them no entry's");
+_Static_assert((VH_PUB & (VH_PUB - 1)) == 0, "VH_PUB a power of two");
+#define VH_LINE(name) char name[60]
+typedef struct LzHelp {
+  unsigned pub, final; /* the game thread's: records published (release), the frame ended */
+  VH_LINE(p0);
+  unsigned hdone; /* the helper's: its next record (relaxed: the game thread's backlog) */
+  VH_LINE(p1);
+  unsigned stop; /* the reuse handshake (seq_cst): the game thread's ... */
+  VH_LINE(p2);
+  unsigned inside; /* ... and the helper's */
+  VH_LINE(p3);
+  unsigned fseq; /* the frame recording into it + 1 (release; the helper checks it's its frame) */
+  Table *tb;     /* its table (constant) */
+  VH_LINE(p4);
+  uint16_t cl[VC_SIZE + VC_OV];
+  uint16_t cov[VC_SIZE + VC_OV];
+  /* the stage (#272 attempt 2), written by the helper and read by an owner
+   * after its acquire CAS S -> OWN: each staged entry's copy, its records'
+   * end (cov once adopted) and its repeat (RP_ARRAY's), and per record (by
+   * its index) its log answer (sflag: the log word's LOG_LC | LOG_CL, 0 for
+   * none) */
+  uint16_t scov[VC_SIZE + VC_OV];
+  LogW sflag[VC_LOG];
+  Cand sans[VC_LOG];
+  Entry se[VC_SIZE + VC_OV];
+  Rp srp[VC_SIZE + VC_OV];
+} LzHelp;
+
+/* the helper's state: the game thread's frames, the tables they record
+ * into, and its sleep */
+static struct {
+  LzHelp *lz[2];  /* frame f's at [f & 1] (release: written before begun) */
+  unsigned begun; /* frames begun (release) */
+  unsigned frame; /* the game thread's: frames begun */
+  unsigned hd;    /* the game thread's: hdone, read every VH_PUB records */
+  unsigned nrec;  /* the game thread's: records, for that */
+  char pad0[44];
+  unsigned sleeping; /* the helper's sleep (seq_cst exchange, as gpu_thread.c s_rt_sleeping) */
+  const PsxVcacheHelperOps *ops;
+  char pad1[56];
+  unsigned busy_us, hs_wait, hs_max; /* (busy_us the helper's; hs_wait, hs_max the game thread's) */
+} s_vh;
+static uint16_t s_vh_run[VC_LOG]; /* the helper's: an entry's records, newest first */
 static int s_lazy = 1;       /* psx_vcache_set_lazy */
 static int s_lazy_logic = 1; /* psx_vcache_set_lazy_logic */
 /* the logic draw's frames since the presenter's last (#179), up to 255 */
@@ -1819,8 +2131,11 @@ static void lz_next(Table *tb, int lazy) {
   if (lazy && !tb->lz && !tb->lz_tried) { /* its store, once */
     tb->lz_tried = 1;
     tb->lz = malloc(sizeof *tb->lz);
-    if (tb->lz)
-      tb->lz->cov = NULL; /* #296: no helper (D270 step 2 allocates it) */
+    if (tb->lz) {
+      tb->lz->cov = NULL; /* #296: no helper (#272's vh_begin allocates them) */
+      tb->lz->h = NULL;
+      tb->lz->cl = NULL;
+    }
   }
   tb->lazy = lazy && tb->lz;
   if (tb->lz)
@@ -1847,13 +2162,94 @@ static inline int same_proj(const int *a, const int *b) {
 static inline int same_ngte(int *w, const NgteProj *np) {
   if (np->gen && (unsigned)w[PROJ_GEN] == np->gen)
     return 1;
+  /* (#272: the row's generation is the one word of a published row that
+   * changes, and the walk or the helper may read it meanwhile: a relaxed
+   * store, read relaxed there. Either generation names these registers.) */
   if (w[PROJ_TR] != np->trx || w[PROJ_TR + 1] != np->try_ || w[PROJ_TR + 2] != np->trz ||
       w[0] != np->r11 || w[1] != np->r12 || w[2] != np->r13 || w[3] != np->r21 ||
       w[4] != np->r22 || w[5] != np->r23 || w[6] != np->r31 || w[7] != np->r32 ||
       w[8] != np->r33 || w[PROJ_OFX] != np->ofx || w[PROJ_OFY] != np->ofy || w[PROJ_H] != np->h)
     return 0;
-  w[PROJ_GEN] = (int)np->gen;
+  __atomic_store_n(&w[PROJ_GEN], (int)np->gen, __ATOMIC_RELAXED);
   return 1;
+}
+
+/* #272: the helper's primitives (docs/vcache-core2.md, "Memory order on
+ * ARMv7 and x86") */
+#define VH_LD(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+#define VH_ST(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#define VH_LDA(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define VH_STR(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#define VH_LDS(p) __atomic_load_n((p), __ATOMIC_SEQ_CST)
+#define VH_STS(p, v) __atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
+#define VH_CAS(p, e, v, mo) __atomic_compare_exchange_n((p), (e), (v), 0, (mo), __ATOMIC_RELAXED)
+
+static inline void vh_relax(void) {
+#if defined(__i386__) || defined(__x86_64__)
+  __asm__ volatile("rep; nop" ::: "memory"); /* pause */
+#elif defined(__arm__) || defined(__aarch64__)
+  __asm__ volatile("yield" ::: "memory");
+#endif
+}
+/* a spin's step: the host also yields its slice now and then (qemu-i386
+ * runs the threads on fewer cores than it has) */
+static inline void vh_spin(unsigned n) {
+#if VH_HOST_THREAD
+  if ((n & 63) == 63) {
+    sched_yield();
+    return;
+  }
+#endif
+  (void)n;
+  vh_relax();
+}
+
+/* the game thread: the helper has work (gpu_thread.c's s_rt_sleeping
+ * exchange: whoever clears the flag signals once) */
+static void vh_wake(void) {
+  if (VH_LDS(&s_vh.sleeping) && __atomic_exchange_n(&s_vh.sleeping, 0u, __ATOMIC_SEQ_CST)) {
+    const PsxVcacheHelperOps *const ops = VH_LDA(&s_vh.ops);
+    if (ops)
+      ops->wake();
+  }
+}
+
+/* lz_add's end with the helper (#272: docs/vcache-core2.md, "The game
+ * thread", Keeping): the record (written) joins entry i's list, then its
+ * claim word offers it; every VH_PUB keeps the store is published. The game
+ * thread never waits here. */
+static __attribute__((noinline)) void vh_offer(Lazy *lz, Entry *s, int i) {
+  LzHelp *const h = lz->h;
+  uint16_t *const cl = &lz->cl[i];
+  const uint32_t tag = VC_TAG_LD(s);
+  const unsigned n = lz->n; /* this record */
+  lz->head[i] = (uint16_t)(n + 1);
+  lz->n = n + 1;
+  if (!(tag & T_PEND)) {
+    /* the entry's first kept one since it was last worked out: FRESH (none
+     * kept yet: its one record is this one) or OWN, and nobody else writes
+     * the claim word in either */
+    VC_TAG_ST(s, tag | T_PEND);
+    if (VH_LD(cl) == CL_OWN)
+      VH_ST(cl, (uint16_t)(CL_Q | n));
+  } else {
+    for (;;) {
+      uint16_t c = VH_LD(cl);
+      if (c == CL_W || c == CL_S)
+        break; /* the helper took the ones before; this one waits above its end */
+      if (c == CL_OWN) {
+        VH_ST(cl, (uint16_t)(CL_Q | n));
+        break;
+      }
+      if (VH_CAS(cl, &c, (uint16_t)(CL_Q | n), __ATOMIC_RELAXED))
+        break; /* FRESH or Q: offered up to this one */
+    }
+  }
+  if (((n + 1) & (VH_PUB - 1)) == 0) {
+    VH_STR(&h->pub, n + 1);
+    if (n + 1 - s_vh.hd >= VH_WAKE)
+      vh_wake();
+  }
 }
 
 /* the projection kept on tb's slot i's list: 0 when there's no room. Its
@@ -1897,8 +2293,12 @@ static int lz_add(Table *tb, int i, int q, const int *proj, const NgteProj *np, 
   r->ent = (uint16_t)i; /* #296 */
   *lines += (lz->n & 1) == 0;
   r->next = VC_TAG_LD(s) & T_PEND ? lz->head[i] : 0;
-  VC_TAG_ST(s, VC_TAG_LD(s) | T_PEND);
-  lz->head[i] = (uint16_t)++lz->n;
+  if (__builtin_expect(lz->cl != NULL, 0)) { /* #272: with the claim word, and the publish */
+    vh_offer(lz, s, i);
+  } else {
+    VC_TAG_ST(s, VC_TAG_LD(s) | T_PEND);
+    lz->head[i] = (uint16_t)++lz->n;
+  }
   *lines += 1;
   return 1;
 }
@@ -1910,9 +2310,12 @@ static int lz_add(Table *tb, int i, int q, const int *proj, const NgteProj *np, 
  * mask (#296, D270): the tag's flags that rule a skip out, T_MULTI | T_PEND
  * here (projections still pending); #272's helper passes T_MULTI, as it
  * never clears T_PEND. */
-static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, int vy, int vz,
-                          uint32_t mask) {
-  const Entry *const e = &tb->s[i];
+/* (#272 attempt 2: rp_skip_in on entry e and its RP_ARRAY record rpa, the
+ * table's or the helper's copies) */
+static inline __attribute__((always_inline)) int rp_skip_in(const Table *tb, const Sink *k,
+                                                            const Entry *e, const Rp *rpa,
+                                                            uint32_t g, int vx, int vy, int vz,
+                                                            uint32_t mask) {
   const uint32_t tag = VC_TAG_LD(e);
   int clamped;
   /* (#259: the entry's tag first, which the record has just read) */
@@ -1926,7 +2329,7 @@ static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, i
       return 0;
     clamped = (r->gc & RPE_CL) != 0;
   } else {
-    const Rp *const r = &tb->rp[i];
+    const Rp *const r = rpa;
     if (r->g != g || r->vx != vx || r->vy != vy || r->vz != vz)
       return 0;
     clamped = r->clamped;
@@ -1939,10 +2342,15 @@ static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, i
   }
   return 1;
 }
+static inline int rp_skip(Table *tb, const Sink *k, int i, uint32_t g, int vx, int vy, int vz,
+                          uint32_t mask) {
+  return rp_skip_in(tb, k, &tb->s[i], &tb->rp[i], g, vx, vy, vz, mask);
+}
 /* ... and the one worked out, for the next */
-static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz, int clamped) {
+static inline __attribute__((always_inline)) void rp_keep_in(const Table *tb, Entry *e, Rp *rpa,
+                                                             uint32_t g, int vx, int vy, int vz,
+                                                             int clamped) {
   if (s_repeat == RP_ENTRY) {
-    Entry *const e = &tb->s[i];
     const uint32_t d = g - tb->rp_g0;
     if (T_N(VC_TAG_LD(e)) > 3) /* candidate 3 is a candidate: none kept (#259) */
       return;
@@ -1950,11 +2358,14 @@ static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz,
     e->e.rp.gc = d < RPE_G ? (uint16_t)((d + 1) | (clamped ? RPE_CL : 0)) : 0;
     e->e.rp.vx = (int16_t)vx, e->e.rp.vy = (int16_t)vy, e->e.rp.vz = (int16_t)vz;
   } else {
-    Rp *const r = &tb->rp[i];
+    Rp *const r = rpa;
     r->g = g;
     r->vx = (int16_t)vx, r->vy = (int16_t)vy, r->vz = (int16_t)vz;
     r->clamped = (uint16_t)clamped;
   }
+}
+static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz, int clamped) {
+  rp_keep_in(tb, &tb->s[i], &tb->rp[i], g, vx, vy, vz, clamped);
 }
 
 /* tb's slot i's projections worked out, in their order (k: where their
@@ -1971,16 +2382,21 @@ static inline void rp_keep(Table *tb, int i, uint32_t g, int vx, int vy, int vz,
 static void lz_flush(Table *tb, const Sink *k, int i) {
   Lazy *const lz = tb->lz;
   Entry *const s = &tb->s[i];
-  const unsigned cov = lz->cov ? lz->cov[i] : 0;
+  /* (#272: cov relaxed, as the helper reads it while passing records) */
+  const unsigned cov =
+      lz->cov && !VH_MUTANT(3) ? __atomic_load_n(&lz->cov[i], __ATOMIC_RELAXED) : 0;
   unsigned r = lz->head[i], o = 0;
   Touch t = {(uint32_t)((size_t)i * sizeof(Entry) / 32), 0};
   VC_TAG_ST(s, VC_TAG_LD(s) & ~T_PEND);
-  if (lz->cov)
-    lz->cov[i] = (uint16_t)r; /* (written here, read by nobody else while it is the owner's) */
+  if (lz->cov) /* (written here, by the entry's owner) */
+    __atomic_store_n(&lz->cov[i], (uint16_t)r, __ATOMIC_RELAXED);
   while (r > cov) { /* oldest first */
     LzRec *const z = &lz->rec[r - 1];
     const unsigned nx = z->next;
-    z->next = (uint16_t)o;
+    /* (#272 attempt 2: a relaxed store, as the helper may be reading the
+     * links of an entry this owner took from it: vh_segment, which drops
+     * its copy then. The same strh.) */
+    __atomic_store_n(&z->next, (uint16_t)o, __ATOMIC_RELAXED);
     o = r;
     r = nx;
   }
@@ -1990,7 +2406,8 @@ static void lz_flush(Table *tb, const Sink *k, int i) {
     const int *const w = lz->proj[z->proj & ~LZ_SF];
     /* #228: a native projection's registers kept by generation (lz_add,
      * same_ngte: the words are that generation's); 0 for the words' */
-    const uint32_t g = s_repeat && (z->proj & LZ_SF) ? (uint32_t)w[PROJ_GEN] : 0;
+    const uint32_t g =
+        s_repeat && (z->proj & LZ_SF) ? (uint32_t)__atomic_load_n(&w[PROJ_GEN], __ATOMIC_RELAXED) : 0;
     if (g && rp_skip(tb, k, i, g, z->vx, z->vy, z->vz, T_MULTI | T_PEND))
       __atomic_fetch_add(&s_rp_lz_hits, 1, __ATOMIC_RELAXED);
     else {
@@ -2006,17 +2423,160 @@ static void lz_flush(Table *tb, const Sink *k, int i) {
   k->cost[VCC_REC_LINES] += t.n;
 }
 
+/* lz_collect's S: the helper's staged copy of entry e taken in (the owner
+ * has it, by its acquire CAS S -> OWN): its records' log answers into their
+ * places, the copy into the entry (its key the same; the tag by a relaxed
+ * store, as the probes read it), its repeat (RP_ARRAY's) and its end into
+ * cov. The records are the entry's list from scov - 1 down to cov, which
+ * nobody turned round (the helper reads the links only; an owner's flush
+ * turns round only those above cov). */
+static void vh_adopt(Table *tb, const Sink *k, int e) {
+  Lazy *const lz = tb->lz;
+  struct LzHelp *const h = lz->h;
+  const unsigned top1 = h->scov[e];
+  const unsigned cov = VH_LD(&lz->cov[e]);
+  const Entry *const c = &h->se[e];
+  Entry *const s = &tb->s[e];
+  unsigned r = top1;
+  while (r > cov) {
+    const LzRec *const z = &lz->rec[r - 1];
+    const unsigned f = h->sflag[r - 1];
+    if (f) {
+      tb->lc[z->q] = h->sans[r - 1];
+      VC_LOG_ST(tb, z->q, VC_LOG_LD(tb, z->q) | f);
+    }
+    r = z->next;
+  }
+  memcpy(s->c, c->c, sizeof s->c);
+  VC_TAG_ST(s, VC_TAG_LD(c));
+  if (s_repeat == RP_ARRAY)
+    tb->rp[e] = h->srp[e];
+  if (!VH_MUTANT(2)) /* (mutant 2: the staged end ignored, so the flush works them out again) */
+    VH_ST(&lz->cov[e], (uint16_t)top1);
+  if (k->rec)
+    k->rec[VCR_ADOPT]++;
+}
+
 /* lz_need's slow path (#296, D270): entry e has projections pending. With
- * #272's helper (step 2) its claim word decides who works them out
- * (docs/vcache-core2.md, "The owner side"); without the helper's arrays
- * (vc_helper=0, and until step 2) the owner does, as before. */
-static void lz_collect(Table *tb, const Sink *k, int e) { lz_flush(tb, k, e); }
+ * #272's helper its claim word decides who works them out
+ * (docs/vcache-core2.md, "The owner side"), and the owner never waits (#272
+ * attempt 2, plan B): an entry not taken yet it takes (FRESH/Q -> OWN, the
+ * helper then passes it by), one the helper is working on it takes too (W ->
+ * OWN: the helper's copy is dropped, its CAS to S failing), and one the
+ * helper staged it adopts (S -> OWN, acquire: vh_adopt); then lz_flush works
+ * out what is above cov. Without the helper's arrays (vc_helper=0 or 2) the
+ * owner works it out, as before. */
+static void lz_collect(Table *tb, const Sink *k, int e) {
+  uint16_t *const cl = tb->lz->cl ? &tb->lz->cl[e] : NULL;
+  if (!cl) {
+    lz_flush(tb, k, e);
+    return;
+  }
+  for (;;) {
+    uint16_t c = VH_LD(cl);
+    if (c == CL_S) {
+      if (!VH_CAS(cl, &c, (uint16_t)CL_OWN, __ATOMIC_ACQUIRE))
+        continue;
+      vh_adopt(tb, k, e);
+    } else if (c != CL_OWN) { /* FRESH, Q or W */
+      if (!VH_CAS(cl, &c, (uint16_t)CL_OWN, __ATOMIC_RELAXED))
+        continue;
+      if (c == CL_W) {
+        /* the helper's copy dropped. A seqlock's write: its claim word
+         * before this owner's writes to the entry, so a copy that read any
+         * of them sees OWN when it checks (vh_segment) */
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        if (k->rec)
+          k->rec[VCR_DROP]++;
+      } else if (k->rec)
+        k->rec[VCR_STEAL]++;
+    }
+    lz_flush(tb, k, e); /* the records above cov, if any */
+    return;
+  }
+}
 
 /* entry e of table tab, read next: its pending projections first (the fast
  * path: T_PEND clear, nothing pending) */
 static inline void lz_need(const Table *tab, const Sink *k, int e) {
   if (__builtin_expect((VC_TAG_LD(&tab->s[e]) & T_PEND) != 0, 0))
     lz_collect((Table *)tab, k, e);
+}
+
+/* #272: rtp_point's keep rule with vc_helper set, in the logic draw's lazy
+ * frames (docs/vcache-core2.md, "Deciding"). 2: every one, while the store
+ * has room (lz_add), the walk working them all out. 1: while the helper is
+ * less than VH_BACKLOG records behind (hdone read every VH_PUB records), or
+ * by today's rule (the walk idle, the vc_lazy_logic=3 quota), or under an
+ * entry the helper is working on (so an at-once record doesn't drop its
+ * copy); else at once, as today. */
+static inline int vh_keep(Table *tb, int i, const Sink *k) {
+  Lazy *const lz = tb->lz;
+  int today;
+  if (s_vh_mode == 2)
+    return 1;
+  if (s_lazy_logic == LZ_QUOTA) {
+    today = lz->n < s_qt.q || !__atomic_load_n(&s_walk.busy, __ATOMIC_RELAXED);
+    if ((++s_qt.n & (QT_EVERY - 1)) == 0)
+      s_qt.last = qt_now();
+  } else
+    today = !__atomic_load_n(&s_walk.busy, __ATOMIC_RELAXED);
+  if (!lz->cl) /* (its arrays not allocated: no helper on this table) */
+    return today;
+  if ((++s_vh.nrec & (VH_PUB - 1)) == 0)
+    s_vh.hd = VH_LD(&lz->h->hdone);
+  if (lz->n - s_vh.hd < VH_BACKLOG || today ||
+      ((VC_TAG_LD(&tb->s[i]) & T_PEND) && VH_LD(&lz->cl[i]) == CL_W))
+    return 1;
+  k->rec[VCR_BEHIND]++;
+  return 0;
+}
+
+/* #378: a key with no entry (Table drop): noted by the thread that records the
+ * table's frame, which also clears them as it starts one (as it does the log); read
+ * by that frame's walk, once it is recorded. Two keys on one bit: a moved corner
+ * may be left on its pixel */
+static inline uint32_t drop_bit(uint32_t key) { return (key * 0x9E3779B1u) >> 16 & (VC_DROP - 1); }
+static __attribute__((noinline)) void drop_note(Table *tb, uint32_t key) {
+  const uint32_t b = drop_bit(key);
+  if (!tb->ndrop++ && !tb->drop && !VH_MUTANT(42) && !VH_MUTANT(43)) /* (42: the test's, no memory; 43: that, and derived) */
+    tb->drop = calloc(VC_DROP / 32, sizeof *tb->drop);
+  if (tb->drop)
+    tb->drop[b / 32] |= 1u << b % 32;
+}
+/* key may be one of those (no memory for them: any key may be) */
+static __attribute__((noinline)) int drop_has(const Table *tb, uint32_t key) {
+  const uint32_t b = drop_bit(key);
+  if (!tb->drop)
+    return !VH_MUTANT(43);
+  return (tb->drop[b / 32] >> b % 32 & 1) && !VH_MUTANT(47); /* (47: derived all the same) */
+}
+/* tb starts a frame */
+static inline void drop_reset(Table *tb) {
+  if (__builtin_expect(tb->ndrop != 0, 0) && tb->drop)
+    memset(tb->drop, 0, VC_DROP / 8);
+  tb->ndrop = 0;
+}
+
+/* #378: a projection's place in the frame's order (its entry i, or LOG_NONE),
+ * in the log (#183) or past it (#237); -1 none left. Every projection takes one:
+ * derive_place counts places, so one left out moves every later grid's. */
+static inline __attribute__((always_inline)) int ord_put(Table *tb, const Sink *k, int i,
+                                                         unsigned *cost, int cnt) {
+  int q;
+  if (tb->nlog < VC_LOG) {
+    q = (int)tb->nlog++;
+    VC_LOG_ST(tb, q, i);
+    if (cnt)
+      cost[VCC_REC_LINES] += (q & 15) == 0; /* written in order: a line every 16 */
+    return q;
+  }
+  q = xlog_put(tb, i, cost); /* #237: the log full, a place past it (worked out at once, as before) */
+  if (q >= 0)
+    k->st->ord_x++;
+  else
+    k->st->ord_lost++;
+  return q;
 }
 
 /* One projection recorded: its registers as words (proj), or a native
@@ -2044,28 +2604,23 @@ static inline __attribute__((always_inline)) void rtp_point(int kind, const Sink
   if (i < 0 && s_ov && rec->count < VC_MAX &&
       (i = ov_find(tb, rec->gen, key, 1, kind, &cost[VCC_REC_PROBES])) >= 0) {
     /* #221: the probe ran out; its entry in the overflow, worked out at
-     * once, with no place in the frame's order */
+     * once (never kept for the walk or the helper) */
     k->st->ov_kept++;
+    CK_ROOM(0, "a slot");
     ov = 1;
   }
   if (i < 0) {
     k->st->full++;
+    CK_ROOM(0, "an entry");
+    drop_note(tb, key);
+    if (!VH_MUTANT(45)) /* (mutant 45: no place; 46: another's entry) */
+      (void)ord_put(tb, k, VH_MUTANT(46) ? (int)(hash(key) & (VC_SIZE - 1)) : (int)LOG_NONE, cost, cnt);
     if (cnt)
       cost[VCC_REC_LINES] += t.n;
     return;
   }
-  if (!ov && tb->nlog < VC_LOG) { /* its place in the frame's order (#183) */
-    q = (int)tb->nlog++;
-    VC_LOG_ST(tb, q, i);
-    if (cnt)
-      cost[VCC_REC_LINES] += (q & 15) == 0; /* written in order: a line every 16 */
-  } else if (!ov) { /* #237: the log full, a place past it (worked out at once, as before) */
-    q = xlog_put(tb, i, cost);
-    if (q >= 0)
-      k->st->ord_x++;
-    else
-      k->st->ord_lost++;
-  }
+  if (!ov || !VH_MUTANT(44)) /* (mutant 44: the overflow's no place, as before) */
+    q = ord_put(tb, k, i, cost, cnt);
   /* #193, #179: the logic draw's kept for its walk only while the walk is
    * idle: with the last frame's walk still running, the walk is the
    * thread short of time, so the game thread works them out itself.
@@ -2075,6 +2630,8 @@ static inline __attribute__((always_inline)) void rtp_point(int kind, const Sink
     int keep;
     if (kind == VC_PRES)
       keep = 1;
+    else if (__builtin_expect(s_vh_mode != 0, 0)) /* #272 */
+      keep = vh_keep(tb, i, k);
     else if (s_lazy_logic == LZ_QUOTA) {
       keep = tb->lz->n < s_qt.q || !__atomic_load_n(&s_walk.busy, __ATOMIC_RELAXED);
       if ((++s_qt.n & (QT_EVERY - 1)) == 0)
@@ -2127,7 +2684,7 @@ static inline __attribute__((always_inline)) void rtp_point(int kind, const Sink
       pt_np(&a, np, vx, vy, vz);
     else
       pt_words(&a, proj, vx, vy, vz);
-    clamped = fast ? rtp_apply_in(tb, k, &a, key, sz, sf, i, q, &t, cnt)
+    clamped = fast ? rtp_apply_in(tb, k, &a, key, sz, sf, i, q, &t, cnt, NULL)
                    : rtp_apply(tb, k, &a, key, sz, sf, i, q, &t);
     if (np && s_repeat) /* #228: the entry's last, for a repeat */
       rp_keep(tb, i, np->gen, vx, vy, vz, clamped);
@@ -2281,9 +2838,10 @@ static void pres_sink(Sink *k) {
   k->lc_line = &s_pres_lc_line; /* #296 */
 }
 
-/* The presenter's renderers' native RTPS (render_ctx.c pres_ngte_vcache,
- * on g_pres_rtp_value_hook): into the presenter's own table (#158), on its
- * own thread or inline (#162) */
+/* The presenter's value hook (g_pres_rtp_value_hook): a projection by value
+ * into the presenter's own table (#158), on its own thread or inline (#162).
+ * The presenter's renderers' native RTPS go through pres_vcache_ngte below
+ * (#205); the hook itself is still what they test to know the cache records. */
 static void pres_rtp_value_hook(const int *proj, int vx, int vy, int vz, unsigned int sxy, int sz3) {
   Sink k;
   pres_sink(&k);
@@ -2332,17 +2890,45 @@ static inline int under4b(const float *a, const float *b) {
     return (ua > ub ? ua - ub : ub - ua) < 0x01000000u;
   return under4(*a, *b);
 }
+/* The host's x87 (i686, no SSE; see flt): the walk's quotients stay on the
+ * x87 stack at 64-bit precision (its compiled code compares them there,
+ * never stored as floats: #214 for choose_f; #225 for same_depthb's three
+ * inlined same_depth, in resolve and poly_full, base aaf2cf8's object),
+ * where two different ones never round to one value
+ * (24-bit significands: they differ by 2^-50 of themselves or more) and one
+ * past a float bound stays past it. There the answers are the real order. */
+#if defined(__i386__) && !defined(__SSE_MATH__)
+#define RAT_REAL 1
+#else
+#define RAT_REAL 0
+#endif
+
 /* same_depth on the bits (#206, resolve's): bits apart by at most 0x28000
  * are at most 1.01954 times apart (inside 1.0199), by 0x53000 or more at
- * least 1.02068 (past 1.0201); between, the float test as before */
+ * least 1.02068 (past 1.0201). Between, #225: same_depth's answer without
+ * dividing. Its two products can't decide otherwise than its quotient
+ * (their bounds are over 2^-24 of themselves from 1.02f), so the answer is
+ * the quotient x = n / d (n the larger) rounded, against 1.02f = SD_C / 2^23
+ * (the exponents differ by 0 or 1 here). A float quotient is at most 1.02f
+ * exactly when x < (2 SD_C + 1) / 2^24, the midpoint (x can't equal it: d's
+ * significand has no factor 2^24); on the x87 (RAT_REAL) the quotient is
+ * compared unrounded, x <= 1.02f. Both are 64-bit integer products of the
+ * significands. Any other value: same_depth. */
+#define SD_C 0x828F5Cu /* 1.02f's significand (0x3F828F5C), the leading 1 set */
 static inline int same_depthb(const float *a, const float *b, unsigned *div) {
   const uint32_t ua = w_bits(a), ub = w_bits(b);
   if (__builtin_expect(w_normal(ua) && w_normal(ub), 1)) {
-    const uint32_t d = ua > ub ? ua - ub : ub - ua;
+    const uint32_t un = ua > ub ? ua : ub, ud = ua > ub ? ub : ua, d = un - ud;
+    uint64_t n, m;
     if (d <= 0x28000u)
       return 1;
     if (d >= 0x53000u)
       return 0;
+    n = (uint64_t)((un & 0x7FFFFFu) | 0x800000u) << ((un >> 23) - (ud >> 23));
+    m = (ud & 0x7FFFFFu) | 0x800000u;
+    if (RAT_REAL)
+      return n << 23 <= m * SD_C;
+    return n << 24 < m * (2 * SD_C + 1);
   }
   return same_depth(*a, *b, div);
 }
@@ -2470,6 +3056,8 @@ static int log_point(Table *tb, const Sink *k, unsigned r, int ox, int oy, float
   int e, alt, cl, rk;
   unsigned m, n = 0;
   e = (int)LOG_E(ord_w(tb, r)); /* (#237) */
+  if (e == (int)LOG_NONE) /* (#378: own_self counts places back, whatever is there) */
+    return -1;
   en = &tb->s[e];
   lz_need(tb, k, e);
   touch(t, (size_t)e * sizeof(Entry) + offsetof(Entry, c), sizeof(Cand) * VC_CANDS);
@@ -2529,7 +3117,7 @@ static Sp *sp_slot(Table *tb, uint32_t gen, uint32_t key, uint32_t anchor, int a
  * depths w): a second, different one leaves neither; the same one adds its
  * depths. #242: pk, Spyro's clip point (counted apart) */
 static void sp_put(Rec *rec, const Sink *k, uint32_t key, uint32_t anchor, float dx, float dy,
-                   const float *w, unsigned n, unsigned r, Touch *t, int pk) {
+                   const float *w, unsigned n, unsigned r, Touch *t, int pk, int back) {
   Sp *const o = sp_slot(rec->tab, rec->gen, key, anchor, 1, &k->cost[VCC_REC_PROBES], t);
   unsigned i, j;
   if (!o) {
@@ -2551,6 +3139,7 @@ static void sp_put(Rec *rec, const Sink *k, uint32_t key, uint32_t anchor, float
     o->dx = dx;
     o->dy = dy;
     o->r = (uint16_t)r;
+    o->back = (uint8_t)back;
     o->placed = 1;
     if (pk)
       k->st->pk_kept++;
@@ -3230,6 +3819,17 @@ static int own_corner(int kind, const Sink *k, uint32_t a, uint32_t anchor, unsi
   return 1;
 }
 
+/* #386: a grid's corner was moved onto key: its bit, for the walk's first look (grid_named) */
+static void gk_note(Table *tb, uint32_t gen, uint32_t key, int kind) {
+  const unsigned b = gk_bit(key);
+  if (tb->gk_gen != gen) {
+    memset(tb->gk, 0, sizeof tb->gk);
+    tb->gk_gen = gen;
+  }
+  tb->gk[b / 32] |= 1u << b % 32;
+  __atomic_fetch_add(&g_vc_grid_stats[kind].named, 1, __ATOMIC_RELAXED);
+}
+
 /* VCD_SELF: key is the projection made p back (0: the last), by its place
  * in the frame's order. #229: world (a world piece's corner) where that
  * projection is not key's (the grid moved the point after it: no entry at
@@ -3253,11 +3853,17 @@ static void own_self(int kind, const Sink *k, uint32_t key, uint32_t anchor, int
       dx = flt(x - ((short)(key & 0xFFFF) + 0.5f));
       dy = flt(y - ((short)(key >> 16) + 0.5f));
       if (n > 0 && dx < 1024 && dx > -1024 && dy < 1024 && dy > -1024) {
-        sp_put(rec, k, key, anchor, dx, dy, w, (unsigned)n, no - 1u - (unsigned)p, &t, 0);
+        sp_put(rec, k, key, anchor, dx, dy, w, (unsigned)n, no - 1u - (unsigned)p, &t, 0, p & 31);
+        if (__builtin_expect(g_vc_grid, 0) && anchor == VCD_MOVED)
+          gk_note(tb, rec->gen, key, kind);
         k->st->sp_moved++;
         moved = 1;
       }
     }
+    /* #378: a moved corner's own projection has no entry: its key names no single
+     * place, whatever else was moved onto it (moved_place) */
+    if (!moved && anchor == VCD_MOVED && __builtin_expect(tb->ndrop != 0, 0) && !VH_MUTANT(50))
+      drop_note(tb, key);
     k->st->own_nosrc += (unsigned)!moved;
   }
   k->cost[VCC_REC_LINES] += t.n;
@@ -3300,7 +3906,7 @@ static void own_move(int kind, const Sink *k, uint32_t key, uint32_t anchor, uin
   } else {
     const Sp *const sp = sp_slot(rec->tab, rec->gen, key, old, 0, &k->cost[VCC_REC_PROBES], &t);
     if (sp && sp->placed && !sp->dead)
-      sp_put(rec, k, key, anchor, sp->dx, sp->dy, sp->w, sp->n, sp->r, &t, 0);
+      sp_put(rec, k, key, anchor, sp->dx, sp->dy, sp->w, sp->n, sp->r, &t, 0, 0);
   }
   k->cost[VCC_REC_LINES] += t.n;
 }
@@ -3341,11 +3947,20 @@ static inline int own_taken(VCacheStats *st, int *taint) {
 }
 
 /* #310: (key, anchor)'s name or kept vertex in tb's frame gen (VCD_NAMED),
- * or (add) a free place for it: own_slot's, in nm */
+ * or (add) a free place for it: own_slot's, in nm.
+ * #331: the probe runs to a free place (nm full only with all VC_NM taken),
+ * from a home in the whole table (the hash's top VC_NM_BITS; >> 21 gave 11
+ * bits, the lower half's homes only). A moby's names' anchors hold its
+ * record's address (moby_hand.c MOBY_NAME): the presenter's records are in
+ * its work area (render_ctx.c g_pres_work, .bss), so their homes move with
+ * the build's layout, and with a run of 8 probes which names found no place
+ * moved with them (route Si: 10 to 14 not kept, polygons 14,963,464 and
+ * 14,975,777). Linear probing to a free place finds a name wherever it
+ * went, so which are kept no longer depends on where their homes lie */
 static Ow *nm_slot(Table *tb, uint32_t gen, uint32_t key, uint32_t anchor, int add,
                    unsigned *probes, Touch *t) {
-  uint32_t h = (key * 0x9E3779B1u ^ anchor * 0x85EBCA77u) >> 21 & (VC_NM - 1), pr;
-  for (pr = 0; pr < 8; pr++, h = (h + 1) & (VC_NM - 1)) {
+  uint32_t h = (key * 0x9E3779B1u ^ anchor * 0x85EBCA77u) >> (32 - VC_NM_BITS), pr;
+  for (pr = 0; pr < VC_NM; pr++, h = (h + 1) & (VC_NM - 1)) {
     Ow *const o = &tb->nm[h];
     ++*probes;
     touch(t, offsetof(Table, nm) + (size_t)h * sizeof(Ow), sizeof(Ow));
@@ -3453,7 +4068,7 @@ static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t
       dx = flt(x - ((short)(key & 0xFFFF) + 0.5f));
       dy = flt(y - ((short)(key >> 16) + 0.5f));
       if (dx < 1024 && dx > -1024 && dy < 1024 && dy > -1024)
-        sp_put(rec, k, key, (uint32_t)q, dx, dy, w, (unsigned)nn, SP_NOR, &t, 1);
+        sp_put(rec, k, key, (uint32_t)q, dx, dy, w, (unsigned)nn, SP_NOR, &t, 1, 0);
     }
     cost[VCC_REC_LINES] += t.n;
     return;
@@ -3486,9 +4101,9 @@ static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t
     float kw[VC_CANDS], kdx, kdy;
     unsigned kn = 0;
     if (placed && n)
-      sp_put(rec, k, key, (uint32_t)q, dx, dy, w, n, SP_NOR, &t, 1);
+      sp_put(rec, k, key, (uint32_t)q, dx, dy, w, n, SP_NOR, &t, 1, 0);
     else if (pk_place(rec, kind, k, how, key, a, b, p, &kdx, &kdy, kw, &kn, cost, &t) == 0 && kn)
-      sp_put(rec, k, key, (uint32_t)q, kdx, kdy, kw, kn, SP_NOR, &t, 1);
+      sp_put(rec, k, key, (uint32_t)q, kdx, kdy, kw, kn, SP_NOR, &t, 1, 0);
   }
   if (form == VCD_PERSP && (how & VCD_OWN)) {
     /* #229: the world's split point kept as its piece's own too, under the
@@ -3502,14 +4117,14 @@ static void derive_hand(int kind, const Sink *k, int how, uint32_t key, uint32_t
     unsigned sn = 0;
     int st2 = 0, wide = 0;
     if (first)
-      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0);
+      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0, 0);
     else if (hk_place(rec, kind, k, how, key, a, b, p, q, &st2, &sdx, &sdy, sw, &sn, cost, &t, 2,
                       &wide) == 0 &&
              sn) {
-      sp_put(rec, k, key, an, sdx, sdy, sw, sn, SP_NOR, &t, 0);
+      sp_put(rec, k, key, an, sdx, sdy, sw, sn, SP_NOR, &t, 0, 0);
       st->sp_wide += (unsigned)wide;
     } else if (placed)
-      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0);
+      sp_put(rec, k, key, an, dx, dy, w, n, SP_NOR, &t, 0, 0);
   }
   if (!placed) {
     if (form == VCD_ALIAS || form == VCD_OFFSET) {
@@ -3852,27 +4467,28 @@ unsigned psx_vcache_gen_stale(int kind, int cx) {
  * primitive at a: its offset in the
  * game's memory (psx_arena.h), whether the walk reads it there or in
  * walk.c's copy (copy, the game walk's; 0: none); anything else (present.c's
- * narrowed HUD copies, a buffer of the presenter's own) by its low 24 bits,
- * apart from those (CX_FAR). In the arena build both blocks are 16 MB-
- * aligned, so an offset is the low 24 bits, as before; in the native build
- * (the Vita's) neither is, so only the offset finds a primitive the walk
- * reads from the copy (the PS1 primitives: the portals' sky and faces). */
-#define CX_FAR ((uintptr_t)1 << 31)
+ * narrowed HUD copies, a buffer of the presenter's own) by its whole
+ * address, which is above every offset. In the arena build both
+ * blocks are 16 MB-aligned, so an offset is the low 24 bits; in the native
+ * build (the Vita's) neither is, so only the offset finds a primitive the
+ * walk reads from the copy (the PS1 primitives: the portals' sky and faces).
+ * #366: until then anything else went by its low 24 bits, which start again
+ * at a 16 MB boundary, so a range over one could not be kept. */
 static uintptr_t cx_ofs(uintptr_t a, uintptr_t copy) {
   if (a - g_psx_arena_base < PSX_MEM_SIZE)
     return a - g_psx_arena_base;
   if (copy && a - copy < PSX_MEM_SIZE)
     return a - copy;
-  return (a & 0xFFFFFFu) | CX_FAR;
+  return a;
 }
 
-static void cx_add(Table *t, int cx, uintptr_t lo, uintptr_t hi, int w24, int ok) {
+static void cx_add(Table *t, int cx, uintptr_t lo, uintptr_t hi, int pb, int ok) {
   if (t->ncx < VC_CX) {
     Cx *const c = &t->cx[t->ncx++];
     c->lo = lo;
     c->hi = hi;
     c->cx = (uint8_t)cx;
-    c->w24 = (uint8_t)w24;
+    c->pb = (uint8_t)pb;
     c->ok = (uint8_t)ok;
   }
 }
@@ -3894,9 +4510,10 @@ static void vc_ctx(int kind, const char *name, uintptr_t p0, uintptr_t p1, uintp
   }
   cx = cx_of_name(kind, name);
   /* the primitive buffer, by its offsets in the game's memory (#222), if
-   * both ends are in one block (cx_ofs; the HUD's mobys are drawn from the
-   * buffer's top: no forward move) */
-  if (p1 > p0 && p1 - p0 < 0x100000u && (p0 >> 24) == ((p1 - 1) >> 24)) {
+   * both ends are in it or both outside (cx_ofs; #366: a 16 MB boundary
+   * between them doesn't matter). The HUD's mobys are drawn from the
+   * buffer's top: no forward move */
+  if (p1 > p0 && p1 - p0 < 0x100000u) {
     const uintptr_t o0 = cx_ofs(p0, 0);
     cx_add(t, cx, o0, o0 + (p1 - p0), 1, cx_ofs(p1 - 1, 0) - o0 == p1 - 1 - p0);
   }
@@ -4011,21 +4628,21 @@ static int hud_poly(const Table *tab, uint32_t gen, const void *p) {
 static int cx_find(const Table *tab, uint32_t gen, const void *p) {
   const uintptr_t a = (uintptr_t)p;
   uintptr_t ao, best = ~(uintptr_t)0;
-  int cx = VCX_OUTSIDE, rank = 2; /* the best hit's w24 (a pool's, 0, first) */
+  int cx = VCX_OUTSIDE, rank = 2; /* the best hit's pb (a pool's, 0, first) */
   unsigned i;
   if (!tab || tab->cx_gen != gen || !tab->ncx)
     return VCX_UNMARKED;
   ao = cx_ofs(a, psx_gpu_game_walk()->copy);
   for (i = 0; i < tab->ncx; i++) {
     const Cx *const c = &tab->cx[i];
-    const uintptr_t x = c->w24 ? ao : a;
+    const uintptr_t x = c->pb ? ao : a;
     if (!c->ok)
       continue;
     if (x >= c->lo && x < c->hi &&
-        (c->w24 < rank || (c->w24 == rank && c->hi - c->lo < best))) {
+        (c->pb < rank || (c->pb == rank && c->hi - c->lo < best))) {
       best = c->hi - c->lo;
       cx = c->cx;
-      rank = c->w24;
+      rank = c->pb;
     }
   }
   return cx;
@@ -4229,16 +4846,7 @@ static inline void rat_make(Ratio *r, uint32_t ua, uint32_t ub, float a, float b
   r->e = (int)(un >> 23) - (int)(ud >> 23);
 }
 
-/* The host's x87 (i686, no SSE; see flt): choose_f's quotients stay on the
- * x87 stack at 64-bit precision (its compiled code compares them there,
- * never stored as floats), where two different ones never round to one
- * value (24-bit significands: they differ by 2^-50 of themselves or more)
- * and one under 4 stays under. There the answers are the real order. */
-#if defined(__i386__) && !defined(__SSE_MATH__)
-#define RAT_REAL 1
-#else
-#define RAT_REAL 0
-#endif
+/* (RAT_REAL, the host's x87: with same_depthb, above) */
 
 /* choose_f's ratio of a < ratio of b, divided as choose_f does */
 static int rat_lt_div(const Ratio *a, const Ratio *b, unsigned *cost) {
@@ -4362,24 +4970,71 @@ static int choose(const Cand *const *e, const unsigned *en, const int *idx, int 
   return best_c >= 0;
 }
 
-/* The frame's order, indexed by entry, once a frame (the walk's first
- * derive or resolve): each entry's last place in the log (VC_NOSEQ: none)
- * and, for each place, the one before it under the same entry. */
-static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
+/* #378: the place before each under its entry (log_index): prev, or xl's in a
+ * frame with places past the log, so that walking a chain costs no more in
+ * either. (Mutant 27: the log alone, as before #378.) A chain never leaves its
+ * array and always ends: log_index, called first, writes prev for every place
+ * the frame has (again when it has more), each below its own place or
+ * VC_NOSEQ, and last for every entry with one; an entry with none has
+ * VC_NOSEQ (ov_find, xlog_put). */
+static inline const uint16_t *ord_prevs(const Table *tb) {
+  return __builtin_expect(tb->nx != 0, 0) && !VH_MUTANT(27) ? tb->xl->prev : tb->prev;
+}
+
+/* log_index's: every entry's last place and each place's one before it under the
+ * same entry. drops (a constant): the frame has places of no entry (#378: on no
+ * entry's chain; their prev is never read) */
+static inline __attribute__((always_inline)) void index_places(Table *tab, uint16_t *prev,
+                                                               unsigned nx, int drops) {
   unsigned r;
-  if (tab->idx_gen == gen)
-    return;
-  for (r = 0; r < tab->nlog; r++)
-    tab->last[LOG_E(VC_LOG_LD(tab, r))] = VC_NOSEQ;
+  for (r = 0; r < tab->nlog; r++) {
+    const unsigned e = LOG_E(VC_LOG_LD(tab, r));
+    if (!drops || e != LOG_NONE)
+      tab->last[e] = VC_NOSEQ;
+  }
+  for (r = 0; r < nx && !VH_MUTANT(31); r++) { /* (mutant 31: an entry with places here alone keeps an earlier frame's) */
+    const unsigned e = LOG_E(tab->xl->log[r]);
+    if (!drops || e != LOG_NONE)
+      tab->last[e] = VC_NOSEQ;
+  }
   for (r = 0; r < tab->nlog; r++) {
     const unsigned e = LOG_E(VC_LOG_LD(tab, r)); /* (#296: one relaxed load) */
-    tab->prev[r] = tab->last[e];
+    if (drops && e == LOG_NONE)
+      continue;
+    prev[r] = tab->last[e];
     tab->last[e] = (uint16_t)r;
   }
+  for (r = 0; r < nx; r++) {
+    const unsigned e = LOG_E(tab->xl->log[r]);
+    if (drops && e == LOG_NONE)
+      continue;
+    prev[VC_LOG + r] = tab->last[e];
+    tab->last[e] = (uint16_t)(VC_LOG + r);
+  }
+}
+
+/* The frame's order, indexed by entry, once a frame (the walk's first
+ * derive or resolve): each entry's last place in the log (VC_NOSEQ: none)
+ * and, for each place, the one before it under the same entry. #378: a
+ * frame whose log is full, its places past it too (Xlog): they come after
+ * the log's, so an entry's chain starts with them. The order is read again if
+ * it has grown since (--native-draw-check walks a frame that goes on after
+ * it): an entry that is new since has an earlier frame's last, and the chains
+ * are in the other array once the log fills. */
+static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
+  const unsigned nx = VH_MUTANT(27) ? 0 : tab->nx;
+  uint16_t *const prev = (uint16_t *)ord_prevs(tab);
+  if (tab->idx_gen == gen && (tab->idx_n == ord_n(tab) || VH_MUTANT(32)))
+    return; /* (mutant 32: not read again when it has grown since) */
+  if (__builtin_expect(tab->ndrop != 0, 0)) /* (#378: the frame's one test for places of no entry) */
+    index_places(tab, prev, nx, 1);
+  else
+    index_places(tab, prev, nx, 0);
   tab->idx_gen = gen;
+  tab->idx_n = ord_n(tab);
   /* a model: the log read twice and prev written in order, an entry's
    * last word apiece (at most the array) */
-  cost[VCC_LOOK_LINES] += tab->nlog * 6 / 32 + (tab->nlog < 512 ? tab->nlog : 512);
+  cost[VCC_LOOK_LINES] += tab->nlog * 6 / 32 + (tab->nlog < 512 ? tab->nlog : 512) + nx * 6 / 32;
 }
 
 /* A quad's vertex with no entry, its three others found (#183). Nearly
@@ -4397,8 +5052,9 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
  * frame's order is a + b - o, as on the grid: a and b are o's neighbours
  * along the grid, one of them 1 on, the other a row (3 or 5) on. Each
  * corner's projections are walked (a point shared with a neighbouring grid
- * was projected once for each); exactly one such place must come out, and
- * its entry must be valid and a single point, or none is taken. Then the
+ * was projected once for each; #378: those past a full log too); exactly
+ * one such place must come out, and its entry must be valid and a single
+ * point, or none is taken. Then the
  * vertex is drawn there (VREF_CLAMP: even without subpixel, as the quad's
  * other points are). Not found: it stays at its key.
  *
@@ -4419,6 +5075,44 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
  * it is (*slot, entry + 1, 0: none). The key's place for the frame's other
  * polygons goes to *dr when it should be kept there: at once with commit,
  * else the caller keeps it (der_keep) once the polygon is drawn so. */
+static int sp_point(const Table *tb, uint32_t gen, uint32_t key, uint32_t anchor, float *dx,
+                    float *dy, Cand *c, unsigned *nc, int *ent, unsigned *probes, Touch *t);
+/* #378: where a world polygon's corner with no entry goes in a frame with dropped
+ * keys: by its key alone, so every polygon drawn with it agrees. There a neighbour
+ * may have lost another corner, so that derive never asks for this one (it takes a
+ * quad's one missing corner) and leaves it on its pixel: beside a quad that found it
+ * the edge tore, up to 5.7 pixels of 960x544 (level 51 at 4x). The renderer names
+ * each corner its grid moved under its key before any polygon is drawn (#229,
+ * VCD_MOVED; dead when two were moved onto one pixel, and drop_has when one of them
+ * has no projection to name), and it is taken as derive_place takes the order's: only
+ * from an entry of a single point. 1, its place in at[] and its
+ * projection's entry in *ent (-1: none); else 0, on its pixel. */
+static __attribute__((noinline)) int moved_place(const Table *tab, uint32_t gen, uint32_t key,
+                                                 float at[2], int *ent, const Sink *lk,
+                                                 unsigned *cost) {
+  Cand c[VC_CANDS];
+  Touch t = TOUCH0;
+  unsigned nc;
+  int r = 0;
+  at[0] = at[1] = 0;
+  *ent = -1;
+  if (!drop_has(tab, key)) {
+    r = sp_point(tab, gen, key, VCD_MOVED, &at[0], &at[1], c, &nc, ent, &cost[VCC_LOOK_PROBES],
+                 &t) == 1;
+    cost[VCC_LOOK_LINES] += t.n;
+    if (r && *ent >= 0) {
+      uint32_t tag;
+      lz_need(tab, lk, *ent); /* #193 */
+      tag = tab->s[*ent].tag;
+      r = (T_STATE(tag) == E_VALID && T_N(tag) && !(tag & T_MULTI)) || VH_MUTANT(51); /* (mutant 51: of several points too) */
+    }
+    if (!r) {
+      at[0] = at[1] = 0;
+      *ent = -1;
+    }
+  }
+  return r;
+}
 static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint32_t *slotf, int m,
                          const Sink *lk, unsigned *cost, VCacheVert *out, uint32_t *slot_out,
                          Der **dr_out, int commit, unsigned *named, unsigned *nnamed) {
@@ -4430,6 +5124,7 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
   float x, y;
   uint32_t slot = 0, h, p;
   Der *dr = NULL, *hd = NULL;
+  int bykey = 0; /* #378: a world polygon in a frame with dropped keys (moved_place) */
   for (i = 0; i < 4; i++)
     if (i != m && i != o)
       ab[nab++] = i;
@@ -4438,6 +5133,13 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
   *dr_out = NULL;
   if (nnamed)
     *nnamed = 0;
+  if (__builtin_expect(tab->ndrop != 0, 0)) {
+    if (drop_has(tab, key)) { /* #378: projected, with no entry: at its key, not where a grid's point is */
+      *slot_out = 0;
+      return;
+    }
+    bykey = cx_find(tab, gen, xy[0]) == VCX_ENV && !VH_MUTANT(49); /* (mutant 49: where the order names it) */
+  }
   /* the key's place this frame, if a polygon gave it one */
   h = hash(key) & (VC_DER - 1);
   for (p = 0; p < 8; p++, h = (h + 1) & (VC_DER - 1)) {
@@ -4457,19 +5159,20 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
     const uint32_t so0 = slotf[o], sa0 = slotf[ab[0]], sb0 = slotf[ab[1]];
     unsigned so, sa, sb, no, na, nb, one = VC_NOSEQ;
     int conflict = 0;
+    const uint16_t *const prev = ord_prevs(tab);
     log_index(tab, gen, cost);
-    for (so = tab->last[so0], no = 0; so != VC_NOSEQ && no < 8; so = tab->prev[so], no++)
-      for (sa = tab->last[sa0], na = 0; sa != VC_NOSEQ && na < 8; sa = tab->prev[sa], na++) {
+    for (so = tab->last[so0], no = 0; so != VC_NOSEQ && no < 8; so = prev[so], no++)
+      for (sa = tab->last[sa0], na = 0; sa != VC_NOSEQ && na < 8; sa = prev[sa], na++) {
         const unsigned da = sa > so ? sa - so : so - sa;
         if (da != 1 && da != 3 && da != 5)
           continue;
-        for (sb = tab->last[sb0], nb = 0; sb != VC_NOSEQ && nb < 8; sb = tab->prev[sb], nb++) {
+        for (sb = tab->last[sb0], nb = 0; sb != VC_NOSEQ && nb < 8; sb = prev[sb], nb++) {
           const unsigned db = sb > so ? sb - so : so - sb;
           unsigned sm;
           if (!(da == 1 ? db == 3 || db == 5 : db == 1) || sa + sb < so)
             continue;
           sm = sa + sb - so;
-          if (sm >= tab->nlog)
+          if (sm >= (VH_MUTANT(27) ? tab->nlog : ord_n(tab))) /* (#378: past the log too) */
             continue;
           if (one != VC_NOSEQ && sm != one)
             conflict = 1; /* two places: none is taken */
@@ -4483,8 +5186,10 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
           }
         }
       }
-    if (one != VC_NOSEQ && !conflict) {
-      const uint32_t k2 = LOG_E(VC_LOG_LD(tab, one));
+    /* (#378: a place of no entry: the vertex's own projection is not known, so
+     * it stays at its key, or where another polygon found it) */
+    if (one != VC_NOSEQ && !conflict && LOG_E(ord_w(tab, one)) != LOG_NONE) {
+      const uint32_t k2 = LOG_E(ord_w(tab, one));
       uint32_t tag;
       lz_need(tab, lk, (int)k2); /* #193 */
       tag = tab->s[k2].tag;
@@ -4498,7 +5203,15 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
         out->dy = (short)(tab->s[k2].key >> 16) + 0.5f + y - ky;
       }
     }
-    if (!slot && have) { /* not found: the place another polygon found */
+    if (bykey) { /* #378: (the projection's own depth only if it is the one the order names) */
+      float at[2];
+      int ent;
+      (void)moved_place(tab, gen, key, at, &ent, lk, cost);
+      out->dx = at[0];
+      out->dy = at[1];
+      if (ent < 0 || slot != (uint32_t)ent + 1)
+        slot = 0;
+    } else if (!slot && have) { /* not found: the place another polygon found */
       out->dx = hd->dx;
       out->dy = hd->dy;
       slot = hd->slot;
@@ -4522,6 +5235,61 @@ static inline void der_keep(Der *dr, uint32_t gen) {
   if (dr)
     dr->gen = gen;
 }
+
+/* derive_depth's depth at the projection's own scale (#202): of the
+ * entry's candidates, the one whose ratio to w is the smallest and at most
+ * 2 (other scales are 4 or 16 times off; of equal ratios, the last), else
+ * w. der_scale_f is how it was found until #225, by dividing: now only for
+ * a w or candidate that isn't a positive normal float. Not on the host's
+ * x87 (RAT_REAL), where derive_depth divides as before. */
+#if !RAT_REAL
+static float der_scale_f(const Entry *s2, float w, unsigned *cost) {
+  float bw = 0, br = 2.0f;
+  int j;
+  for (j = 0; j < (int)T_N(s2->tag); j++) {
+    const float r = ratio(s2->c[j].w, w);
+    cost[VCC_LOOK_DIV]++;
+    if (r <= br) {
+      br = r;
+      bw = s2->c[j].w;
+    }
+  }
+  return bw > 0 ? bw : w;
+}
+
+/* #225: the ratio n / d as der_scale_f has it is at most 2 exactly when
+ * n/d <= 2: past 2, n/d = mn 2^e / md is at least 2 + 2 / md (e 1 or more,
+ * the numerator mn 2^e - 2 md even), over 2 + 2^-23, the midpoint from
+ * which a float rounds up */
+static inline int rat_le2(const Ratio *r) {
+  return r->e <= 8 && ((uint64_t)r->mn << r->e) <= ((uint64_t)r->md << 1);
+}
+
+/* der_scale_f's answer without dividing (#225): the ratios as choose's
+ * (Ratio, rat_lt), r <= br as !(br < r) */
+static float der_scale(const Entry *s2, float w, unsigned *cost) {
+  const unsigned n = T_N(s2->tag);
+  const uint32_t uw = w_bits(&w);
+  Ratio best, r;
+  float bw = 0;
+  int hb = 0;
+  unsigned j;
+  if (!w_normal(uw))
+    return der_scale_f(s2, w, cost);
+  for (j = 0; j < n; j++) {
+    const uint32_t uc = w_bits(&s2->c[j].w);
+    if (!w_normal(uc))
+      return der_scale_f(s2, w, cost);
+    rat_make(&r, uc, uw, s2->c[j].w, w);
+    if (hb ? !rat_lt(&best, &r, cost) : rat_le2(&r)) {
+      best = r;
+      hb = 1;
+      bw = s2->c[j].w;
+    }
+  }
+  return hb ? bw : w;
+}
+#endif
 
 /* derive's depth (above), at the place derive_place gave (*out, slot): the
  * other corners' candidates e[], en[]; ov (#197, NULL: none) a corner's
@@ -4570,6 +5338,10 @@ static int derive_depth(Table *tab, short *const *xy, const Cand *const *e, cons
   w = 1 / q;
   cost[VCC_LOOK_DIV]++;
   if (slot) { /* the projection's own depth, at the scale the polygon uses */
+#if RAT_REAL
+    /* The host's x87: w here is 1 / q unrounded (the compiled code keeps it
+     * on the x87 stack into this loop; base aaf2cf8's object), which a
+     * float's bits can't give, so the ratios are divided as before (#225) */
     const Entry *const s2 = &tab->s[slot - 1];
     float bw = 0, br = 2.0f; /* other scales are 4 or 16 times off */
     for (j = 0; j < (int)T_N(s2->tag); j++) {
@@ -4582,21 +5354,36 @@ static int derive_depth(Table *tab, short *const *xy, const Cand *const *e, cons
     }
     if (bw > 0)
       w = bw;
+#else
+    w = der_scale(&tab->s[slot - 1], w, cost);
+#endif
   }
   w = flt(w);
   for (i = 0; i < 3; i++)
-    if (!under4(w, z[idx[i]]))
+    if (!under4b(&w, &z[idx[i]]))
       return 0;
   out->w = w;
   return 1;
 }
+
+/* #386: a quad's corner found as the point its grid moved (grid_corner): which corner (-1: none), its
+ * place (pixels from its pixel centre), its depths, and the entry of the projection that made it */
+typedef struct {
+  int i, ent;
+  float dx, dy;
+  unsigned n;
+  Cand c[VC_CANDS];
+} GridAt;
+
+static const GridAt k_nogrid = {.i = -1};
 
 /* derive (above): its place, then its depth, the others all found.
  * Returns 1, 2 (#202: the depth the projection's own), 3 (#217: no projection
  * taken, the depth a named one's), or 0. */
 static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Cand *const *e,
                   const unsigned *en, int m, const Sink *lk, unsigned *cost, int *pick,
-                  VCacheVert *out, int *moved, int *snapped) {
+                  VCacheVert *out, int *moved, int *snapped, const GridAt *g) {
+  float ov[4][3] = {{0}}; /* (#386) */
   uint32_t slotf[4] = {0, 0, 0, 0}, slot;
   unsigned named[4], nnamed;
   Der *dr;
@@ -4604,11 +5391,17 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
   (void)pres;
   for (i = 0; i < 4; i++)
     if (i != m)
-      slotf[i] = (uint32_t)(((const char *)e[i] - (const char *)tab->s) / sizeof(Entry));
+      slotf[i] = i == g->i ? (uint32_t)g->ent
+                           : (uint32_t)(((const char *)e[i] - (const char *)tab->s) / sizeof(Entry));
+  if (g->i >= 0) {
+    ov[g->i][0] = g->dx;
+    ov[g->i][1] = g->dy;
+    ov[g->i][2] = 1;
+  }
   derive_place(tab, gen, xy, slotf, m, lk, cost, out, &slot, &dr, 1, named, &nnamed);
   *moved = out->dx != 0 || out->dy != 0;
   *snapped = slot != 0;
-  if (derive_depth(tab, xy, e, en, m, slot, NULL, cost, pick, out))
+  if (derive_depth(tab, xy, e, en, m, slot, g->i >= 0 ? (const float(*)[3])ov : NULL, cost, pick, out))
     return 1;
   if (slot) {
     /* #202: at the projection the order named, but the plane through the
@@ -4646,10 +5439,12 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
     unsigned en2[4], nc = 0, j, q;
     Cand c[VC_CANDS];
     for (j = 0; j < nnamed; j++) {
-      const unsigned r = named[j], k2 = LOG_E(VC_LOG_LD(tab, r));
-      const Entry *const s2 = &tab->s[k2];
+      const unsigned r = named[j], k2 = LOG_E(ord_w(tab, r)); /* (#378: past the log too) */
+      const Entry *const s2 = &tab->s[k2 == LOG_NONE ? 0 : k2];
       float x, y, w;
       int alt, cl, rk;
+      if (k2 == LOG_NONE)
+        continue; /* (#378: a place of no entry) */
       if (k2 == slotf[(m + 2) & 3] || k2 == slotf[(m + 1) & 3] || k2 == slotf[(m + 3) & 3])
         continue; /* a corner's own projection */
       lz_need(tab, lk, (int)k2);
@@ -4751,16 +5546,46 @@ static inline int near8(float ax, float ay, float bx, float by) {
   return ax - bx <= 0.125f && bx - ax <= 0.125f && ay - by <= 0.125f && by - ay <= 0.125f;
 }
 
-/* #237: res_place (below) at a place past the log, from xl: the same
- * answers from its own lc and far places */
-static __attribute__((noinline)) int xres_place(const Table *tab, const Entry *en, unsigned r,
-                                                float *x, float *y, float *w, int *alt, int *cl) {
+/* #225: a place as the frame holds it: dx, dy (1/256 pixel from the pixel
+ * centre, as a candidate's), or dy FAR_MARK and x, y (pixels: a far or lfar
+ * place; x, y are set only then) */
+typedef struct {
+  int16_t dx, dy;
+  float x, y;
+} Pl;
+static inline float pl_x(const Pl *p) { return p->dy == FAR_MARK ? p->x : p->dx * (1.0f / 256); }
+static inline float pl_y(const Pl *p) { return p->dy == FAR_MARK ? p->y : p->dy * (1.0f / 256); }
+/* candidate c's place (cand_pos's) */
+static inline void cand_pl(const Table *t, const Cand *c, Pl *p) {
+  p->dx = c->dx;
+  p->dy = c->dy;
+  if (c->dy == FAR_MARK) {
+    p->x = t->far[(uint16_t)c->dx][0];
+    p->y = t->far[(uint16_t)c->dx][1];
+  }
+}
+/* near8 on two places (#225): neither far, on their 1/256 steps. As floats
+ * they are those steps scaled by 2^-8, whose difference (17 bits at most) is
+ * exact, so near8 is the same test, |ddx| and |ddy| <= 32. A far one:
+ * near8. */
+static inline int near8p(const Pl *a, const Pl *b) {
+  if (__builtin_expect(a->dy != FAR_MARK && b->dy != FAR_MARK, 1)) {
+    const int ddx = a->dx - b->dx, ddy = a->dy - b->dy;
+    return ddx <= 32 && ddx >= -32 && ddy <= 32 && ddy >= -32;
+  }
+  return near8(pl_x(a), pl_y(a), pl_x(b), pl_y(b));
+}
+
+/* #237: res_pl (below) at a place past the log, from xl: the same answers
+ * from its own lc and far places */
+static __attribute__((noinline)) int xres_pl(const Table *tab, const Entry *en, unsigned r, Pl *p,
+                                             float *w, int *alt, int *cl) {
   const Xlog *const xl = tab->xl;
   const unsigned xr = r - VC_LOG;
   if (!(xl->log[xr] & LOG_LC)) {
     if (!T_N(en->tag))
       return 0;
-    cand_pos(tab, &en->c[0], x, y);
+    cand_pl(tab, &en->c[0], p);
     *w = 0;
     *alt = 0;
     *cl = (en->tag & T_CLAMP) != 0;
@@ -4777,20 +5602,20 @@ static __attribute__((noinline)) int xres_place(const Table *tab, const Entry *e
       *alt = l->w < 0;
       *w = *alt ? -l->w : l->w;
     }
+    p->dx = l->dx;
+    p->dy = l->dy;
     if (l->dy == FAR_MARK) {
-      *x = xl->lfar[(uint16_t)l->dx][0];
-      *y = xl->lfar[(uint16_t)l->dx][1];
-    } else {
-      *x = l->dx * (1.0f / 256);
-      *y = l->dy * (1.0f / 256);
+      p->x = xl->lfar[(uint16_t)l->dx][0];
+      p->y = xl->lfar[(uint16_t)l->dx][1];
     }
     *cl = (xl->log[xr] & LOG_CL) != 0;
   }
   return 1;
 }
 
-/* Log place r under entry en: its point (pixels from the pixel centre), its
- * depth (0: candidate 0's point, at its candidates' depths there), alt (a
+/* Log place r under entry en: its point (*p, #225: as the frame holds it;
+ * res_place below gives it in pixels from the pixel centre), its depth (0:
+ * candidate 0's point, at its candidates' depths there), alt (a
  * maybe-precision depth: w / 16 too) and clamped. 0: no usable answer (an
  * invalid projection, or a first one with no candidate); 2: candidate 0's
  * point (w 0, #214: so the caller needn't compare w), else 1.
@@ -4798,14 +5623,14 @@ static __attribute__((noinline)) int xres_place(const Table *tab, const Entry *e
  * #214: lc's depth is tested on its bits when it is a normal float (its
  * sign is alt, the rest its size: the float tests' answers), as the
  * float tests before for any other value (0, subnormal, infinite, NaN). */
-static int res_place(const Table *tab, const Entry *en, unsigned r, float *x, float *y, float *w,
-                     int *alt, int *cl) {
+static int res_pl(const Table *tab, const Entry *en, unsigned r, Pl *p, float *w, int *alt,
+                  int *cl) {
   if (__builtin_expect(r >= VC_LOG, 0)) /* #237: a place past the log: xl's */
-    return xres_place(tab, en, r, x, y, w, alt, cl);
+    return xres_pl(tab, en, r, p, w, alt, cl);
   if (!(VC_LOG_LD(tab, r) & LOG_LC)) { /* the first, or the first's point again */
     if (!T_N(en->tag))
       return 0;
-    cand_pos(tab, &en->c[0], x, y);
+    cand_pl(tab, &en->c[0], p);
     *w = 0;
     *alt = 0;
     *cl = (en->tag & T_CLAMP) != 0;
@@ -4822,16 +5647,27 @@ static int res_place(const Table *tab, const Entry *en, unsigned r, float *x, fl
       *alt = l->w < 0;
       *w = *alt ? -l->w : l->w;
     }
+    p->dx = l->dx;
+    p->dy = l->dy;
     if (l->dy == FAR_MARK) {
-      *x = tab->lfar[(uint16_t)l->dx][0];
-      *y = tab->lfar[(uint16_t)l->dx][1];
-    } else {
-      *x = l->dx * (1.0f / 256);
-      *y = l->dy * (1.0f / 256);
+      p->x = tab->lfar[(uint16_t)l->dx][0];
+      p->y = tab->lfar[(uint16_t)l->dx][1];
     }
     *cl = (VC_LOG_LD(tab, r) & LOG_CL) != 0;
   }
   return 1;
+}
+
+/* res_pl with the point in pixels from the pixel centre (x, y set unless 0) */
+static inline int res_place(const Table *tab, const Entry *en, unsigned r, float *x, float *y,
+                            float *w, int *alt, int *cl) {
+  Pl p;
+  const int rk = res_pl(tab, en, r, &p, w, alt, cl);
+  if (rk) {
+    *x = pl_x(&p);
+    *y = pl_y(&p);
+  }
+  return rk;
 }
 
 
@@ -5011,7 +5847,8 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
     const Entry *const en = &tab->s[amb[i] ? ks[i] : 0]; /* (#189: a hand-over's ks is -1) */
     const Cand *const c = en->c;
     const unsigned nc = T_N(en->tag);
-    float kx[RC_PTS], ky[RC_PTS], fx = 0, fy = 0, x, y, w;
+    Pl kp[RC_PTS], f = {0, 0, 0, 0}, p; /* (#225: near8p on the places as held) */
+    float w;
     unsigned r, j, k, m, nk, nsel, pts, near = 0, seen = 0;
     int pass, alt, ccl, cl, onept, rk;
     if (!amb[i])
@@ -5041,34 +5878,30 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
             continue;
         }
         near += !pass;
-        if (!(rk = res_place(tab, en, r, &x, &y, &w, &alt, &ccl))) {
+        if (!(rk = res_pl(tab, en, r, &p, &w, &alt, &ccl))) {
           *why = RW_INV_NEAR;
           return 0; /* invalid: the prim may be that one */
         }
-        if (!nsel++) {
-          fx = x;
-          fy = y;
-        } else if (!near8(fx, fy, x, y))
+        if (!nsel++)
+          f = p;
+        else if (!near8p(&f, &p))
           onept = 0;
         cl |= ccl;
         if (pts < 2) { /* one point (as add_cand) counted once (#193: past two, only that it isn't one) */
           for (k = 0; k < nk; k++)
-            if (near8(kx[k], ky[k], x, y))
+            if (near8p(&kp[k], &p))
               break;
           pts += k == nk;
-          if (nk < RC_PTS) {
-            kx[nk] = x;
-            ky[nk] = y;
-            nk++;
-          }
+          if (nk < RC_PTS)
+            kp[nk++] = p;
         }
         for (m = 0; m < (rk == 2 ? nc : 1u + (alt != 0)); m++) { /* (#214: rk 2, w 0) */
           float wd;
           if (rk == 2) { /* candidate 0's point: the candidates there */
             if (c[m].dy == FAR_MARK || c[0].dy == FAR_MARK) {
-              float cx, cy;
-              cand_pos(tab, &c[m], &cx, &cy);
-              if (!near8(cx, cy, x, y))
+              Pl cp;
+              cand_pl(tab, &c[m], &cp);
+              if (!near8p(&cp, &p)) /* (p is c[0]'s: a far one, near8's floats) */
                 continue;
             } else if (c[m].dx - c[0].dx > 32 || c[0].dx - c[m].dx > 32 ||
                        c[m].dy - c[0].dy > 32 || c[0].dy - c[m].dy > 32)
@@ -5105,12 +5938,12 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
         continue;
       }
       rx[i] = 1;
-      rp[i][0] = fx;
-      rp[i][1] = fy;
+      rp[i][0] = pl_x(&f);
+      rp[i][1] = pl_y(&f);
       for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r], seen++) /* its oldest */
-        if (res_place(tab, en, r, &x, &y, &w, &alt, &ccl) && near8(fx, fy, x, y)) {
-          rp[i][0] = x;
-          rp[i][1] = y;
+        if (res_pl(tab, en, r, &p, &w, &alt, &ccl) && near8p(&f, &p)) {
+          rp[i][0] = pl_x(&p);
+          rp[i][1] = pl_y(&p);
         }
     }
     cost[VCC_LOOK_LINES] += seen; /* a model: a line each */
@@ -5219,12 +6052,296 @@ static int sp_point(const Table *tb, uint32_t gen, uint32_t key, uint32_t anchor
   return -1;
 }
 
+/* #312: a polygon found whole whose depths no choice brings under 4 times
+ * apart (spread: drawn affine next to perspective-correct neighbours). The
+ * 4x test is for candidates of one point at other scales and other points
+ * on one pixel; two kinds failed it that the data can place:
+ *  - (a) MobyDraw, every vertex one candidate (each its own projection, the
+ *    entries' only point): large models close to the eye, depths about 220
+ *    to 885 a quad (and down to 1 at a clamped near corner, 460 times
+ *    apart), strips of them frame after frame: real geometry. The moby renderer mixes no scales (only the world's
+ *    precision path does) and with one candidate each there is nothing to
+ *    choose: drawn with those depths. Its sprites' corners are hand-overs
+ *    (ent), never this.
+ *  - (b) EnvDraw: a corner the grid moved (env_hand.c GridCorrect) onto a
+ *    key where another point, about 6 times deeper, was projected, so the
+ *    corner found that one. Its own projection is kept under (key,
+ *    VCD_MOVED) (#229, NameMoved); with it in place of the entry the
+ *    choice fits: the corner is drawn there, at its own projection, as a
+ *    corner the grid moved onto a key with no entry is (#229).
+ * ent: the vertices found at an entry of their own (not a hand-over).
+ * Returns 0 (drawn affine, as before) or 0x10, with the vertices placed at
+ * a moved corner's own projection in bits 0-3, their places and depths in
+ * ov[], the others' picks in pick[]. Only polygons drawn affine before come
+ * here, and it reads the table only. */
+static __attribute__((noinline)) unsigned spread_fix(int pres, const Table *tab, uint32_t gen,
+                                                     short *const *xy, int n,
+                                                     const Cand *const *e, const unsigned *en,
+                                                     unsigned ent, unsigned *cost, int *pick,
+                                                     VCacheVert *ov) {
+  static const int k_all[4] = {0, 1, 2, 3};
+  const int cx = cx_find(tab, gen, xy[0]);
+  int i;
+  if (cx == VCX_MOBY && ent == (1u << n) - 1) {
+    for (i = 0; i < n && en[i] == 1; i++)
+      ;
+    if (i < n)
+      return 0;
+    memset(pick, 0, sizeof(int) * 4);
+    OP_ADD(pres, OP_SPR_MOBY, 1);
+    return 0x10;
+  }
+  if (cx == VCX_ENV) {
+    const Cand *e2[4];
+    unsigned en2[4], m = 0, mv = 0;
+    Cand oc[4][VC_CANDS];
+    for (i = 0; i < n; i++) {
+      const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+      unsigned nc;
+      int r = -1, oent;
+      Touch t = TOUCH0;
+      e2[i] = e[i];
+      en2[i] = en[i];
+      if (ent & 1u << i)
+        r = sp_point(tab, gen, key, VCD_MOVED, &ov[i].dx, &ov[i].dy, oc[i], &nc, &oent,
+                     &cost[VCC_LOOK_PROBES], &t);
+      cost[VCC_LOOK_LINES] += t.n;
+      if (r == 1) {
+        e2[i] = oc[i];
+        en2[i] = nc;
+        mv |= 1u << i;
+        m++;
+      }
+    }
+    if (m && choose(e2, en2, k_all, n, cost, pick)) {
+      for (i = 0; i < n; i++)
+        if (mv & 1u << i) {
+          ov[i].w = oc[i][pick[i]].w;
+          pick[i] = 0; /* (not one of the entry's candidates) */
+        }
+      OP_ADD(pres, OP_SPR_MOVED, 1);
+      OP_ADD(pres, OP_SPR_MOVED_V, m);
+      return 0x10 | mv;
+    }
+    memset(pick, 0, sizeof(int) * 4);
+  }
+  return 0;
+}
+
+/* #336: a near model at the GTE's capped divide.
+ *
+ * Nearer than H / 2 the GTE's quotient H / SZ3 stays at 0x1FFFF / 65536
+ * (just under 2; FLAG bit 17), so on the PS1 whatever is nearer is drawn
+ * with no more perspective: a vertex at x lands at OFX + x * 2. The moby
+ * and Spyro renderers cull their faces (NCLIP) and sort them on those
+ * points. The cache draws a clamped vertex at its exact place (#178, D195:
+ * the world's big ground quads, which the capped points tear), and for a
+ * model that shows faces the game culled for the other places: a gem's
+ * front shell without its back, over the ground, and torn mobys.
+ *
+ * So a model's polygon (MobyDraw, LitDraw, SpecDraw, SpyroDraw) has each
+ * vertex nearer than the cap drawn where the GTE put it, before its
+ * rounding: with k = z * QD / H (under 1), the exact place P moves to
+ * OF + (P - OF) * k, at the depth where H / z is the cap, H / QD. That is
+ * the exact projection's with z held at H / QD, so
+ *  - place and depth are continuous there (k = 1): nothing jumps as a model
+ *    comes nearer;
+ *  - a vertex past the cap keeps its exact place and depth, the same in
+ *    each of the model's polygons: no cracks between them;
+ *  - a vertex with no projection (behind the eye) is drawn at its key, the
+ *    capped place too.
+ * A vertex clamped in X, Y or Z alone keeps its exact place (D195, D296);
+ * so do the world, the shadows and a moby's sprites (sized by their real
+ * depth). H, OFX and OFY are the table's (near_note); a polygon with a
+ * vertex whose capped place isn't its key's is left alone (OP_NR_OFF: other
+ * registers).
+ *
+ * Only the polygon's answers change, after its lookup: nothing the table
+ * holds, no choice and no count. c: the vertices' answers; zd: the depth of
+ * each one's place (0: none), own 0 where the place is the key itself (only
+ * the depth changes); r: their references, VREF_CLAMP dropped where the key
+ * is the capped place's pixel. Returns whether anything changed. */
+#define NEAR_QD ((float)0x1FFFF * (1.0f / 65536))
+#define NEAR_TOL 4.0f /* pixels from the key's centre (the GTE's x and y truncated, times 2; D289's box) */
+static __attribute__((noinline)) int near_model(int pres, const Table *tab, uint32_t gen,
+                                                short *const *xy, int n, VCacheVert *c,
+                                                const float *zd, const int *own, int persp,
+                                                uint32_t *r) {
+  const int hi = __atomic_load_n(&tab->nr_h, __ATOMIC_RELAXED);
+  const float h = (float)hi, ox = (float)__atomic_load_n(&tab->nr_ofx, __ATOMIC_RELAXED) * (1.0f / 65536),
+              oy = (float)__atomic_load_n(&tab->nr_ofy, __ATOMIC_RELAXED) * (1.0f / 65536);
+  VCacheVert v[4];
+  int i, cx, m = 0, past = 0;
+  for (i = 0; i < n; i++)
+    m += zd[i] > 0 && zd[i] * NEAR_QD < h;
+  if (!m || VH_MUTANT(4))
+    return 0;
+  cx = cx_find(tab, gen, xy[0]);
+  if (cx != VCX_MOBY && cx != VCX_LIT && cx != VCX_SPEC && cx != VCX_SPYRO)
+    return 0;
+  for (i = 0; i < n; i++) {
+    const float k = zd[i] * NEAR_QD / h;
+    const int sx = xy[i][0], sy = xy[i][1];
+    v[i] = c[i];
+    if (!(zd[i] > 0) || !(k < 1.0f)) {
+      past += zd[i] > 0;
+      continue;
+    }
+    if (own[i]) {
+      const float x0 = (float)sx + 0.5f - ox, y0 = (float)sy + 0.5f - oy;
+      const float dx = (x0 + c[i].dx) * k - x0, dy = (y0 + c[i].dy) * k - y0;
+      if ((dx > NEAR_TOL && sx < 1023) || (dx < -NEAR_TOL && sx > -1024) ||
+          (dy > NEAR_TOL && sy < 1023) || (dy < -NEAR_TOL && sy > -1024)) {
+        OP_ADD(pres, OP_NR_OFF, 1);
+        return 0;
+      }
+      v[i].dx = flt(dx);
+      v[i].dy = flt(dy);
+    }
+    if (persp && !VH_MUTANT(5))
+      v[i].w = flt(h * (1.0f / NEAR_QD));
+  }
+  for (i = 0; i < n; i++) {
+    if (zd[i] > 0 && zd[i] * NEAR_QD < h && xy[i][0] > -1024 && xy[i][0] < 1023 &&
+        xy[i][1] > -1024 && xy[i][1] < 1023)
+      r[i] &= ~VREF_CLAMP;
+    c[i] = v[i];
+  }
+  OP_ADD(pres, cx == VCX_MOBY  ? OP_NR_MOBY
+               : cx == VCX_LIT  ? OP_NR_LIT
+               : cx == VCX_SPEC ? OP_NR_SPEC
+                                : OP_NR_SPYRO, 1);
+  OP_ADD(pres, OP_NR_V, m);
+  if (past)
+    OP_ADD(pres, OP_NR_MIXED, 1);
+  return 1;
+}
+
 int psx_vcache_polys;
+
+/* #386: with grid_corner=1, a world quad's corner its grid moved is found at its own projection,
+ * whatever has an entry at its pixel. GridCorrect (env_hand.c) moves the centre of a face's 3x3
+ * points, or the four inner ones of its 5x5, on the screen; the entry there, if any, is another
+ * point's: a model's vertex (Spyro's tail tip, with handover=0), a neighbour's corner. Only a corner
+ * with no entry was asked of the order before (derive), so the ground took the model's point and tore.
+ *
+ * The renderer named the moved point under its new key (NameMoved, #229), but a key doesn't say
+ * whether this polygon's corner is that point or one really projected there. The order does: a grid's
+ * points are projected one after another, and its pieces are always written t, t + 1, t + w, t + w + 1
+ * (Subdiv2x2Quad, Subdiv4x4Quad; w 3 or 5, by the name's place back: 4 is the 3x3's centre, 6, 8, 16
+ * and 18 the 5x5's; NameMoved passes no other, and Sp's five bits of it hold them all), here the
+ * walk's corners 0 1 3 2. So each other corner's place in the order is known. Two of the three must
+ * have been projected there, and the third not be another point of the same grid: two corners on one
+ * pixel are the moved point and its neighbour, and only one fits. A piece has one moved point at
+ * most. The triangles along a grid's edge have none (D_8006CF98, D_8006CFC8: points of its rim only).
+ *
+ * The pieces round a moved point must all find it, or it tears there. They do, each of the three
+ * being where the order says: also one the full table had no entry for (level 51: up to 2,109 keys a
+ * frame), which counts as in place, since nothing says it isn't. If the new pixel itself is such a
+ * key, some other point without an entry lies there and none is taken (moved_place's rule, #378).
+ *
+ * Two grids' corners moved onto one pixel, each to its own place, leave the name dead: as before. */
+static inline int grid_named(const Table *tb, uint32_t gen, short *const *xy) {
+  int i;
+  if (tb->gk_gen != gen)
+    return 0;
+  for (i = 0; i < 4; i++) {
+    const unsigned b = gk_bit((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16);
+    if (tb->gk[b / 32] >> b % 32 & 1)
+      return 1;
+  }
+  return 0;
+}
+
+static __attribute__((noinline)) int grid_corner(int pres, short *const *xy, const Sink *lk,
+                                                 unsigned *cost, GridAt *g) {
+  static const int k_off[3][4] = {{0, 1, 4, 3}, {0, 1, 6, 5}, {0, 1, 3, 4}};
+  Table *const tb = (Table *)(pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].tab : s_rtab);
+  const uint32_t gen = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen;
+  VcGridStats *const gs = &g_vc_grid_stats[pres];
+  Touch t = TOUCH0;
+  int i, j, ks[4], none[4], asked = 0;
+  if (cx_find(tb, gen, xy[0]) != VCX_ENV)
+    return 0;
+  GS_ADD(gs->quads);
+  for (i = 0; i < 4; i++) {
+    const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+    const unsigned b = gk_bit(key);
+    const Sp *o;
+    const int *off;
+    const uint16_t *prev;
+    unsigned hits = 0;
+    int last, bad = 0;
+    if (!(tb->gk[b / 32] >> b % 32 & 1))
+      continue;
+    if (__builtin_expect(tb->ndrop != 0, 0) && drop_has(tb, key) && !VH_MUTANT(65)) /* (65: taken all the same) */
+      continue;
+    o = sp_slot(tb, gen, key, VCD_MOVED, 0, &cost[VCC_LOOK_PROBES], &t);
+    if (!o || !o->placed || o->dead || !o->n || o->r >= ord_n(tb) || LOG_E(ord_w(tb, o->r)) == LOG_NONE)
+      continue;
+    if (!asked++) { /* the corners' own entries, and the order by entry */
+      const Table *lt;
+      for (j = 0; j < 4; j++) {
+        const uint32_t kj = (uint16_t)xy[j][0] | (uint32_t)(uint16_t)xy[j][1] << 16;
+        ks[j] = look(pres, kj, &cost[VCC_LOOK_PROBES], &t, &lt);
+        if (ks[j] < 0 && s_ov && tb->ov_gen == gen) /* (#221) */
+          ks[j] = ov_find(tb, gen, kj, 0, 0, &cost[VCC_LOOK_PROBES]);
+        none[j] = ks[j] < 0 && tb->ndrop && drop_has(tb, kj) && !VH_MUTANT(64); /* (64: counts as not in place) */
+      }
+      log_index(tb, gen, cost);
+      GS_ADD(gs->asked);
+    }
+    prev = ord_prevs(tb);
+    off = k_off[VH_MUTANT(59) ? 2 : o->back != 4 && !VH_MUTANT(61)]; /* (59: the last two the other way round; 61: always a row of 3) */
+    last = o->back == 4 ? 8 : 24;
+    for (j = 0; j < 4; j++) {
+      const int want = off[j] - off[i], first = (int)o->r + o->back - last; /* (the grid's first place) */
+      int hit = 0, in = 0, m = 0;
+      unsigned q;
+      if (j == i)
+        continue;
+      hits += (unsigned)none[j];
+      if (ks[j] < 0)
+        continue;
+      /* its projections, the last first, down to the grid's: however many models' points or
+       * later faces' lie on that pixel (level 51 has nine; mutant 63 stops after eight). They end: ord_prevs (only mutant 31's go round) */
+      for (q = tb->last[ks[j]]; q != VC_NOSEQ && (int)q >= first && !(VH_MUTANT(63) && m == 8) && !(VH_MUTANT(31) && m == 4096); q = prev[q], m++) {
+        const int d = (int)q - (int)o->r;
+        hit |= d == want;
+        in |= d <= o->back; /* a point of this grid */
+      }
+      hits += (unsigned)hit;
+      bad |= in && !hit;
+    }
+    if (hits < (VH_MUTANT(58) ? 1u : 2u) || (bad && !VH_MUTANT(60))) /* (58: one is enough; 60: whatever else is there) */
+      continue;
+    if (g->i >= 0 && !VH_MUTANT(62)) { /* two: neither (62: the second) */
+      g->i = -1;
+      GS_ADD(gs->twice);
+      break;
+    }
+    g->i = i;
+    g->ent = (int)LOG_E(ord_w(tb, o->r));
+    g->dx = o->dx;
+    g->dy = o->dy;
+    g->n = o->n;
+    for (j = 0; j < (int)o->n; j++) {
+      g->c[j].dx = g->c[j].dy = 0;
+      g->c[j].w = o->w[j];
+    }
+  }
+  cost[VCC_LOOK_LINES] += t.n;
+  if (g->i < 0)
+    return 0;
+  lz_need(tb, lk, g->ent); /* (derive reads its place: #193) */
+  GS_ADD(gs->found);
+  return 1;
+}
 
 /* The whole lookup (psx_vcache_poly's counts of the polygon already made):
  * every polygon until #233; since, those found_fast doesn't take (below) */
 static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy, int n,
-                                                VCacheVert *side) {
+                                                VCacheVert *side, const GridAt *g) {
   static const int k_all[4] = {0, 1, 2, 3};
   GrVertex *const vertex = (GrVertex *)vertex_;
   const Cand *e[4];   /* each vertex's candidates, NULL: not found */
@@ -5234,7 +6351,6 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
   const Table *ptab = NULL; /* the table its vertices were looked up in (the same for each) */
   int i, pick[4] = {0, 0, 0, 0};
   int inv = 0, clamp = 0; /* a vertex's key invalid; a clamped vertex found (#178) */
-  int sky = -1; /* #221: a SkyDraw polygon (-1: not asked yet) */
   /* vertices with no entry (#183): the last one, how many; and all not found */
   int none = -1, nnone = 0, nmiss = 0;
   int der = 0, der_moved = 0, der_snap = 0; /* the one with no entry derived (#183) */
@@ -5260,6 +6376,10 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
   int noent[4] = {0, 0, 0, 0}, ow[4] = {0, 0, 0, 0}, nnp = 0, npv[4] = {0, 0, 0, 0};
   float owp[4][2];
   Cand oc[4][VC_CANDS];
+  unsigned mk = 0; /* #378: (a bit each) left with none, drawn where its key says (moved_place) */
+  float mkp[4][2];
+  int gflat = 0;
+  int spown = 0; /* #336: a moby sprite's, found at its own points */
   /* Whose polygon: the presenter's inline (s_pres), the presenter's on its
    * own thread (a vertex outside the game's walk's buffer while one of its
    * frames is open, #162; the logic draw's walk never reads s_pres_async),
@@ -5281,17 +6401,27 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
     Touch t = TOUCH0;
     const Table *tab;
-    int k = look(pres, key, &cost[VCC_LOOK_PROBES], &t, &tab);
+    int k;
     uint32_t tag;
+    if (i == g->i) { /* #386: the point its grid moved */
+      ptab = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].tab : s_rtab;
+      e[i] = g->c;
+      en[i] = g->n;
+      et[i] = 0;
+      ref[i] = VREF_POLY | ((uint32_t)g->ent + 1);
+      st->hits++;
+      continue;
+    }
+    k = look(pres, key, &cost[VCC_LOOK_PROBES], &t, &tab);
     if (k < 0 && s_ov &&
         tab->ov_gen == (pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen)) {
-      /* #221: a SkyDraw polygon's vertex with no entry in the slots: its
-       * record's in the overflow if its probe ran out (only this reads it,
-       * and only in a frame whose records made one) */
+      /* #221: a vertex with no entry in the slots: its record's in the
+       * overflow if its probe ran out (only this reads it, and only in a
+       * frame whose records made one). #379: any polygon's, not only
+       * SkyDraw's (mutant 28) */
       const uint32_t g = tab->ov_gen;
-      if (sky < 0)
-        sky = cx_find(tab, g, xy[0]) == VCX_SKY;
-      if (sky && (k = ov_find((Table *)tab, g, key, 0, 0, &cost[VCC_LOOK_PROBES])) >= 0)
+      if ((!VH_MUTANT(28) || cx_find(tab, g, xy[0]) == VCX_SKY) &&
+          (k = ov_find((Table *)tab, g, key, 0, 0, &cost[VCC_LOOK_PROBES])) >= 0)
         st->ov_found++;
     }
     if (k >= 0)
@@ -5344,7 +6474,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     /* a quad with one vertex the renderer moved on screen (#183) */
     const uint32_t gen = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen;
     der = derive(pres, (Table *)ptab, gen, xy, e, en, none, &lk, cost, pick, &dv, &der_moved,
-                 &der_snap);
+                 &der_snap, g);
     if (der) {
       st->der_own += der == 2; /* #202 */
       st->der_named += der == 3; /* #217 */
@@ -5461,6 +6591,11 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         ov[i][0] = amb[i] && rx[i] ? rp[i][0] : 0;
         ov[i][1] = amb[i] && rx[i] ? rp[i][1] : 0;
         ov[i][2] = amb[i] ? 1.0f : 0.0f; /* drawn at its key, or a clamped point's place */
+        if (i == g->i) { /* (#386) */
+          ov[i][0] = g->dx;
+          ov[i][1] = g->dy;
+          ov[i][2] = 1;
+        }
       }
       ok = derive_depth(tab, xy, e2, en2, none, slot, (const float(*)[3])ov, cost, pick, &pv);
     }
@@ -5636,6 +6771,8 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         int r;
         e2[i] = e[i];
         en2[i] = en[i];
+        if (i == g->i)
+          continue; /* #386: its own already */
         if (!e[i] && !noent[i] && !amb[i]) { /* invalid */
           all = 0;
           continue;
@@ -5795,6 +6932,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
             st->sp_found += (unsigned)spv[i];
             st->own_centre += (unsigned)(i == 0 && cen); /* #226 */
           }
+        spown = cx == VCX_MOBY || cx == VCX_SPEC; /* #336: (a moby's quad here is a sprite) */
         persp = ok == 2 ? 0 : VREF_PERSP; /* (#229: spread, drawn affine) */
         st->spread += ok == 2;
         st->sp_spread += ok == 2;
@@ -5904,35 +7042,61 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
       static const int k_prim[2][4] = {{0, 1, 2, 3}, {0, 1, 3, 2}};
       const Cand *e2[4];
       unsigned en2[4], eo[4];
-      uint32_t anchor = 0;
-      int m = 0, all = 1;
-      for (i = 0; i < n; i++)
-        anchor ^= VCD_PIECE_V((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16,
-                              cx == VCX_SPYRO ? xy[i][2] : 0, k_prim[n == 4][i]);
-      for (i = 0; i < n && all; i++) {
-        const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
-        Touch t = TOUCH0;
-        const Ow *o;
-        e2[i] = e[i];
-        en2[i] = en[i];
-        if (e[i])
-          continue;
-        o = noent[i] || amb[i] ? nm_slot((Table *)ptab, gen, key,
-                                         VCD_CORNER(anchor, k_prim[n == 4][i]), 0,
-                                         &cost[VCC_LOOK_PROBES], &t)
-                               : NULL;
-        if (o && o->placed &&
-            own_point(ptab, &lk, o, key, &owp[i][0], &owp[i][1], oc[i], &eo[i], NM_LIM) == 1) {
-          ow[i] = 1;
-          e2[i] = oc[i];
-          en2[i] = eo[i];
-          m++;
-        } else
-          all = 0;
-        cost[VCC_LOOK_LINES] += t.n;
+      uint32_t anchor;
+      int m, all, uv, dead = 0, ok = 0;
+      /* #325: uv 0 the keys alone (a moby's, as before); uv 1, only for a
+       * MobyDraw or SpecDraw polygon the first left with a name dead (two
+       * under its keys: faces whose keys are all the same), its keys and
+       * each vertex's halfword after its x/y (a textured face's u/v, an
+       * untextured one's next colour), but the primitive's last vertex's
+       * (past an untextured primitive), where moby_hand.c SatKeep kept
+       * every face a second time */
+      for (uv = 0; uv < 2 && !ok; uv++) {
+        if (uv && (cx == VCX_SPYRO || !dead))
+          break;
+        anchor = 0;
+        m = 0;
+        all = 1;
+        for (i = 0; i < n; i++)
+          anchor ^= VCD_PIECE_V((uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16,
+                                cx == VCX_SPYRO || (uv && k_prim[n == 4][i] != n - 1) ? xy[i][2]
+                                                                                       : 0,
+                                k_prim[n == 4][i]);
+        for (i = 0; i < n && all; i++) {
+          const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+          Touch t = TOUCH0;
+          const Ow *o;
+          e2[i] = e[i];
+          en2[i] = en[i];
+          if (e[i])
+            continue;
+          o = noent[i] || amb[i] ? nm_slot((Table *)ptab, gen, key,
+                                           VCD_CORNER(anchor, k_prim[n == 4][i]), 0,
+                                           &cost[VCC_LOOK_PROBES], &t)
+                                 : NULL;
+          if (o && o->placed &&
+              own_point(ptab, &lk, o, key, &owp[i][0], &owp[i][1], oc[i], &eo[i], NM_LIM) == 1) {
+            ow[i] = 1;
+            e2[i] = oc[i];
+            en2[i] = eo[i];
+            m++;
+          } else {
+            dead |= o && o->placed && o->dead;
+            all = 0;
+          }
+          cost[VCC_LOOK_LINES] += t.n;
+        }
+        NM_ADD(pres, uv ? NM_UV_TRIED : NM_TRIED, 1);
+        ok = all && m && choose(e2, en2, k_all, n, cost, pick);
+        if (!ok) {
+          memset(ow, 0, sizeof ow);
+          memset(pick, 0, sizeof pick);
+        } else if (uv) {
+          NM_ADD(pres, NM_UV_FOUND, m);
+          NM_ADD(pres, NM_UV_POLYS, 1);
+        }
       }
-      NM_ADD(pres, NM_TRIED, 1);
-      if (all && m && choose(e2, en2, k_all, n, cost, pick)) {
+      if (ok) {
         for (i = 0; i < n; i++)
           if (ow[i]) {
             e[i] = oc[i];
@@ -6009,8 +7173,29 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     /* chosen above */
   } else if (persp) {
     if (!choose(e, en, k_all, n, cost, pick)) {
-      st->spread++;
-      persp = 0;
+      /* #312: or drawn perspective-correct after all (spread_fix), a moved
+       * corner at its own projection as an own point (ow) */
+      const uint32_t gen = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen;
+      VCacheVert ov[4];
+      unsigned ent = 0, mv;
+      for (i = 0; i < n; i++)
+        ent |= (unsigned)!hk[i] << i;
+      mv = spread_fix(pres, ptab, gen, xy, n, e, en, ent, cost, pick, ov);
+      if (!mv) {
+        st->spread++;
+        persp = 0;
+      }
+      for (i = 0; i < n; i++)
+        if (mv & 1u << i) {
+          oc[i][0].dx = oc[i][0].dy = 0;
+          oc[i][0].w = ov[i].w;
+          owp[i][0] = ov[i].dx;
+          owp[i][1] = ov[i].dy;
+          e[i] = oc[i];
+          en[i] = 1;
+          et[i] = 0;
+          ow[i] = 1;
+        }
     }
   }
   if (nnone && !der) { /* not found: no entry */
@@ -6036,7 +7221,17 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
             nnp++;
             st->np_poly++;
           }
+      /* #378 (mutant 48: on its pixel, as before). Not beside a corner behind the eye:
+       * #266's stays at its key (mutant 52: there too) */
+      if (__builtin_expect(ptab->ndrop != 0, 0) && (!nnp || VH_MUTANT(52)) && !VH_MUTANT(48))
+        for (i = 0; i < n; i++)
+          if (noent[i] && !e[i] && !hk[i]) {
+            const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+            int ent;
+            mk |= (unsigned)moved_place(ptab, gen, key, mkp[i], &ent, &lk, cost) << i;
+          }
     }
+    gflat = nnp != 0; /* (#386: at its key too, as #266's) */
     /* #211: whose polygon; #216: a glow's or shadow's point with no projection, exempt */
     st->ne[cx] += (unsigned)(nnone - nnp);
     st->ne[VCX_NO_PROJ] += (unsigned)nnp;
@@ -6059,7 +7254,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
     if (et[i] & T_MULTI)
       r |= VREF_NOPOS;
     /* (#189: moved by its renderer; #192: a clamped point the order named) */
-    if ((et[i] & T_CLAMP) || (i == none && der_moved) || hk[i] || rx[i] || ow[i]) /* (#216) */
+    if ((et[i] & T_CLAMP) || (i == none && der_moved) || hk[i] || rx[i] || ow[i] || mk >> i & 1 || i == g->i) /* (#216, #378, #386) */
       r |= VREF_CLAMP;
     memcpy(&vertex[i].tcx, &r, sizeof r);
   }
@@ -6069,27 +7264,39 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
    * draw's walk fills g_vcache_side beside it. */
   if (side && async)
     side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
-  if (side) {
+  {
     /* the walk splits a quad 0 1 2 3 into 0 1 3 / 1 3 2 (TriangulateQuad) */
     static const int k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
     const int *order = n == 4 ? k_quad : k_tri;
     VCacheVert c[4];
+    float zd[4]; /* #336: near_model's */
+    int own[4], sprite = spown;
     for (i = 0; i < n; i++) {
       c[i].dx = c[i].dy = 0;
       c[i].w = 1;
+      zd[i] = e[i] ? e[i][persp ? pick[i] : 0].w : 0;
+      own[i] = 1;
       if (rx[i]) { /* #192 */
         c[i].dx = rp[i][0];
         c[i].dy = rp[i][1];
+        if (!e[i]) /* (left ambiguous: its projections' depth, its place's own) */
+          zd[i] = rc[i][0].w;
       }
       if (e[i]) {
         if (ow[i]) { /* #216 */
           c[i].dx = owp[i][0];
           c[i].dy = owp[i][1];
+        } else if (i == g->i) { /* #386 */
+          c[i].dx = gflat ? 0 : g->dx;
+          c[i].dy = gflat ? 0 : g->dy;
         } else if (hk[i]) { /* #189 */
           c[i].dx = hk[i]->dx;
           c[i].dy = hk[i]->dy;
+          sprite |= hk[i]->who == VCD_MOBY_SPRITE;
         } else if (!(et[i] & T_MULTI) && !rx[i])
           cand_pos(ptab, &e[i][0], &c[i].dx, &c[i].dy);
+        else if (!rx[i])
+          own[i] = 0; /* drawn at its key */
         if (persp)
           c[i].w = e[i][pick[i]].w;
       } else if (hk[i]) { /* #189: a place only */
@@ -6099,13 +7306,26 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
         c[i].dx = dv.dx;
         c[i].dy = dv.dy;
         if (der)
-          c[i].w = dv.w;
+          zd[i] = c[i].w = dv.w;
+      } else if (mk >> i & 1) { /* #378: a place only */
+        c[i].dx = mkp[i][0];
+        c[i].dy = mkp[i][1];
       }
     }
-    for (i = 0; i < (n == 4 ? 6 : 3); i++)
-      side[i] = c[order[i]];
-  } else if (async) {
-    st->side_lost += n;
+    if (!sprite) { /* #336 */
+      uint32_t r[4];
+      for (i = 0; i < n; i++)
+        memcpy(&r[i], &vertex[i].tcx, sizeof r[i]);
+      if (near_model(pres, ptab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen,
+                     xy, n, c, zd, own, persp != 0, r))
+        for (i = 0; i < n; i++)
+          memcpy(&vertex[i].tcx, &r[i], sizeof r[i]);
+    }
+    if (side)
+      for (i = 0; i < (n == 4 ? 6 : 3); i++)
+        side[i] = c[order[i]];
+    else if (async)
+      st->side_lost += n;
   }
 }
 
@@ -6126,7 +7346,7 @@ static __attribute__((noinline)) void poly_full(void *vertex_, short *const *xy,
 static int s_found_fast = 2; /* psx_vcache_set_found_fast */
 void psx_vcache_set_found_fast(int mode) { s_found_fast = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
 
-void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+static inline __attribute__((always_inline)) void poly_found(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   static const int k_all[4] = {0, 1, 2, 3};
   GrVertex *const vertex = (GrVertex *)vertex_;
   const GrVertex *const gvb = s_pres ? NULL : psx_gpu_game_walk()->vb; /* (as poly_full's) */
@@ -6138,9 +7358,10 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   unsigned *const cost = COST(work);
   const Cand *e[4];
   uint32_t et[4], ref[4], persp = VREF_PERSP;
-  unsigned en[4], probes = 0, lines = 0, other = 0;
+  unsigned en[4], probes = 0, lines = 0, other = 0, mv = 0; /* (#312: spread_fix's) */
   const Table *tab = NULL;
   int i, pick[4] = {0, 0, 0, 0}, clamp = 0;
+  VCacheVert ov[4];
 
   if (!pres && !s_rtab)
     pend_flush(); /* #259 (FR_AHEAD): an in-place walk of the table recording, on its thread */
@@ -6177,8 +7398,21 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
     }
     return;
   }
+  if (__builtin_expect(g_vc_grid, 0) && n == 4) { /* #386 */
+    const Table *const tb = pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].tab : s_rtab;
+    if (grid_named(tb, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen, xy)) {
+      const Sink lk = pres ? (Sink){work, cost, st, NULL, &s_pres_lc_line}
+                           : s_rtab ? (Sink)SINK_ACC(1) : (Sink)SINK_ACC(0);
+      GridAt g;
+      g.i = -1;
+      if (grid_corner(pres, xy, &lk, cost, &g)) {
+        poly_full(vertex_, xy, n, side, &g);
+        return;
+      }
+    }
+  }
   if (!s_found_fast) {
-    poly_full(vertex_, xy, n, side);
+    poly_full(vertex_, xy, n, side, &k_nogrid);
     return;
   }
   {
@@ -6209,13 +7443,13 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
       const int k = look(pres, key, &probes, &t, &tab);
       uint32_t tag;
       if (k < 0) {
-        poly_full(vertex_, xy, n, side);
+        poly_full(vertex_, xy, n, side, &k_nogrid);
         return;
       }
       lz_need(tab, &lk, k); /* (#193, #179) */
       tag = VC_TAG_LD(&tab->s[k]);
       if (T_STATE(tag) != E_VALID || !T_N(tag)) {
-        poly_full(vertex_, xy, n, side);
+        poly_full(vertex_, xy, n, side, &k_nogrid);
         return;
       }
       touch(&t, (size_t)k * sizeof(Entry) + offsetof(Entry, c), sizeof(Cand) * T_N(tag));
@@ -6237,8 +7471,13 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   st->hits += (unsigned)n;
   st->other += other;
   if (!choose(e, en, k_all, n, cost, pick)) {
-    st->spread++;
-    persp = 0;
+    /* #312: or drawn perspective-correct after all (spread_fix) */
+    mv = spread_fix(pres, tab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen, xy,
+                    n, e, en, (1u << n) - 1, cost, pick, ov);
+    if (!mv) {
+      st->spread++;
+      persp = 0;
+    }
   }
   if (persp)
     st->persp++;
@@ -6248,6 +7487,10 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   }
   for (i = 0; i < n; i++) {
     uint32_t r = ref[i] | persp | (uint32_t)pick[i] << VREF_CAND_SHIFT;
+    if (mv & 1u << i) { /* #312: a moved corner's own projection (as poly_full's ow) */
+      et[i] = 0;
+      r |= VREF_CLAMP;
+    }
     if (et[i] & T_MULTI)
       r |= VREF_NOPOS;
     if (et[i] & T_CLAMP)
@@ -6256,22 +7499,615 @@ void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
   }
   if (side && async)
     side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
-  if (side) {
+  if (side || clamp) {
     static const int k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
     const int *order = n == 4 ? k_quad : k_tri;
     VCacheVert c[4];
     for (i = 0; i < n; i++) {
       c[i].dx = c[i].dy = 0;
       c[i].w = 1;
+      if (mv & 1u << i) { /* #312 */
+        c[i] = ov[i];
+        continue;
+      }
       if (!(et[i] & T_MULTI))
         cand_pos(tab, &e[i][0], &c[i].dx, &c[i].dy);
       if (persp)
         c[i].w = e[i][pick[i]].w;
     }
-    for (i = 0; i < (n == 4 ? 6 : 3); i++)
-      side[i] = c[order[i]];
-  } else if (async) {
+    if (clamp) { /* #336: a near model's (a projection past the cap is a clamped one) */
+      float zd[4];
+      uint32_t r[4];
+      int own[4];
+      for (i = 0; i < n; i++) {
+        zd[i] = mv & 1u << i ? 0 : e[i][persp ? pick[i] : 0].w;
+        own[i] = !(et[i] & T_MULTI);
+        memcpy(&r[i], &vertex[i].tcx, sizeof r[i]);
+      }
+      if (near_model(pres, tab, pres || !s_rtab ? s_rec[pres ? VC_PRES : VC_LOGIC].gen : s_rgen, xy,
+                     n, c, zd, own, persp != 0, r))
+        for (i = 0; i < n; i++)
+          memcpy(&vertex[i].tcx, &r[i], sizeof r[i]);
+    }
+    if (side)
+      for (i = 0; i < (n == 4 ? 6 : 3); i++)
+        side[i] = c[order[i]];
+  }
+  if (!side && async)
     st->side_lost += n;
+}
+
+/* ---- terrain_gpu=1's faces (#357, psx_vcache.h) ---- */
+VcNotes g_vc_notes[VC_NOTE_SETS], g_pres_vc_notes;
+VcNotes *g_vc_note, *g_pres_vc_note;
+int g_psx_own_noted; /* gpu_walk.c sets it */
+static int s_noted; /* a list has had notes: terrain_gpu=1 */
+VcNoteStats g_vc_note_stats, g_pres_vc_note_stats;
+
+static void notes_begin(VcNotes *s, const void *base, size_t bytes, const void *from, const int rows[9], int ofx,
+                        int ofy, int h) {
+  s->base = (uintptr_t)base, s->bytes = bytes;
+  s->lo = s->hi = (uint32_t)((uintptr_t)from - s->base);
+  s->nf = s->full = 0;
+  memcpy(s->r, rows, sizeof s->r);
+  s->ofx = ofx, s->ofy = ofy, s->h = h;
+  __atomic_store_n(&s_noted, 1, __ATOMIC_RELAXED);
+}
+
+static void notes_end(VcNotes *s, const void *to, VcNoteStats *st) {
+  s->hi = (uint32_t)((uintptr_t)to - s->base);
+  st->lists++;
+  st->faces += s->nf;
+  st->full += s->full;
+}
+
+void psx_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h) {
+  VcNotes *s = &g_vc_notes[0];
+  int i;
+  for (i = 0; i < VC_NOTE_SETS && s->base && s->base != (uintptr_t)base; i++)
+    s = &g_vc_notes[(i + 1) % VC_NOTE_SETS];
+  if (i == VC_NOTE_SETS)
+    return; /* a third pool: native_draw has two */
+  notes_begin(s, base, bytes, from, rows, ofx, ofy, h);
+  g_vc_note = s;
+}
+
+void psx_vc_notes_end(const void *to) {
+  if (g_vc_note)
+    notes_end(g_vc_note, to, &g_vc_note_stats);
+  g_vc_note = NULL;
+}
+
+void pres_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h) {
+  notes_begin(&g_pres_vc_notes, base, bytes, from, rows, ofx, ofy, h);
+  g_pres_vc_note = &g_pres_vc_notes;
+}
+
+void pres_vc_notes_end(const void *to) {
+  if (g_pres_vc_note)
+    notes_end(g_pres_vc_note, to, &g_pres_vc_note_stats);
+  g_pres_vc_note = NULL;
+}
+
+void psx_vc_notes_line(int pres, char *out, size_t len) {
+  VcNoteStats *const s = pres ? &g_pres_vc_note_stats : &g_vc_note_stats;
+  const unsigned n = s->lists ? s->lists : 1;
+  *out = 0;
+  if (pres && !s->lists)
+    return;
+  snprintf(out, len,
+           "terrain1 %sseam: a list: %u faces noted (%u bytes), %u past the room; corners with no place of their own: "
+           "%u given it, %u left on the whole pixel",
+           pres ? "in-between " : "", s->faces / n, (unsigned)(s->faces * sizeof g_vc_notes[0].f[0] / n), s->full,
+           s->fixed / n, s->left / n);
+  memset(s, 0, sizeof *s);
+}
+
+/* Vertex v's place less the middle of pixel key, as rtp_apply_in works it out
+ * from the same registers; 0: it has none (at the eye or behind it, or the
+ * GTE clamped it), or key isn't its pixel */
+static int note_place(const VcNotes *s, const struct VcNote *f, int c, const short *key, float *dx, float *dy) {
+  const int x = (short)f->vxy[c], y = (short)(f->vxy[c] >> 16), z = f->vz[c];
+  const float mx = (float)((int64_t)s->r[0] * x + (int64_t)s->r[1] * y + (int64_t)s->r[2] * z) * (1.0f / 4096);
+  const float my = (float)((int64_t)s->r[3] * x + (int64_t)s->r[4] * y + (int64_t)s->r[5] * z) * (1.0f / 4096);
+  const float mz = (float)((int64_t)s->r[6] * x + (int64_t)s->r[7] * y + (int64_t)s->r[8] * z) * (1.0f / 4096);
+  float iz;
+  if (mz * 2 <= (float)s->h || mz <= 0 || mx <= -32768 || mx >= 32767 || my <= -32768 || my >= 32767)
+    return 0;
+  iz = (float)s->h / mz;
+  *dx = (float)s->ofx * (1.0f / 65536) + mx * iz - (float)key[0] - 0.5f;
+  *dy = (float)s->ofy * (1.0f / 65536) + my * iz - (float)key[1] - 0.5f;
+  return *dx > -1.5f && *dx < 1.5f && *dy > -1.5f && *dy < 1.5f;
+}
+
+static __attribute__((noinline)) void poly_noted(int pres, GrVertex *vertex, short *const *xy, int n,
+                                                VCacheVert *side) {
+  VcNoteStats *const st = pres ? &g_pres_vc_note_stats : &g_vc_note_stats;
+  static const int k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
+  const int *const order = n == 4 ? k_quad : k_tri;
+  const VcNotes *s = NULL;
+  uintptr_t first = (uintptr_t)xy[0];
+  uint32_t at, lo, hi;
+  int i, k, none = 0;
+  for (i = 0; i < n; i++) {
+    uint32_t r;
+    memcpy(&r, &vertex[i].tcx, sizeof r);
+    if (!(r & VREF_CLAMP) && (!(r & VREF_SLOT) || (r & VREF_NOPOS)))
+      none |= 1 << i;
+    if ((uintptr_t)xy[i] < first)
+      first = (uintptr_t)xy[i];
+  }
+  if (!none)
+    return;
+  if (pres && first - g_pres_vc_notes.base < g_pres_vc_notes.bytes)
+    s = &g_pres_vc_notes;
+  for (i = 0; !pres && i < VC_NOTE_SETS; i++)
+    if (g_vc_notes[i].base && first - g_vc_notes[i].base < g_vc_notes[i].bytes)
+      s = &g_vc_notes[i];
+  if (!s)
+    return;
+  at = (uint32_t)(first - s->base);
+  if (at < s->lo || at >= s->hi)
+    return; /* not terrain */
+  for (lo = 0, hi = s->nf; lo < hi;) {
+    const uint32_t m = (lo + hi) / 2;
+    if (s->f[m].at < at)
+      lo = m + 1;
+    else
+      hi = m;
+  }
+  for (i = 0; i < n; i++) {
+    float dx, dy;
+    int c = 0;
+    if (!(none >> i & 1))
+      continue;
+    for (k = 0; k < n; k++) /* which of the record's corners: they lie in order */
+      c += (uintptr_t)xy[k] < (uintptr_t)xy[i];
+    if (lo == s->nf || s->f[lo].at != at || !note_place(s, &s->f[lo], c, xy[i], &dx, &dy)) {
+      st->left++;
+      continue;
+    }
+    for (k = 0; k < (n == 4 ? 6 : 3); k++)
+      if (order[k] == i && !VH_MUTANT(6)) /* (the test's: left on the whole pixel) */
+        side[k].dx = dx, side[k].dy = dy;
+    st->fixed++;
+  }
+}
+
+/* ---- a renderer's own corners (#375, psx_vcache.h) ---- */
+static VcHand s_hands[VC_HAND_SETS], s_pres_hand;
+VcHandStats g_vc_hand_stats[2];
+int g_vc_handover, g_pres_vc_handover, g_vc_hand_pins = 1;
+int g_vc_near_split, g_pres_vc_near_split; /* #400 */
+static int s_handed; /* either: the walk asks the sets */
+void psx_vcache_set_handover(int mode) {
+  g_vc_handover = g_pres_vc_handover = mode < 0 ? 0 : mode > 4 ? 4 : mode;
+  s_handed = g_vc_handover || g_vc_near_split;
+}
+void psx_vcache_set_near_split(int on) {
+  g_vc_near_split = g_pres_vc_near_split = on != 0;
+  s_handed = g_vc_handover || g_vc_near_split;
+}
+_Static_assert(VC_HAND_VERTS <= 1 << 14, "a name is 14 bits");
+#ifdef VH_TEST
+static uint32_t s_hand_gen; /* (mutant 10: good in the frame it was written in only) */
+#endif
+
+/* #387's counts: each has one writer, and hand_lines may read them (and start
+ * the most used again) on another thread meanwhile */
+static inline void hand_add(uint32_t *c, uint32_t n) {
+  __atomic_store_n(c, __atomic_load_n(c, __ATOMIC_RELAXED) + n, __ATOMIC_RELAXED);
+}
+static inline void hand_most(uint32_t *c, uint32_t n) {
+  if (n > __atomic_load_n(c, __ATOMIC_RELAXED))
+    __atomic_store_n(c, n, __ATOMIC_RELAXED);
+}
+
+/* whether range i's head is still in the pool: no later list has reached it */
+static inline int hand_good(const VcHand *s, int i) {
+  const uint32_t *const w = (const uint32_t *)(s->base + s->r[i].lo);
+  return (w[0] == VC_HAND_MAGIC && w[1] == VC_HAND_AT(s->r[i].lo)) || VH_MUTANT(7);
+}
+
+static VcHand *hand_begin(VcHand *s, VcHandStats *st, const void *base, size_t bytes, uint32_t *from,
+                          uint32_t nverts, uint32_t more, size_t words, uint32_t *first) {
+  const uint32_t at = (uint32_t)((uintptr_t)from - (uintptr_t)base);
+  int no = VCH_N;
+  /* Written when a set gets its pool, not each frame: the walk of the other
+   * pool's list looks at every set's (poly_handed) while this one is written.
+   * A set keeps the pool it got: psx_vc_hand_begin gives one with a pool to that
+   * pool alone, and the game's two pools and the presenter's are made once, all of
+   * one size. (The host's --render-ctx-check gives the presenter's set another
+   * pool, on one thread.) A walk that sees a new set half made finds none of its
+   * polygons in it, and it has none there yet. */
+  if (s->base != (uintptr_t)base || s->bytes != bytes) {
+    __atomic_store_n(&s->bytes, bytes, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->base, (uintptr_t)base, __ATOMIC_RELAXED);
+  }
+  /* the ranges of the pool's last list go, and one written over from here (--native-draw-check) */
+  while (s->nr && (s->r[s->nr - 1].hi > at || !hand_good(s, (int)s->nr - 1)))
+    s->nr--;
+  if (!s->nr)
+    s->n = 0;
+  if (s->nr == VC_HAND_RANGES)
+    no = VH_MUTANT(38) ? VCH_ENTRIES : VCH_RANGES;
+  else if (nverts + more > VC_HAND_VERTS - s->n)
+    no = VH_MUTANT(37) ? VCH_POOL : VCH_ENTRIES;
+  else if (VH_MUTANT(15) ? (words + VC_HAND_HEAD) * 4 > bytes - at : at + (words + VC_HAND_HEAD) * 4 > bytes) /* (at past bytes: a full pool) */
+    no = VH_MUTANT(39) ? VCH_ENTRIES : VCH_POOL;
+  if (no != VCH_N) {
+    st->full++;
+    hand_add(&st->no[no], 1);
+    return NULL;
+  }
+  from[0] = VC_HAND_MAGIC;
+  from[1] = VC_HAND_AT(at);
+  s->r[s->nr].lo = at;
+  s->r[s->nr].hi = at + VC_HAND_HEAD * 4;
+  if (!VH_MUTANT(80))
+    s->r[s->nr].exact = 0;
+  s->nr++;
+  *first = s->n;
+  s->n += nverts;
+  s->nverts = nverts;
+  s->faces = s->models = s->full = s->tests = s->pins = 0;
+  memset(s->no, 0, sizeof s->no);
+  s->top = 0;
+  s->pin = g_vc_hand_pins;
+  s->first = *first, s->mverts = nverts;
+  s->npin = s->twins = s->crowded = 0;
+  s->twin = g_vc_handover >= 2;
+#ifdef VH_TEST
+  s_hand_gen = s_rec[VC_LOGIC].gen;
+#endif
+  return s;
+}
+
+static void hand_end(VcHand *s, VcHandStats *st, const void *to) {
+  if (s->npin)
+    psx_vc_hand_twins(s);
+  s->r[s->nr - 1].hi = (uint32_t)((uintptr_t)to - s->base);
+  st->draws++;
+  st->verts += s->nverts;
+  st->faces += s->faces;
+  st->models += s->models;
+  st->full += s->full;
+  st->tests += s->tests;
+  st->pins += s->pins;
+  st->twins += s->twins;
+  st->crowded += s->crowded;
+  hand_add(&st->no[VCH_ENTRIES], s->no[VCH_ENTRIES]);
+  hand_add(&st->no[VCH_POOL], s->no[VCH_POOL]);
+  hand_most(&st->top[VCH_ENTRIES], s->n > s->top ? s->n : s->top);
+  hand_most(&st->top[VCH_RANGES], s->nr);
+  hand_most(&st->top[VCH_POOL], s->r[s->nr - 1].hi / 4);
+}
+
+VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                          size_t words, uint32_t *first) {
+  VcHand *s = &s_hands[0];
+  int i;
+  for (i = 0; i < VC_HAND_SETS && s->base && s->base != (uintptr_t)base; i++)
+    s = &s_hands[(i + 1) % VC_HAND_SETS];
+  if (i == VC_HAND_SETS) { /* a third pool: native_draw has two */
+    g_vc_hand_stats[0].full++;
+    return NULL;
+  }
+  return hand_begin(s, &g_vc_hand_stats[0], base, bytes, from, nverts, more, words, first);
+}
+
+VcHand *pres_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                           size_t words, uint32_t *first) {
+  return hand_begin(&s_pres_hand, &g_vc_hand_stats[1], base, bytes, from, nverts, more, words, first);
+}
+
+void psx_vc_hand_end(VcHand *s, const void *to, unsigned made) {
+  hand_end(s, &g_vc_hand_stats[0], to);
+  /* they still count as projections: dd_free's draw distance (lod.c
+   * records_now) goes by the frame's work, and stays as with handover=0 */
+  s_acc[0].work[VCW_PROJ] += made;
+}
+void pres_vc_hand_end(VcHand *s, const void *to, unsigned made) {
+  (void)made;
+  hand_end(s, &g_vc_hand_stats[1], to);
+}
+
+/* A polygon whose record names its corners: answered from its set, and 1.
+ * Else 0, and it is looked up. The answers are what poly_found gives a
+ * polygon found whole, or, with a corner that has no projection, what
+ * poly_full gives one with an invalid vertex: no perspective, that corner at
+ * its key. */
+static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *side) {
+  static const uint8_t k_prim[4] = {0, 1, 3, 2}, k_quad[6] = {0, 1, 3, 1, 3, 2}, k_tri[3] = {0, 1, 2};
+  const GrVertex *const gvb = s_pres ? NULL : psx_gpu_game_walk()->vb; /* (as poly_found's) */
+  const int async = !s_pres && !(vertex >= gvb && vertex < gvb + MAX_VERTEX_BUFFER_SIZE) && s_pres_async;
+  const int pres = s_pres || async;
+  const VcHand *s = pres ? &s_pres_hand : s_hands;
+  const VcHand *const end = s + (pres ? 1 : VC_HAND_SETS);
+  VcHandStats *const st = &g_vc_hand_stats[pres];
+  const uint32_t *w;
+  uint32_t at, id[4], persp = VREF_PERSP;
+  VCacheVert c[4];
+  int i;
+  for (; s != end; s++) { /* (hand_begin's stores) */
+    const uintptr_t base = __atomic_load_n(&s->base, __ATOMIC_RELAXED);
+    if (base && (uintptr_t)xy[0] - base < __atomic_load_n(&s->bytes, __ATOMIC_RELAXED))
+      break;
+  }
+  if (s == end)
+    return 0;
+  at = (uint32_t)((uintptr_t)xy[0] - s->base);
+  for (i = 0; i < (int)s->nr; i++)
+    if (at >= s->r[i].lo && at < s->r[i].hi)
+      break;
+  if (i == (int)s->nr)
+    return 0; /* another renderer's */
+  if (VH_MUTANT(18) && s->full)
+    return 0;
+  if (!g_vc_handover && !hand_good(s, i))
+    return 0;
+  if (!hand_good(s, i)) { /* a later list's words are there: another renderer's record, or theirs without its set */
+    const int cur = pres || !s_rtab;
+    const int cx = cx_find(cur ? s_rec[pres].tab : s_rtab, cur ? s_rec[pres].gen : s_rgen, xy[0]);
+    if (cx == VCX_SPYRO || (g_vc_handover >= 2 && (cx == VCX_MOBY || cx == VCX_SPEC) && !VH_MUTANT(17)) ||
+        (g_vc_handover >= 3 && !VH_MUTANT(22) &&
+         (cx == VCX_SPYRO_SHADOW || cx == VCX_MOBY_SHADOWS || cx == VCX_GLOWS || cx == VCX_RING)) ||
+        (g_vc_handover >= 4 && !VH_MUTANT(24) && cx == VCX_LIT))
+      st->stale++;
+    return 0;
+  }
+#ifdef VH_TEST
+  if (VH_MUTANT(10) && s_hand_gen != s_rec[VC_LOGIC].gen)
+    return 0;
+#endif
+  w = (const uint32_t *)xy[0] - 3 - VC_HAND_NAMES; /* the record's first x/y is its word 3 */
+  id[0] = w[0] & 0x3FFF, id[1] = w[0] >> 14 & 0x3FFF;
+  id[2] = w[0] >> 28 | (w[1] & 0x3FF) << 4, id[3] = w[1] >> 10 & 0x3FFF;
+  if ((w[1] >> 24 != (VC_HAND_AT(s->r[i].lo) & 0xFF) && !VH_MUTANT(11)) || id[0] >= s->n || id[1] >= s->n || id[2] >= s->n || id[3] >= s->n) {
+    st->lost++;
+    return 0;
+  }
+  if (s->r[i].exact && !VH_MUTANT(79)) { /* #400 */
+    for (i = 0; i < 3; i++) {
+      const uint32_t r = VREF_POLY | VREF_PERSP | VREF_CLAMP;
+      memcpy(&vertex[i].tcx, &r, sizeof r);
+      c[i] = s->v[id[i]];
+    }
+    goto placed;
+  }
+  for (i = 0; i < n; i++) {
+    c[i] = s->v[id[n == 4 ? k_prim[i] : i]];
+    if (c[i].w == 0 && !VH_MUTANT(9)) {
+      persp = 0;
+      st->none++;
+    }
+  }
+  for (i = 0; i < n; i++) {
+    const uint32_t r = VREF_POLY | persp | (c[i].w < 0 ? VREF_CLAMP : 0);
+    memcpy(&vertex[i].tcx, &r, sizeof r);
+    c[i].w = !persp ? 1 : c[i].w < 0 ? -c[i].w : c[i].w;
+  }
+placed:
+  st->walked++;
+  st->corners += (unsigned)n;
+  if (side && async)
+    side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+  if (side)
+    for (i = 0; i < (n == 4 ? 6 : 3); i++)
+      side[i] = c[n == 4 ? k_quad[i] : k_tri[i]];
+  else if (async)
+    g_vcache_stats[pres].side_lost += (unsigned)n;
+  return 1;
+}
+
+/* them, for the log, and back to 0 (nothing with handover=0) */
+/* the run's counts, or the window's: what was added since the last window
+ * (the counters are never written here: the walk's thread may be adding to
+ * them, as psx_vcache_stats_take's, #181) */
+static void hand_lines(int window) {
+  static VcHandStats base[2]; /* (top: the most in a window before) */
+  int k;
+  size_t i;
+  for (k = 0; k < 2; k++) {
+    const uint32_t *const c = (const uint32_t *)&g_vc_hand_stats[k];
+    uint32_t *const b = (uint32_t *)&base[k], *const top = g_vc_hand_stats[k].top;
+    VcHandStats s;
+    for (i = 0; i < offsetof(VcHandStats, top) / sizeof(uint32_t); i++) {
+      const uint32_t v = __atomic_load_n(&c[i], __ATOMIC_RELAXED);
+      ((uint32_t *)&s)[i] = window ? v - b[i] : v;
+      if (window)
+        b[i] = v;
+    }
+    /* (#387) the most, started again with each window (in one step: a draw's
+     * that ends meanwhile counts in this window or the next); the run's is the
+     * largest of its windows' */
+    for (i = 0; i < VCH_N; i++) {
+      s.top[i] = window && !VH_MUTANT(40) ? __atomic_exchange_n(&top[i], 0, __ATOMIC_RELAXED)
+                                          : __atomic_load_n(&top[i], __ATOMIC_RELAXED);
+      if (base[k].top[i] < s.top[i])
+        base[k].top[i] = s.top[i];
+      if (!window)
+        s.top[i] = base[k].top[i];
+    }
+    if (s.draws | s.full | s.walked | s.lost | s.stale)
+      PsyX_Log("vcache handover%s: %u draws handed over (%u vertices, %u faces named), %u without room; the walk: "
+               "%u polygons answered (%u corners, %u with no projection), %u with names that don't fit, %u with their corners written over (#375); %u models; %u triangles dropped without area, %u pinned (#376), "
+               "%u vertices pinned as another's twin, %u models too large for that (#382); the most in a set: %u of "
+               "%u entries, %u of %u ranges, %u of %u pool words; refused for lack of entries %u, ranges %u, pool words "
+               "%u (#387)",
+               k ? " in-between" : "", s.draws, s.verts, s.faces, s.full, s.walked, s.corners, s.none,
+               s.lost, s.stale, s.models, s.tests, s.pins, s.twins, s.crowded, s.top[VCH_ENTRIES],
+               (unsigned)VC_HAND_VERTS, s.top[VCH_RANGES], (unsigned)VC_HAND_RANGES, s.top[VCH_POOL],
+               (unsigned)(__atomic_load_n(&(k ? &s_pres_hand : s_hands)->bytes, __ATOMIC_RELAXED) / 4),
+               s.no[VCH_ENTRIES], s.no[VCH_RANGES], s.no[VCH_POOL]);
+  }
+}
+
+/* ---- #381: a portal's sky, and #404: its face, from the clipper's own lists (psx_sky_cut.h) ---- */
+
+/* the id of the list being walked, for psx_vcache_frame_use's walk; the game
+ * thread's walk in place and the presenter's take it from their own cursor */
+static uint32_t s_rsky;
+
+void psx_vcache_set_sky_cut(int mode) {
+  s_sky_want = mode > 0;
+  if (!s_sky_want || g_psyxRtpHook || VH_MUTANT(74)) /* (else psx_vcache_enable: no memory while nothing is recorded) */
+    psx_sky_cut_set(s_sky_want);
+}
+int psx_vcache_sky_cut(void) { return g_sky_cut != NULL; }
+
+void psx_vcache_rules_line(char *out, size_t len) {
+  snprintf(out, len, "wobble fix: grid_corner=%d (%s; #386), sky_cut=%d (%s; #381)%s", g_vc_grid,
+           g_vc_grid ? "the ground's corners its grids moved are drawn at their own points" : "off", s_sky_want,
+           !s_sky_want ? "off"
+           : g_psyxRtpHook && !g_sky_cut && !VH_MUTANT(76) ? "no memory for its lists: off"
+                                                           : "a portal's sky and face are drawn with their clipper's own corners",
+           g_psyxRtpHook ? "" : ": not used, the wobble fix is off");
+}
+
+/* A triangle of a portal's sky or of its face: answered as poly_handed answers, and
+ * 1. Else 0, and it is looked up. A face's corners have a place and no depth (w 0),
+ * so it is drawn flat, as before. The mark is of the three words the walk reads (out
+ * of walk.c's copy, when it walks one) */
+static __attribute__((noinline)) int poly_sky(GrVertex *vertex, short *const *xy, VCacheVert *side) {
+  const PsxGpuWalk *const g = psx_gpu_game_walk();
+  const GrVertex *const gvb = s_pres ? NULL : g->vb; /* (as poly_found's) */
+  const int async = !s_pres && !(vertex >= gvb && vertex < gvb + MAX_VERTEX_BUFFER_SIZE) && s_pres_async;
+  const int pres = s_pres || async;
+  SkyCut *const s = pres && !VH_MUTANT(71) ? g_pres_sky_cut : g_sky_cut;
+  const SkyCutPoly *p;
+  uint32_t id, k[3], persp = VREF_PERSP;
+  int i;
+  if (!s)
+    return 0;
+  /* (a walk on its own thread doesn't look at s->id, which the game thread writes) */
+  id = !pres && s_rtab && !VH_MUTANT(66) ? s_rsky : !s->id ? 0 : pres ? *s->id : psx_sky_cut_linked(*s->id);
+  if (!id) /* no portal yet */
+    return 0;
+  for (i = 0; i < 3; i++)
+    memcpy(&k[i], xy[i], sizeof k[i]);
+  p = psx_sky_cut_find(s, id, psx_sky_cut_at((uintptr_t)xy[0], pres || VH_MUTANT(67) ? 0 : g->copy),
+                       psx_sky_cut_mark(k[0], k[1], k[2]));
+  if (!p)
+    return 0;
+  for (i = 0; i < 3; i++)
+    if (p->v[i].w == 0 && !VH_MUTANT(68)) /* behind the eye, or a face's */
+      persp = 0;
+  if (p->v[0].w == 0 && p->v[1].w == 0 && p->v[2].w == 0 && VH_MUTANT(81)) /* (as before #404: by their pixels) */
+    return 0;
+  if (async && !VH_MUTANT(70))
+    side = side && s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+  for (i = 0; i < 3; i++) {
+    const float w = p->v[i].w;
+    const uint32_t r = VREF_POLY | persp | (w < 0 ? VREF_CLAMP : 0);
+    memcpy(&vertex[i].tcx, &r, sizeof r);
+    if (side) {
+      side[i] = p->v[i];
+      side[i].w = !persp ? 1 : w < 0 && !VH_MUTANT(69) ? -w : w;
+    }
+  }
+  if (async && !side)
+    g_vcache_stats[pres].side_lost += 3;
+  return 1;
+}
+
+/* its counts, for the log: the run's or the window's (as hand_lines': never
+ * written back; the most in a list is the run's) */
+static void sky_lines(int window) {
+  static SkyCutMade made[2];
+  static SkyCutRead read[2];
+  char line[640];
+  int k;
+  for (k = 0; k < 2; k++) {
+    const SkyCut *const s = k ? g_pres_sky_cut : g_sky_cut;
+    SkyCutMade m;
+    SkyCutRead r;
+    if (!s)
+      continue;
+    psx_sky_cut_counts(s, &m, &r, window ? &made[k] : NULL, window ? &read[k] : NULL);
+    psx_sky_cut_line(&m, &r, line, sizeof line);
+    if (*line)
+      PsyX_Log("vcache %s%s (#381)", k ? "in-between " : "", line);
+  }
+}
+
+#if VC_CHECK
+/* a polygon's answers to VC_CHECK_OUT.0 (the logic draw's) or .1 (the
+ * in-between's), a header where a frame starts: tools/vcache_check.c reads it */
+extern int host_vblank_count(void);
+extern int g_LevelId;
+#ifdef LOG_NONE
+static int ck_keys(const Table *t) {
+  int n = 0, i;
+  for (i = 0; t && t->ndrop && t->drop && i < (int)(VC_DROP / 32); i++)
+    n += __builtin_popcount(t->drop[i]);
+  return n;
+}
+#define CK_KEYS(t) ck_keys(t)
+#else
+#define CK_KEYS(t) 0
+#endif
+static void ck_poly(const GrVertex *v, short *const *xy, int n, const VCacheVert *side) {
+  static const int o4[4] = {0, 1, 5, 2};
+  static FILE *f[2];
+  static uint32_t last[2];
+  const int k = s_pres;
+  const uint32_t gen = k || !s_rtab ? s_rec[k].gen : s_rgen;
+  struct { int n, vb, level, persp; } h = {-1, host_vblank_count(), g_LevelId, CK_KEYS(s_pres || !s_rtab ? s_rec[k].tab : s_rtab)};
+  struct { float x, y, w; short kx, ky; } c[4];
+  uint32_t ref;
+  int i;
+  if (!f[k]) {
+    const char *const e = getenv("VC_CHECK_OUT");
+    char name[1024];
+    if (!e)
+      return;
+    snprintf(name, sizeof name, "%s.%d", e, k);
+    if (!(f[k] = fopen(name, "wb")))
+      abort();
+  }
+  if (gen != last[k]) /* (its persp: the keys with no entry) */
+    fwrite(&h, sizeof h, 1, f[k]);
+  last[k] = gen;
+  memcpy(&ref, &v[0].tcx, sizeof ref);
+  h.n = n, h.persp = (ref & VREF_PERSP) != 0;
+  memset(c, 0, sizeof c);
+  for (i = 0; i < n; i++) {
+    const VCacheVert *const s = &side[n == 4 ? o4[i] : i];
+    c[i].x = xy[i][0] + 0.5f + s->dx, c[i].y = xy[i][1] + 0.5f + s->dy, c[i].w = s->w;
+    c[i].kx = xy[i][0], c[i].ky = xy[i][1];
+  }
+  fwrite(&h, sizeof h, 1, f[k]);
+  fwrite(c, sizeof c, 1, f[k]);
+}
+static void poly_all(void *vertex_, short *const *xy, int n, VCacheVert *side);
+void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+  poly_all(vertex_, xy, n, side);
+  if (side && g_psyxRtpHook)
+    ck_poly((const GrVertex *)vertex_, xy, n, side);
+}
+static void poly_all(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+#else
+void psx_vcache_poly(void *vertex_, short *const *xy, int n, VCacheVert *side) {
+#endif
+  if (__builtin_expect(g_sky_cut != NULL, 0) && (n == 3 || VH_MUTANT(72)) && g_psyxRtpHook &&
+      poly_sky((GrVertex *)vertex_, xy, side))
+    return;
+  if (__builtin_expect(s_handed, 0) && g_psyxRtpHook && poly_handed((GrVertex *)vertex_, xy, n, side))
+    return;
+  poly_found(vertex_, xy, n, side);
+  if (__builtin_expect(s_noted != 0, 0) && side && g_psyxRtpHook) {
+    GrVertex *const v = (GrVertex *)vertex_;
+    const PsxGpuWalk *const w = psx_gpu_game_walk();
+    if (v >= w->vb && v < w->vb + MAX_VERTEX_BUFFER_SIZE) {
+      if (w->noted)
+        poly_noted(0, v, xy, n, side);
+    } else if (g_psx_own_noted) { /* the presenter's walk, on its thread or not */
+      if (!s_pres && s_pres_async) /* (poly_found's) */
+        side = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+      if (side)
+        poly_noted(1, v, xy, n, side);
+    }
   }
 }
 
@@ -6289,6 +8125,7 @@ static void pres_next(void) {
   r->tab->nfar = 0;
   r->tab->nlfar = 0;
   r->tab->nlog = 0;
+  drop_reset(r->tab); /* #378 */
   r->tab->idx_gen = 0;
   s_pres_lc_line = 0; /* #296: the presenter's Sink lc_line, as the table's was */
   r->tab->nx = r->tab->nlost = r->tab->xlc_line = r->tab->nxlfar = 0; /* #237 */
@@ -6300,6 +8137,344 @@ static void pres_next(void) {
     r->gen = 1;
   }
 }
+
+/* ---- #272: the core-2 helper (docs/vcache-core2.md; LzHelp, above) ---- */
+
+static const Sink k_help = SINK_ACC(2); /* the helper's counts */
+
+/* rtp_apply_in's log answer for the helper's record g->r: into the stage
+ * (sans, sflag), as log_answer_in would write its place (an owner writes it
+ * there as it adopts the copy, vh_adopt). An lfar slot is taken here, as
+ * there: a copy dropped leaves its slots unused until the table's reset. */
+static void stg_answer(Table *tb, const VhStg *g, unsigned state, int clamped, int16_t fx,
+                       int16_t fy, float px, float py, float w, float w_alt) {
+  g->h->sflag[g->r] = (LogW)ans_in(tb, &g->h->sans[g->r], LOG_LC, state, clamped, fx, fy, px,
+                                       py, w, w_alt, &k_help, 1);
+}
+
+/* entry e's records from top down to cov[e], worked out oldest first on a
+ * copy of the entry (lz_flush's work, with the repeat skip's mask T_MULTI:
+ * T_PEND stays set in the copy), and the copy staged (W -> S) unless an
+ * owner took the entry meanwhile (W -> OWN: the copy dropped). The helper
+ * has it in W. Never writes the entry, its log places or cov (#272 attempt
+ * 2, plan B: docs/vcache-core2.md). */
+static void vh_segment(Table *tb, int e, unsigned top) {
+  Lazy *const lz = tb->lz;
+  struct LzHelp *const h = lz->h;
+  const unsigned w0 = s_acc[2].rec[VCR_WORKED];
+  unsigned m = 0, r = top + 1, cov, hits = 0;
+  Touch t = {(uint32_t)((size_t)e * sizeof(Entry) / 32), 0};
+  Entry cp;
+  Rp crp;
+  VhStg g;
+  uint16_t c;
+  /* the copy and the run: a seqlock's read. An owner that takes the entry
+   * (W -> OWN) writes to it, and turns its list round (lz_flush), only
+   * after a release fence (lz_collect), so if anything read here is one of
+   * its writes, the claim word read after this acquire fence is no longer
+   * W, and the copy is dropped. Until then a link may be one turned round:
+   * the run stops at one that doesn't point down. (The entry's words are
+   * read plainly, as its owners write them: a race ThreadSanitizer
+   * reports, by design; the links and cov are relaxed atomics.) */
+  memcpy(&cp, &tb->s[e], sizeof cp);
+  if (s_repeat == RP_ARRAY)
+    crp = tb->rp[e];
+  cov = VH_LD(&lz->cov[e]);
+  while (r > cov) { /* (the list's links, read only: no reversal) */
+    const unsigned nx = VH_LD(&lz->rec[r - 1].next);
+    s_vh_run[m++] = (uint16_t)r;
+    if (nx >= r)
+      break; /* (turned round under it: the check below fails) */
+    r = nx;
+  }
+  VH_PAUSE(0);
+  __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  if (VH_LD(&h->cl[e]) != CL_W) {
+    k_help.rec[VCR_DROP]++; /* (the helper's own count of copies dropped) */
+    return;
+  }
+  g.e = &cp;
+  g.h = h;
+  while (m) {
+    const unsigned ri = s_vh_run[--m] - 1u;
+    const LzRec *const z = &lz->rec[ri];
+    const int *const w = lz->proj[z->proj & ~LZ_SF];
+    const uint32_t gn =
+        s_repeat && (z->proj & LZ_SF) ? (uint32_t)__atomic_load_n(&w[PROJ_GEN], __ATOMIC_RELAXED) : 0;
+    VH_DELAY();
+    h->sflag[ri] = 0; /* (no answer unless rtp_apply_in logs one) */
+    if (gn && rp_skip_in(tb, &k_help, &cp, &crp, gn, z->vx, z->vy, z->vz, T_MULTI))
+      hits++;
+    else {
+      Pt a;
+      int clamped;
+      pt_words(&a, w, z->vx, z->vy, z->vz);
+      g.r = ri;
+      clamped = rtp_apply_in(tb, &k_help, &a, cp.key, z->sz, (z->proj & LZ_SF) != 0, e, z->q, &t,
+                             1, &g);
+      if (gn)
+        rp_keep_in(tb, &cp, &crp, gn, z->vx, z->vy, z->vz, clamped);
+    }
+  }
+  memcpy(&h->se[e], &cp, sizeof cp);
+  if (s_repeat == RP_ARRAY)
+    h->srp[e] = crp;
+  h->scov[e] = (uint16_t)(top + 1);
+  VH_PAUSE(1);
+  c = CL_W;
+  if (VH_MUTANT(1)) /* (staged whatever the claim: an owner's take lost) */
+    VH_STR(&h->cl[e], (uint16_t)CL_S);
+  else if (!VH_CAS(&h->cl[e], &c, (uint16_t)CL_S, __ATOMIC_RELEASE)) {
+    /* an owner took it while it was worked out: the copy dropped, and its
+     * projections not counted as worked out (the owner counts them) */
+    s_acc[2].rec[VCR_WORKED] = w0;
+    k_help.rec[VCR_DROP]++;
+    return;
+  }
+  if (hits)
+    __atomic_fetch_add(&s_rp_lz_hits, hits, __ATOMIC_RELAXED);
+  k_help.cost[VCC_REC_LINES] += t.n;
+  k_help.rec[VCR_ENTS]++;
+}
+
+/* the published records of h's table not yet passed (docs: "The helper");
+ * 1 when its frame is finished. *moved: it passed one. An entry the helper
+ * staged (S) or an owner has (OWN) it passes by: their later records are
+ * the owner's (#272 attempt 2: the helper takes no entry twice) */
+static int vh_table(LzHelp *h, int *moved) {
+  Table *const tb = h->tb;
+  Lazy *const lz = tb->lz;
+  const unsigned fin = VH_LDA(&h->final);
+  const unsigned p = VH_LDA(&h->pub);
+  unsigned i = VH_LD(&h->hdone);
+  *moved = 0;
+  while (i < p) {
+    const int e = lz->rec[i].ent;
+    unsigned top = ~0u;
+    uint16_t c;
+    if (VH_LD(&h->stop))
+      return 0;
+    c = VH_LD(&h->cl[e]);
+    if (c == CL_FRESH)
+      top = i; /* its one kept record */
+    else if ((c & CL_Q) && CL_IDX(c) < p)
+      top = CL_IDX(c); /* everything offered, all published */
+    if (top != ~0u && VH_CAS(&h->cl[e], &c, (uint16_t)CL_W, __ATOMIC_RELAXED))
+      vh_segment(tb, e, top);
+    VH_ST(&h->hdone, ++i);
+    *moved = 1;
+  }
+  return fin && i == p;
+}
+
+/* is there a published record it hasn't passed, or a frame it hasn't
+ * served (before it sleeps: a wake lost meanwhile costs one timeout) */
+static int vh_work(unsigned hf) {
+  const unsigned begun = VH_LDA(&s_vh.begun);
+  const LzHelp *h;
+  if (hf + 1 < begun)
+    return 1;
+  if (hf >= begun)
+    return 0;
+  h = VH_LDA(&s_vh.lz[hf & 1]);
+  return h && VH_LD(&h->fseq) == hf + 1 &&
+         (VH_LD(&h->pub) > VH_LD(&h->hdone) || VH_LD(&h->final));
+}
+
+static void vh_idle(const PsxVcacheHelperOps *ops, unsigned hf, unsigned us) {
+  VH_STS(&s_vh.sleeping, 1u);
+  if (!vh_work(hf))
+    ops->sleep(us);
+  VH_ST(&s_vh.sleeping, 0u);
+}
+
+/* The helper's thread: the oldest frame with published records it hasn't
+ * passed, its table's tail before the frame being recorded */
+void psx_vcache_helper_loop(const PsxVcacheHelperOps *ops) {
+  unsigned hf = 0; /* the frame it serves */
+  int dirty = 0;   /* counts not published yet */
+  VH_STR(&s_vh.ops, ops);
+  for (;;) {
+    const unsigned begun = VH_LDA(&s_vh.begun);
+    LzHelp *h;
+    int fin, moved;
+    uint32_t t0;
+    const int mode = VH_LD(&s_vh_mode);
+    if (mode != 1 || begun == 0 || hf >= begun) { /* nothing to serve */
+      if (dirty) { /* its counts (#179's way: by its own thread), before it sleeps */
+        acc_publish(2);
+        dirty = 0;
+      }
+      vh_idle(ops, hf, mode != 1 || begun == 0 ? 16000 : 1000);
+      continue;
+    }
+    if (hf + 2 < begun)
+      hf = begun - 2; /* the tables of the frames before went to newer ones */
+    h = VH_LDA(&s_vh.lz[hf & 1]);
+    if (!h) {
+      hf++;
+      continue;
+    }
+    VH_STS(&h->inside, 1u);
+    if (VH_LDS(&h->stop) || VH_LDA(&h->fseq) != hf + 1) { /* reused: the next */
+      VH_STR(&h->inside, 0u);
+      hf++;
+      continue;
+    }
+    t0 = qt_now();
+    fin = vh_table(h, &moved);
+    VH_STR(&h->inside, 0u);
+    if (moved) {
+      VH_ST(&s_vh.busy_us, s_vh.busy_us + (unsigned)(qt_now() - t0));
+      dirty = 1;
+    }
+    if (fin)
+      hf++;
+    else if (!moved) {
+      if (dirty) {
+        acc_publish(2);
+        dirty = 0;
+      }
+      vh_idle(ops, hf, 1000);
+    }
+  }
+}
+
+/* the game thread, done_hook: the frame recorded into tb ended; its store
+ * published whole */
+static void vh_end(Table *tb) {
+  LzHelp *const h = tb->lz ? tb->lz->h : NULL;
+  if (!h || VH_LD(&h->fseq) != s_vh.frame)
+    return;
+  VH_STR(&h->pub, tb->lz->n);
+  VH_STR(&h->final, 1u);
+  vh_wake();
+}
+
+/* ... and before tb records again: the helper leaves it (Dekker's pair:
+ * docs, "The table's reuse"; each wait at most one entry's work) */
+static void vh_stop(Table *tb) {
+  LzHelp *const h = tb->lz ? tb->lz->h : NULL;
+  unsigned spins = 0;
+  uint32_t t0 = 0;
+  if (!h)
+    return;
+  VH_STS(&h->stop, 1u);
+  while (VH_LDS(&h->inside)) {
+    if (!spins)
+      t0 = qt_now();
+    vh_spin(++spins);
+  }
+  if (spins) { /* (#272 attempt 2: and the longest, which a preempted helper makes) */
+    const unsigned us = (unsigned)(qt_now() - t0);
+    VH_ST(&s_vh.hs_wait, s_vh.hs_wait + 1);
+    if (us > s_vh.hs_max)
+      VH_ST(&s_vh.hs_max, us);
+  }
+}
+
+/* ... then, its counts reset and its store's next frame decided (lz_next):
+ * its claim words cleared and its frame begun. A table recording at once
+ * this frame is published empty and final, so the helper passes it. */
+static void vh_begin(Table *tb) {
+  Lazy *const lz = tb->lz;
+  LzHelp *h;
+  if (!lz)
+    return;
+  h = lz->h;
+  if (!h) { /* its words, once (line-aligned; never freed) */
+    char *const p = calloc(1, sizeof(LzHelp) + 63);
+    if (!p)
+      return; /* (no helper on this table: today's paths) */
+    h = (LzHelp *)(((uintptr_t)p + 63) & ~(uintptr_t)63);
+    h->tb = tb;
+    lz->h = h;
+    lz->cl = h->cl;
+    lz->cov = h->cov;
+  } else {
+    memset(h->cl, 0, sizeof h->cl); /* FRESH */
+    memset(h->cov, 0, sizeof h->cov);
+  }
+  VH_ST(&h->pub, 0u);
+  VH_ST(&h->hdone, 0u);
+  VH_ST(&h->final, tb->lazy ? 0u : 1u);
+  VH_STS(&h->stop, 0u);
+  s_vh.hd = 0;
+  VH_STR(&h->fseq, ++s_vh.frame);
+  VH_STR(&s_vh.lz[(s_vh.frame - 1) & 1], h);
+  VH_STR(&s_vh.begun, s_vh.frame);
+  vh_wake();
+}
+
+void psx_vcache_set_helper(int mode) {
+  pend_flush();
+  /* (relaxed: the helper's loop reads it on its own thread) */
+  __atomic_store_n(&s_vh_mode, mode < 0 ? 0 : mode > 2 ? 2 : mode, __ATOMIC_RELAXED);
+}
+int psx_vcache_helper_mode(void) { return s_vh_mode; }
+
+void psx_vcache_helper_stats(PsxVcacheHelperStats *out) {
+  const unsigned *const g = g_vcache_rec[0], *const w = g_vcache_rec[1], *const x = g_vcache_rec[2];
+#define R(a, i) __atomic_load_n(&(a)[i], __ATOMIC_RELAXED)
+  out->worked = R(x, VCR_WORKED);
+  out->ents = R(x, VCR_ENTS);
+  out->busy_us = VH_LD(&s_vh.busy_us);
+  out->kept = R(g, VCR_KEPT);
+  out->behind = R(g, VCR_BEHIND);
+  out->steal = R(g, VCR_STEAL) + R(w, VCR_STEAL);
+  out->drop = R(g, VCR_DROP) + R(w, VCR_DROP);
+  out->adopt = R(g, VCR_ADOPT) + R(w, VCR_ADOPT);
+#undef R
+  out->hs_wait = VH_LD(&s_vh.hs_wait);
+  out->hs_max_us = VH_LD(&s_vh.hs_max);
+  out->far_full = __atomic_load_n(&g_vcache_stats[0].far_full, __ATOMIC_RELAXED) +
+                  __atomic_load_n(&g_vcache_stats[1].far_full, __ATOMIC_RELAXED);
+}
+
+#if VH_HOST_THREAD
+/* the host's helper thread (VC_HELPER=1; qemu-i386 runs it as the host's
+ * --walk-lazy runs its walk) */
+static pthread_mutex_t s_vh_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_vh_cv = PTHREAD_COND_INITIALIZER;
+static int s_vh_sig;
+static void vh_host_sleep(unsigned us) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  ts.tv_nsec += (long)us * 1000;
+  ts.tv_sec += ts.tv_nsec / 1000000000;
+  ts.tv_nsec %= 1000000000;
+  pthread_mutex_lock(&s_vh_mx);
+  if (!s_vh_sig)
+    pthread_cond_timedwait(&s_vh_cv, &s_vh_mx, &ts);
+  s_vh_sig = 0;
+  pthread_mutex_unlock(&s_vh_mx);
+}
+static void vh_host_wake(void) {
+  pthread_mutex_lock(&s_vh_mx);
+  s_vh_sig = 1;
+  pthread_cond_signal(&s_vh_cv);
+  pthread_mutex_unlock(&s_vh_mx);
+}
+static void *vh_host_main(void *arg) {
+  static const PsxVcacheHelperOps ops = {vh_host_sleep, vh_host_wake};
+  (void)arg;
+  psx_vcache_helper_loop(&ops);
+  return NULL;
+}
+static void vh_host_start(void) {
+  static int started;
+  pthread_t t;
+  if (started)
+    return;
+  if (pthread_create(&t, NULL, vh_host_main, NULL) != 0) {
+    PsyX_Log("vcache helper: no thread: vc_helper=0 (#272)");
+    psx_vcache_set_helper(0);
+    return;
+  }
+  pthread_detach(t);
+  started = 1;
+}
+#endif
 
 static void done_hook(void) {
   Rec *const r = &s_rec[s_pres];
@@ -6324,6 +8499,8 @@ static void done_hook(void) {
     }
     s_qt.n = 0;
   }
+  if (s_vh_mode == 1) /* #272: the frame's store published whole, for the helper's tail */
+    vh_end(r->tab);
   r->count = 0;
   if (s_tab1) /* the other table records the next frame (D71) */
     r->tab = r->tab == &s_tab0 ? s_tab1 : &s_tab0;
@@ -6333,6 +8510,8 @@ static void done_hook(void) {
       s_tab1->stale = 1;
     r->gen = 1;
   }
+  if (s_vh_mode == 1) /* #272: the helper leaves the table before anything in it is reset */
+    vh_stop(r->tab);
   /* each table is cleared as it starts recording, not while the other
    * frame's walk may still read it */
   if (r->tab->stale)
@@ -6340,6 +8519,7 @@ static void done_hook(void) {
   r->tab->nfar = 0;
   r->tab->nlfar = 0;
   r->tab->nlog = 0;
+  drop_reset(r->tab); /* #378 */
   r->tab->idx_gen = 0;
   s_acc[0].lc_line = 0; /* #296: the game thread's Sink lc_line, as the table's was */
   r->tab->nx = r->tab->nlost = r->tab->xlc_line = r->tab->nxlfar = 0; /* #237 */
@@ -6350,6 +8530,8 @@ static void done_hook(void) {
     s_since_pres++;
   lz_next(r->tab, (s_lazy_logic == 2 || /* not tied to s_lazy (#198) */
                    ((s_lazy_logic == 1 || s_lazy_logic == LZ_QUOTA) && s_since_pres > LZ_QUIET)));
+  if (s_vh_mode == 1) /* #272: its claim words cleared, its frame begun */
+    vh_begin(r->tab);
 }
 
 int psx_vcache_double(void) {
@@ -6362,6 +8544,7 @@ void psx_vcache_frame_take(PsxVcacheFrame *f) {
   pend_flush(); /* #259 (FR_AHEAD): every record in the table before the walk has it */
   f->tab = s_rec[VC_LOGIC].tab;
   f->gen = s_rec[VC_LOGIC].gen;
+  f->sky = g_sky_cut && g_sky_cut->id ? psx_sky_cut_linked(*g_sky_cut->id) : 0;
 }
 
 void psx_vcache_frame_use(const PsxVcacheFrame *f) {
@@ -6380,6 +8563,29 @@ void psx_vcache_frame_use(const PsxVcacheFrame *f) {
   }
   __atomic_store_n(&s_walk.busy, f != NULL, __ATOMIC_RELAXED); /* #179 */
   s_rgen = f ? f->gen : 0;
+  s_rsky = f ? f->sky : 0;
+}
+
+void psx_vcache_set_grid_corner(int on) { g_vc_grid = on != 0; }
+
+/* its counts, for the log (as hand_lines': never written back) */
+static void grid_lines(int window) {
+  static VcGridStats base[2];
+  int k;
+  for (k = 0; k < 2; k++) {
+    const VcGridStats *const c = &g_vc_grid_stats[k];
+    const VcGridStats v = {__atomic_load_n(&c->named, __ATOMIC_RELAXED), __atomic_load_n(&c->quads, __ATOMIC_RELAXED),
+                           __atomic_load_n(&c->asked, __ATOMIC_RELAXED), __atomic_load_n(&c->found, __ATOMIC_RELAXED),
+                           __atomic_load_n(&c->twice, __ATOMIC_RELAXED)};
+    const VcGridStats b = window ? base[k] : (VcGridStats){0};
+    if (window)
+      base[k] = v;
+    if (v.named != b.named || v.quads != b.quads)
+      PsyX_Log("vcache grid corners%s: %u moved corners named; %u of the world's quads with a corner on such a pixel, "
+               "%u asked of the order, %u drawn at their own point, %u with two (#386)",
+               k ? " in-between" : "", v.named - b.named, v.quads - b.quads, v.asked - b.asked, v.found - b.found,
+               v.twice - b.twice);
+  }
 }
 
 int psx_vcache_get(uint32_t ref, VCacheVert *out) {
@@ -6415,7 +8621,48 @@ void psx_vcache_enable(int mode) {
     if (f && f[0] >= '0' && f[0] <= '7')
       psx_vcache_set_fast_record(f[0] - '0');
   }
+  { /* #375, #376, #329, #380: VC_HANDOVER=0 to 4, handover= (host builds) */
+    const char *const o = getenv("VC_HANDOVER");
+    if (o && *o)
+      psx_vcache_set_handover(atoi(o));
+    if (getenv("VC_HANDOVER_PINS"))
+      g_vc_hand_pins = atoi(getenv("VC_HANDOVER_PINS")) != 0;
+  }
+  { /* #400: VC_NEAR_SPLIT=0/1, near_split= (host builds) */
+    const char *const o = getenv("VC_NEAR_SPLIT");
+    if (o && *o)
+      psx_vcache_set_near_split(atoi(o));
+  }
+  { /* #386: VC_GRID_CORNER=0/1, grid_corner= (host builds) */
+    const char *const o = getenv("VC_GRID_CORNER");
+    if (o && *o)
+      psx_vcache_set_grid_corner(atoi(o));
+  }
+  { /* #381: VC_SKY_CUT=0/1, sky_cut= (host builds) */
+    const char *const o = getenv("VC_SKY_CUT");
+    if (o && *o)
+      psx_vcache_set_sky_cut(atoi(o));
+  }
+  { /* #272: VC_HELPER=0/1/2 (psx_vcache_set_helper), 1 with its thread here */
+    const char *const h = getenv("VC_HELPER");
+    if (h && h[0] >= '0' && h[0] <= '2') {
+      psx_vcache_set_helper(h[0] - '0');
+#if VH_HOST_THREAD
+      if (s_vh_mode == 1)
+        vh_host_start();
+#else
+      if (s_vh_mode == 1) {
+        PsyX_Log("vcache helper: no helper thread in this build: vc_helper=0 (#272)");
+        psx_vcache_set_helper(0);
+      }
 #endif
+    }
+  }
+#endif
+  if (VH_MUTANT(73))
+    g_vc_grid = s_sky_want = 1;
+  if (mode >= 2 && !VH_MUTANT(75)) /* #401: before the hooks, which the clipper asks */
+    psx_sky_cut_set(s_sky_want);
   g_psyxRtpHook = mode >= 2 ? rtp_hook : NULL;
   g_psyxRtpValueHook = mode >= 2 ? rtp_value_hook : NULL;
   g_psyxRtpDeriveHook = mode >= 2 ? derive_hook : NULL; /* #189 */

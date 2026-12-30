@@ -31,10 +31,20 @@
  * one corner leaves a quad: one half goes on with the next edge, the other
  * waits on a stack (D_80075798's pointer, from D_8006FCF4 + 0x800) until
  * the sector's triangles are done. A portal's face is two triangles
- * clipped the same way, without colours, the halves in a queue. */
+ * clipped the same way, without colours, the halves in a queue.
+ *
+ * With sky_cut=1 (#381, psx_sky_cut.h) each triangle's exact corners go through
+ * the same cuts beside it, and the finished polygon's into a list for the walk.
+ * What the asm made, its stack and primitives, is the same with 0 and 1.
+ * The face's corners get their places from the outline's exact points, which
+ * Portals() hands over first (PortalOutline, #404). */
 #define RENDER_READABLE 1 /* render_hand.h: no GTE data registers, scratchpad or spill area (D124) */
 #include "render_hand.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
+#include "psx_sky_cut.h" /* (#381) */
+#if RENDER_PRES
+#define g_sky_cut g_pres_sky_cut
+#endif
 
 #include <stdint.h>
 
@@ -163,15 +173,20 @@ static NgteRtp ProjectVertex(const NgteProj *P, u32 w, s32 ox, s32 oy, s32 oz) {
  * far colour changes (FogColours, CutSide), never the projection's
  * registers, so every sector's projections are the same; and the vertex
  * cache's record sees one generation a draw (gte_native.h NgteProj gen,
- * D202), where a new one each sector made it compare the words again. */
-static u32 ProjectSector(const NgteProj *P, const u32 *sector, const Box *box) {
+ * D202), where a new one each sector made it compare the words again.
+ *
+ * cut (#381): the exact places kept too, or NULL. */
+static u32 ProjectSector(const NgteProj *P, const u32 *sector, const Box *box, SkyCut *cut) {
   const s32 ox = (s16)sector[SEC_ORIGIN_XY], oy = (s32)sector[SEC_ORIGIN_XY] >> 16;
   const s32 oz = (s32)sector[SEC_ORIGIN_Z] >> 16;
   const u32 n = sector[SEC_ORIGIN_Z] & 0xFFFF;
   const u32 *vert = sector + SEC_VERTICES;
   u32 *scratch = (u32 *)P32_DEC(P32_ENC(SCRATCH_BASE)), all = ~0u, i = 0;
   do {
-    const u32 flags = ClipFlags(ProjectVertex(P, vert[i], ox, oy, oz).sxy, box);
+    const NgteRtp v = ProjectVertex(P, vert[i], ox, oy, oz);
+    const u32 flags = ClipFlags(v.sxy, box);
+    if (cut)
+      psx_sky_cut_vertex(cut, i, v.m1, v.m2, v.m3, v.sz3, v.flag, v.sxy);
     all &= flags;
     scratch[i] = flags;
   } while (++i != n);
@@ -300,7 +315,7 @@ static u32 FogSky(u32 a0, u32 a1, u32 a2, u32 a3) {
     packed = sector[SEC_TRIANGLES];
     colours = sector + SEC_VERTICES + (sector[SEC_ORIGIN_Z] & 0xFFFF);
     FogColours(colours, packed >> 14);
-    if (ProjectSector(&P, sector, &SCREEN) & 0xF)
+    if (ProjectSector(&P, sector, &SCREEN, NULL) & 0xF)
       continue; /* every vertex off the same side */
     tri = (const u32 *)((const u8 *)colours + (packed >> 14));
     end = (const u32 *)((const u8 *)tri + ((packed << 3) & 0xFFF8));
@@ -336,9 +351,11 @@ done:
 
 /* The registers func_8004FDAC leaves that a caller reads later: the colours
  * it was given come back as the edge's B and C (the face's clipper passes
- * them on to its next cut), t0 as its last product. */
+ * them on to its next cut), t0 as its last product. t: the fraction of the
+ * side it was cut at, / 4096, for the corner's own place (#381). */
 typedef struct {
   u32 a2, a3;
+  int t;
 } CutRegs;
 
 static s32 Quotient(s32 n, s32 d) { return n == INT32_MIN && d == -1 ? n : n / d; }
@@ -367,6 +384,7 @@ static u32 CutSide(u32 from, u32 to, CutRegs *r, u32 edge, u32 *rgb, int sky) {
   r->a3 = e[EDGE_C];
   den = ea * dx + r->a2 * dy;
   if (den == 0) {
+    r->t = SKY_CUT_NO_T;
     *rgb = y0 | dy;
     return x0;
   }
@@ -380,6 +398,7 @@ static u32 CutSide(u32 from, u32 to, CutRegs *r, u32 edge, u32 *rgb, int sky) {
     const NgteCol c = ngte_dpcs(rgbc, ir0, (int)((fc & 0xFF) << 4), (int)(((fc >> 8) & 0xFF) << 4),
                                 (int)(((fc >> 16) & 0xFF) << 4));
     const u32 q = ((u32)p.mac2 << 16) | ((u32)p.mac1 & 0xFFFF);
+    r->t = ir0;
     *rgb = 0x30000000u | c.rgb2;
     /* #189: the vertex cache places the cut where the exact side crosses
      * the edge's line through its exact ends (the portal's points); #215:
@@ -419,7 +438,14 @@ typedef struct {
   Chain ch;
   CutRegs box; /* a2, a3 (and t0) as the cuts find them: the box's left, top, bottom */
   u32 bottom;
+  SkyCut *cut; /* the corners' own places (#381), or NULL */
 } Portal;
+
+/* where the next primitive's first corner goes, a POLY_F3's or a POLY_G3's */
+static const void *FirstXy(const Chain *ch) { return (const void *)P32_DEC((uintptr_t)(MIPS_KUSEG(ch->prim) + 0x8)); }
+
+/* a place on the clipper's stack, as a number */
+static u32 StackPlace(u32 at) { return (at - P32_ENC(CLIP_STACK)) / 0x1C; }
 
 /* The half of a cut quad that waits: onto the stack, with its edge. */
 static void Push(u32 xy0, u32 xy1, u32 xy2, u32 c0, u32 c1, u32 c2, u32 edge) {
@@ -463,66 +489,71 @@ static void ClipSky(Portal *o, Tri t, u32 edge, u32 ra) {
     sp[SPILL_T0] = o->bottom;
     sp[SPILL_RA] = ra;
     {
-      CutRegs r;
+      CutRegs r[2]; /* the two cuts' */
       switch (out) {
       case 0x08: /* corner 0 off: (q0, p1, p2) goes on, (q1, q0, p2) waits */
-        r.a2 = c1, r.a3 = c0;
-        q0 = CutSide(p1, p0, &r, edge, &r0, 1);
+        r[0].a2 = c1, r[0].a3 = c0;
+        q0 = CutSide(p1, p0, &r[0], edge, &r0, 1);
         sp[SPILL_AT] = q0;
-        r.a2 = c2, r.a3 = c0;
-        q1 = CutSide(p2, p0, &r, edge, &r1, 1);
+        r[1].a2 = c2, r[1].a3 = c0;
+        q1 = CutSide(p2, p0, &r[1], edge, &r1, 1);
         Push(q1, q0, p2, r1, r0, c2, edge);
         t = (Tri){{q0, p1, p2}, {r0, c1, c2}};
         break;
       case 0x10: /* corner 1 off: (p0, q0, p2) goes on, (q1, q0, p0) waits */
-        r.a2 = c2, r.a3 = c1;
-        q0 = CutSide(p2, p1, &r, edge, &r0, 1);
+        r[0].a2 = c2, r[0].a3 = c1;
+        q0 = CutSide(p2, p1, &r[0], edge, &r0, 1);
         sp[SPILL_V0] = q0;
-        r.a2 = c0, r.a3 = c1;
-        q1 = CutSide(p0, p1, &r, edge, &r1, 1);
+        r[1].a2 = c0, r[1].a3 = c1;
+        q1 = CutSide(p0, p1, &r[1], edge, &r1, 1);
         Push(q1, q0, p0, r1, r0, c0, edge);
         t = (Tri){{p0, q0, p2}, {c0, r0, c2}};
         break;
       case 0x18: /* corners 0, 1 off: (q0, q1, p2) */
-        r.a2 = c2, r.a3 = c0;
-        q0 = CutSide(p2, p0, &r, edge, &r0, 1);
+        r[0].a2 = c2, r[0].a3 = c0;
+        q0 = CutSide(p2, p0, &r[0], edge, &r0, 1);
         sp[SPILL_AT] = q0;
-        r.a2 = c2, r.a3 = c1;
-        q1 = CutSide(p2, p1, &r, edge, &r1, 1);
+        r[1].a2 = c2, r[1].a3 = c1;
+        q1 = CutSide(p2, p1, &r[1], edge, &r1, 1);
         t = (Tri){{q0, q1, p2}, {r0, r1, c2}};
         break;
       case 0x20: /* corner 2 off: (p0, p1, q0) goes on, (q1, q0, p1) waits */
-        r.a2 = c0, r.a3 = c2;
-        q0 = CutSide(p0, p2, &r, edge, &r0, 1);
+        r[0].a2 = c0, r[0].a3 = c2;
+        q0 = CutSide(p0, p2, &r[0], edge, &r0, 1);
         sp[SPILL_V1] = q0;
-        r.a2 = c1, r.a3 = c2;
-        q1 = CutSide(p1, p2, &r, edge, &r1, 1);
+        r[1].a2 = c1, r[1].a3 = c2;
+        q1 = CutSide(p1, p2, &r[1], edge, &r1, 1);
         Push(q1, q0, p1, r1, r0, c1, edge);
         t = (Tri){{p0, p1, q0}, {c0, c1, r0}};
         break;
       case 0x28: /* corners 0, 2 off: (q0, p1, q1) */
-        r.a2 = c1, r.a3 = c0;
-        q0 = CutSide(p1, p0, &r, edge, &r0, 1);
+        r[0].a2 = c1, r[0].a3 = c0;
+        q0 = CutSide(p1, p0, &r[0], edge, &r0, 1);
         sp[SPILL_AT] = q0;
-        r.a2 = c1, r.a3 = c2;
-        q1 = CutSide(p1, p2, &r, edge, &r1, 1);
+        r[1].a2 = c1, r[1].a3 = c2;
+        q1 = CutSide(p1, p2, &r[1], edge, &r1, 1);
         t = (Tri){{q0, p1, q1}, {r0, c1, r1}};
         break;
       default: /* 0x30, corners 1, 2 off: (p0, q0, q1) */
-        r.a2 = c0, r.a3 = c1;
-        q0 = CutSide(p0, p1, &r, edge, &r0, 1);
+        r[0].a2 = c0, r[0].a3 = c1;
+        q0 = CutSide(p0, p1, &r[0], edge, &r0, 1);
         sp[SPILL_V0] = q0;
-        r.a2 = c0, r.a3 = c2;
-        q1 = CutSide(p0, p2, &r, edge, &r1, 1);
+        r[1].a2 = c0, r[1].a3 = c2;
+        q1 = CutSide(p0, p2, &r[1], edge, &r1, 1);
         t = (Tri){{p0, q0, q1}, {c0, r0, r1}};
         break;
       }
+      if (o->cut) /* the same cut, of the exact corners */
+        psx_sky_cut_split(o->cut, out, e[EDGE_XY0], e[EDGE_XY1], q0, q1, r[0].t, r[1].t,
+                          StackPlace(*(u32 *)D_80075798 - 0x1C));
     }
     /* the box registers come back from the spill area */
     o->box.a2 = sp[SPILL_A2];
     o->box.a3 = sp[SPILL_A3];
     o->bottom = sp[SPILL_T0];
   }
+  if (o->cut)
+    psx_sky_cut_put(o->cut, FirstXy(&o->ch), t.xy);
   /* in the outline: emitted, flat when the three colours are the same (the
    * colours here, not their indices; no Gouraud positions first) */
   EmitTriangle(&o->ch, t.rgb[0] == t.rgb[1] && t.rgb[0] == t.rgb[2], t.xy[0], t.xy[1], t.xy[2], t.rgb[0],
@@ -547,6 +578,10 @@ static void PortalSky(u32 sky, u32 view, u32 proj, int fog, u32 ra1, u32 ra2) {
   SetRotation(HPTR(const u32, proj));
   P = ngte_proj_get();
   ChainBegin(&o.ch);
+  /* (only while the vertex cache records, as its own hand-overs) */
+  o.cut = g_sky_cut && g_psyxRtpDeriveHook
+              ? psx_sky_cut_begin(g_sky_cut, &g_nd.id, FirstXy(&o.ch), P.ofx, P.ofy, P.h)
+              : NULL;
   b.top = box[0], b.bottom = box[1], b.right = box[2], b.left = box[3];
   o.box.a2 = b.left, o.box.a3 = b.top, o.bottom = b.bottom;
   for (;;) {
@@ -563,7 +598,7 @@ static void PortalSky(u32 sky, u32 view, u32 proj, int fog, u32 ra1, u32 ra2) {
       FogColours(colours, packed >> 14);
     /* the cuts change a2, a3 and t0, but put them back after each one */
     b.left = o.box.a2, b.top = o.box.a3, b.bottom = o.bottom;
-    if (ProjectSector(&P, sector, &b) & 0xF)
+    if (ProjectSector(&P, sector, &b, o.cut) & 0xF)
       continue;
     table = fog ? (const u8 *)P32_DEC(P32_ENC(FOG_COLOURS)) : (const u8 *)colours;
     tri = (const u32 *)((const u8 *)colours + (packed >> 14));
@@ -576,6 +611,8 @@ static void PortalSky(u32 sky, u32 view, u32 proj, int fog, u32 ra1, u32 ra2) {
         continue;
       t = (Tri){{(u32)((s32)f0 >> 5), (u32)((s32)f1 >> 5), (u32)((s32)f2 >> 5)},
                 {WORD_AT(table, tri[1] >> 20), WORD_AT(table, (tri[1] >> 10) & 0x3FC), WORD_AT(table, tri[1] & 0x3FC)}};
+      if (o.cut)
+        psx_sky_cut_tri(o.cut, tri[0] >> 22, (tri[0] >> 12) & 0xFF, (tri[0] >> 2) & 0xFF);
       ClipSky(&o, t, (u32)(uintptr_t)P32_ENC(D_80077EA0), ra1);
     }
     /* then the halves that waited, last first, each from the edge after
@@ -589,10 +626,14 @@ static void PortalSky(u32 sky, u32 view, u32 proj, int fog, u32 ra1, u32 ra2) {
       *(u32 *)D_80075798 = top;
       p = MIPS_KUSEG(top);
       t = (Tri){{AT32(p), AT32(p + 4), AT32(p + 8)}, {AT32(p + 0xC), AT32(p + 0x10), AT32(p + 0x14)}};
+      if (o.cut)
+        psx_sky_cut_half(o.cut, StackPlace(top));
       ClipSky(&o, t, AT32(p + 0x18) + EDGE_SIZE, ra2);
     }
     *(u32 *)D_80075798 = P32_ENC(CLIP_STACK);
   }
+  if (o.cut)
+    psx_sky_cut_end(o.cut);
   ChainEnd(&o.ch, PortalSlot());
 }
 
@@ -610,13 +651,39 @@ static u32 PortalSkyFog(u32 a0, u32 a1, u32 a2, u32 a3) {
 
 /* ------------------------------------------------------------ a portal's face */
 
+/* The outline of the face drawn next (cyclorama_hand.c Portals), for its corners'
+ * places (#404): its n points in the world (three words each), which way round the
+ * camera sees them, and the points its sides on screen start from, as many as
+ * D_80077EA0 has. The game has nothing of the kind. */
+void PortalOutline(const s32 *point, int n, int facing, const u8 *from, int sides) {
+  SkyCut *const s = g_sky_cut && g_psyxRtpDeriveHook ? g_sky_cut : NULL;
+  const s16 *const r = (const s16 *)g_Camera; /* the projection's rows, as func_80017B48 has them */
+  const s32 *const eye = (const s32 *)(g_Camera + 0x28);
+  int i, k;
+  if (!s || !psx_sky_face_outline(s, n, sides))
+    return;
+  for (i = 0; i < n; i++, point += 3) {
+    const long long x = (long long)eye[1] - point[1], y = (long long)eye[2] - point[2], z = (long long)point[0] - eye[0];
+    for (k = 0; k < 3; k++)
+      s->f.m[i][k] = r[3 * k] * x + r[3 * k + 1] * y + r[3 * k + 2] * z;
+  }
+  s->f.turn = facing > 0 ? 1 : -1; /* (NextPoint) */
+  for (i = 0; i < sides; i++)
+    s->f.from[i] = from[i];
+}
+
 typedef struct {
   u32 prim;   /* s2: the next primitive */
   u32 slot;   /* s3: the OT slot */
   u32 colour; /* t1: the face's colour with POLY_F3's command byte */
   u32 queue;  /* s1: the queue's end */
   CutRegs r;  /* a2, a3: whatever the cuts leave, passed to the next */
+  SkyCut *cut; /* the corners' own places (#404), or NULL */
 } Face;
+
+/* the outline's side at that place in its list, and a place in the queue, as numbers */
+static int EdgeNumber(u32 edge) { return (int)((edge - (u32)(uintptr_t)P32_ENC(D_80077EA0)) / EDGE_SIZE); }
+static u32 QueuePlace(u32 at) { return (at - P32_ENC(CLIP_STACK)) / 0x10; }
 
 /* A POLY_F3, linked at the OT slot's tail by itself. */
 static void EmitFace(Face *f, u32 xy0, u32 xy1, u32 xy2) {
@@ -655,10 +722,12 @@ static void Queue(Face *f, u32 xy0, u32 xy1, u32 xy2, u32 edge) {
 static void ClipFace(Face *f, u32 p0, u32 p1, u32 p2, u32 edge) {
   for (;;) {
     const u32 *e = HPTR(const u32, edge);
-    u32 q0, q1, junk;
+    const u32 waits = QueuePlace(f->queue); /* where a half that waits goes */
+    u32 q0, q1, junk, out;
     if (!e[EDGE_SET])
       break;
-    switch (OutsideEdge(e, p0, p1, p2, 1)) {
+    out = OutsideEdge(e, p0, p1, p2, 1);
+    switch (out) {
     case 0x00:
       break;
     case 0x08: /* (q0, p1, p2) goes on, (q0, p2, q1) waits */
@@ -697,9 +766,31 @@ static void ClipFace(Face *f, u32 p0, u32 p1, u32 p2, u32 edge) {
     default: /* every corner off */
       return;
     }
+    if (f->cut && out)
+      psx_sky_face_split(f->cut, out, EdgeNumber(edge), waits);
     edge += EDGE_SIZE;
   }
+  if (f->cut) {
+    const u32 xy[3] = {p0, p1, p2};
+    psx_sky_face_put(f->cut, (const void *)P32_DEC((uintptr_t)(MIPS_KUSEG(f->prim) + 0x8)), xy);
+  }
   EmitFace(f, p0, p1, p2);
+}
+
+/* The face's own list, when the outline's points came with it: its sides are the
+ * clipper's, whose words the points must fit */
+static SkyCut *FaceBegin(const Face *f) {
+  const u32 *e = (const u32 *)D_80077EA0;
+  const NgteProj P = ngte_proj_get();
+  SkyCut *s;
+  int n = 0, i;
+  while (e[n * EDGE_WORDS + EDGE_SET])
+    n++;
+  s = psx_sky_face_begin(g_sky_cut, &g_nd.id, (const void *)P32_DEC((uintptr_t)(MIPS_KUSEG(f->prim) + 0x8)), P.ofx, P.ofy,
+                         P.h, n);
+  for (i = 0; i < n; i++, e += EDGE_WORDS)
+    psx_sky_face_side(s, i, e[EDGE_XY0], e[EDGE_XY1]);
+  return s;
 }
 
 /* func_8004FEA0: a portal's face, the two triangles at D_8006CB8C in pColor
@@ -717,12 +808,21 @@ static u32 PortalFace(u32 a0, u32 a1, u32 a2, u32 a3) {
   f.prim = *(u32 *)D_800757B0;
   f.slot = PortalSlot();
   f.r.a2 = a2, f.r.a3 = a3;
-  for (k = 0; k < 2; k++, tri += 3)
+  /* (only while the vertex cache records, as its own hand-overs) */
+  f.cut = g_sky_cut && g_psyxRtpDeriveHook ? FaceBegin(&f) : NULL;
+  for (k = 0; k < 2; k++, tri += 3) {
+    if (f.cut)
+      psx_sky_face_tri(f.cut, tri);
     ClipFace(&f, tri[0], tri[1], tri[2], (u32)(uintptr_t)P32_ENC(D_80077EA0));
+  }
   for (next = P32_ENC(CLIP_STACK); next != f.queue; next += 0x10) {
     const u32 p = MIPS_KUSEG(next);
+    if (f.cut)
+      psx_sky_face_half(f.cut, QueuePlace(next));
     ClipFace(&f, AT32(p), AT32(p + 4), AT32(p + 8), AT32(p + 0xC));
   }
+  if (f.cut)
+    psx_sky_face_end(f.cut);
   *(u32 *)D_800757B0 = f.prim;
   return 0; /* void at every caller (cyclorama_hand.c) */
 }

@@ -48,13 +48,6 @@ void pres_vc_derive(int how, unsigned int sxy, unsigned int a, unsigned int b, i
   g_pres_rtp_derive_hook(how, sxy, a, b, p, q);
 }
 
-/* The vertex cache's hook on a native projection (gte_ops.c's ngte_vcache,
- * on the presenter's hook) */
-void pres_ngte_vcache(const NgteProj *p, unsigned int vxy, unsigned int vz, const NgteRtp *o) {
-  const int proj[15] = {p->r11, p->r12, p->r13, p->r21, p->r22, p->r23, p->r31, p->r32, p->r33,
-                        p->trx, p->try_, p->trz, p->ofx, p->ofy, p->h};
-  g_pres_rtp_value_hook(proj, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz), o->sxy, (int)o->sz3);
-}
 void (*g_pres_rtp_hook)(int idx, int sf);
 void (*g_pres_rtp_value_hook)(const int *proj, int vx, int vy, int vz, unsigned int sxy, int sz3);
 
@@ -105,6 +98,15 @@ u32 pres_sector_copy(u32 sec) {
     g_pres_sectors[g_pres_nsectors++].len = len;
   }
   return (u32)(uintptr_t)P32_ENC((void *)at); /* the copy's 32-bit address (D265) */
+}
+
+/* From the copy at sec to the end of the copies' area, in bytes; 0: sec isn't
+ * a copy (terrain_gpu=1, #358: how far its data may be read) */
+u32 pres_sector_room(u32 sec) {
+  const uintptr_t at = (uintptr_t)P32_DEC((uintptr_t)sec), lo = g_psx_arena_extra_at + PRES_SECTORS_AT;
+  return g_psx_arena_extra_at && at >= lo && at < g_psx_arena_extra_at + PRES_AREA
+             ? (u32)(g_psx_arena_extra_at + PRES_AREA - at)
+             : 0;
 }
 
 /* the area (arena.c) */

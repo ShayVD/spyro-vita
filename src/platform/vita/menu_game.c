@@ -70,6 +70,12 @@ static void warp_target_changed(void) {
 }
 
 static const MenuOption k_rows[] = {
+    /* bug reports (bugrep_vita.c, #339): first in GAME, so the rows below
+     * and SAVE's keep their places (the routes' menu_keys count from the
+     * last row) */
+    {.section = MENU_GAME, .label = "BUG REPORTS", .key = "bug_report", .value = &g_vita_bugrep_on,
+     .names = g_menu_off_on, .count = 2, .on_change = vita_bugrep_on_change},
+    {.section = MENU_GAME, .label = "SAVE BUG REPORT", .action = vita_bugrep_report_now},
     /* takes effect at the next start: Initialize() has run by now */
     {.section = MENU_GAME, .label = "SKIP INTRO LOGOS", .key = "skip_logos",
      .value = &g_port_skip_logos, .names = g_menu_off_on, .count = 2},

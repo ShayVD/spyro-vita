@@ -162,6 +162,7 @@ void port_present_pres_join(void);
 extern long long (*g_present_clock_us)(void);
 
 int port_present_active(void); /* any feature on */
+int port_present_hidden(void); /* this logic draw's list is neither walked nor shown: the presenter's frame is the picture */
 void port_present_reset(void);  /* a save state was loaded: nothing queued */
 /* Call once per vblank. Returns the frame to show now (PS1 15-bit,
  * PRESENT_W x PRESENT_H), or NULL to show the PS1 display as usual (no

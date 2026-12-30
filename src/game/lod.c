@@ -8,7 +8,8 @@
  *    initialization.c). func_800258F0 puts each sector in the near
  *    (textured, high-poly) or far (low-poly) list by it, and the far and
  *    near draws fade between the two around it. Nothing but r_environment
- *    reads it;
+ *    reads it. A low-poly face with no high-poly one in its place keeps the
+ *    original's distance (the fill rule, #354, terrain_fill.h);
  *  - each moby's detail distance, (m_Renderer & 0x3F) << 8 (r_moby
  *    func_8001F158/func_800208FC): it only goes into the draw record
  *    (+0x2E), which picks the model's detail and its animation blending;
@@ -71,9 +72,12 @@
 #include "loaders.h" /* g_LoadStage: the load rule (D283) */
 #include "moby.h"
 #ifndef RENDER_PRES
+#include "psx_arena.h" /* the game's copy only (the fog rule's scan, #334) */
 #include "psx_vcache.h" /* the game's copy only (records, dd_free #271) */
+#define TERRAIN_FILL_BUILD 1 /* the game's copy only (the fill rule's marks, #354) */
 #include "tick60.h" /* the game's copy only (logic60) */
 #endif
+#include "terrain_fill.h"
 
 extern char D_8006FCF4[];
 
@@ -82,7 +86,7 @@ extern char D_8006FCF4[];
 #ifndef SPYRO_DD_FREE_DEFAULT
 #define SPYRO_DD_FREE_DEFAULT 1
 #endif
-LodConfig g_lod = {LOD_ONE, 0, 0, LOD_BUDGET_60, SPYRO_DD_FREE_DEFAULT};
+LodConfig g_lod = {LOD_ONE, 0, 0, LOD_BUDGET_60, SPYRO_DD_FREE_DEFAULT, 0, 0, LOD_GPU_OWN, LOD_GPU_VERTS};
 int g_lod_k = LOD_ONE; /* this draw's scale */
 int g_lod_pass;        /* r_moby's pass 2 is running */
 int g_lod_stats;       /* this draw collects statistics */
@@ -101,8 +105,9 @@ int g_lod_stats;       /* this draw collects statistics */
  * largest sector was 6,008 bytes and the most after the world 30,852: 8 KB
  * to spare. The far (low-poly) loop's sectors can be far
  * bigger (57 KB for a background sector at 1x), but with the option on it
- * writes only less than at 1x: polygons inside the longer distance are
- * skipped, and sectors wholly inside it aren't listed. */
+ * writes no more than at 1x: polygons inside the longer distance are skipped,
+ * and sectors wholly inside it aren't listed, but for the faces the fill rule
+ * keeps (#354), which 1x draws too. */
 #define ENV_MARGIN 0xB000
 #define FAIRY_CARD_BUF 0x600 /* the span's top under the HUD OT: present.c PortPolySpace (D61) */
 #define MOBY_SHARE 60 /* pass 2's mobys are drawn while the buffer is under this % */
@@ -140,6 +145,26 @@ static int s_near; /* this draw's near-list sectors (with the option on) */
 static int s_ref_bytes, s_ref_ok;
 static unsigned s_ref_recs, s_rec_mark;
 
+/* tests/lod/test_lod_gpu.c: one deliberate error at a time */
+#ifdef LOD_TEST
+int g_lod_mutant;
+void lod_test_set(int k, int tk);
+#define MUTANT(n) (g_lod_mutant == (n))
+#else
+#define MUTANT(n) 0
+#endif
+
+/* The GPU's terrain (terrain_gpu=1, #360, docs/terrain-gpu.md 5f) writes no
+ * primitives, so the bytes that hold the mobys back say nothing about it: in
+ * a draw whose terrain the GPU has, all of that terrain takes a scale of its
+ * own, s_tk (limit_terrain). s_tnow is this draw's; s_mk keeps the mobys'
+ * while EnvDraw reads the terrain's from g_lod_k. */
+enum { ENV_NONE, ENV_CPU, ENV_GPU };
+static int s_tk = LOD_ONE, s_thold, s_tnow = LOD_ONE, s_mk = LOD_ONE;
+static int s_env, s_last_gpu; /* who had this draw's terrain (ENV_*); the GPU had the last one's */
+static unsigned s_tbytes, s_tverts;
+static int s_late; /* frames over their time in a row (lod_set_budget) */
+
 /* The most the limiter's scale may reach (#261): the player's scale where
  * a 60 Hz budget measures the draws (60 Hz logic in play and g_lod.budget
  * on; on the Vita, dd_budget=auto, the time the game thread took), else at
@@ -161,6 +186,12 @@ static struct {
                                   through, and back-offs past the 1x draw */
   unsigned loading, loading_far; /* the load rule (D283): draws while a level
                                     loads, and those beyond 1x */
+  unsigned fog, fog_far; /* the fog rule (#334): draws in a fog level, and
+                            those beyond 1x */
+  unsigned gpu, gpu_held, gpu_cuts, gpu_verts, gpu_k_min; /* the GPU's terrain (#360): its draws,
+                            those whose vertices kept the distances from growing, its back-offs, the
+                            most vertices and the shortest distance */
+  unsigned long long gpu_k;
   unsigned long long recs; /* ... and the records of the draws limit() saw */
   unsigned long long used, k, extra;
   unsigned used_max, cap, k_min, near_max, records_max, sector_max, after_env_max;
@@ -318,8 +349,8 @@ int port_lod_env_full(u32 fp, int textured) {
   if (g_lod_k <= LOD_ONE || fp <= s_env_limit)
     return 0;
   s_st.env_cuts++;
-  s_k = LOD_ONE; /* and back to the original distances */
-  s_hold = 300;
+  s_k = s_tk = LOD_ONE; /* and back to the original distances */
+  s_hold = s_thold = 300;
   return 1;
 }
 
@@ -338,8 +369,8 @@ int port_lod_near_full(u32 t7) {
   if (t7 < (u32)(uintptr_t)P32_ENC(D_8006FCF4) + NEAR_END - 4)
     return 0;
   s_st.near_full++;
-  s_k = LOD_ONE; /* and back to the original distances at once */
-  s_hold = 300;
+  s_k = s_tk = LOD_ONE; /* and back to the original distances at once */
+  s_hold = s_thold = 300;
   return 1;
 }
 
@@ -348,6 +379,26 @@ void port_lod_env_lists(u32 t7) {
   u32 n = (t7 - ((u32)(uintptr_t)P32_ENC(D_8006FCF4) + NEAR_LIST)) / 4;
   if (n > s_st.near_max && n < 0x400)
     s_st.near_max = n;
+}
+
+#ifdef LOD_TEST
+void lod_test_set(int k, int tk) { s_k = k, s_tk = tk, s_hold = s_thold = 0; }
+#endif
+
+/* ---- around the terrain (env_hand.c EnvDraw, #360) ---- */
+
+void port_lod_terrain_begin(int gpu) {
+  s_mk = g_lod_k;
+  if (gpu || s_env == ENV_NONE)
+    s_env = gpu ? ENV_GPU : ENV_CPU;
+  if ((gpu && !MUTANT(10)) || MUTANT(1))
+    g_lod_k = s_tnow;
+}
+
+void port_lod_terrain_end(unsigned bytes, unsigned verts) {
+  g_lod_k = s_mk;
+  s_tbytes += bytes;
+  s_tverts += verts;
 }
 
 /* ---- around each draw (present.c) ---- */
@@ -389,6 +440,160 @@ static int level_loading(void) {
   return g_LoadStage >= 0 && g_Gamestate < GS_TitleScreen;
 }
 
+/* The fog rule (#334). Where a level's distance is fog, the original's
+ * distances are part of its look: the near draw fades the world into its
+ * far colours over m_LodDistance (env_hand.c FadeColourN and the texture's
+ * CLUT row), the mobys fade into the fog past their detail distance
+ * (moby_hand.c PickFaces, with g_SkipLowPolyWorld), and in Beast Makers and
+ * Misty Bog nothing is drawn past the near draw at all (loaders.c). A longer
+ * distance moves all of that out: the fog thins, the world past the
+ * original's distance shows its own colours, and pass 2's mobys, which take
+ * no fog, stand out of it. So in a fog level every draw is at 1x; past the
+ * original's distance there is only fog to draw.
+ *
+ * Which levels: the colours themselves, by the method of OpenPete's
+ * terrain.c (commit 2de42e8, terrain_heavy_fog_refresh and tn_hf_*; MIT,
+ * D306), written again here. Over every sector's high-poly colour pairs
+ * (near, far; the sector's counts word at +0x14: vertices, colours, and the
+ * low-poly words before them), the far colours' lower median per channel;
+ * a pair is pulled when its far colour is within FOG_SPREAD of that median
+ * on every channel and its near colour is not: the fade carries the vertex
+ * into one colour, not to a darker copy of itself. A fog level has at least
+ * FOG_PULLED_PCT% of its pairs pulled (OpenPete's measure over the three
+ * games: members from 50.6%, the highest other level 41.7%, Terrace
+ * Village). In this game: Beast Makers, Misty Bog and Jacques (40, 42, 54).
+ * Scanned once a level (its id, sector table, count and first sector; never
+ * while it loads), by the game's copy on the game thread; the presenter's
+ * copy takes the verdict with the rest of the state. */
+#define FOG_SPREAD 24
+#define FOG_PULLED_PCT 45
+#define FOG_SECTORS_MAX 4096
+static int s_fog;        /* the level is a fog level */
+static int s_fog_pct;    /* its pairs pulled, in percent (the lod line) */
+static u32 s_fog_sig[4]; /* the level it was found for */
+
+#ifndef RENDER_PRES
+/* A word of PS1 memory the level's tables point at, or NULL outside the
+ * arena (a table mid-load). */
+static const u32 *fog_words(u32 a, u32 n) {
+  const uintptr_t p = (uintptr_t)P32_DEC((uintptr_t)MIPS_KUSEG(a));
+  if (p < g_psx_arena_base || n > PSX_MEM_SIZE / 4 || p - g_psx_arena_base > PSX_MEM_SIZE - n * 4)
+    return NULL;
+  return (const u32 *)p;
+}
+
+static int fog_near(u32 c, u32 med) {
+  int k;
+  for (k = 0; k < 24; k += 8) {
+    const int d = (int)((c >> k) & 0xFF) - (int)((med >> k) & 0xFF);
+    if (d > FOG_SPREAD || d < -FOG_SPREAD)
+      return 0;
+  }
+  return 1;
+}
+
+static void fog_scan(void) {
+  const u32 table = (u32)(uintptr_t)P32_ENC(P32_GET(g_Environment.m_SectorPointer));
+  const u32 n = (u32)g_Environment.m_SectorCount;
+  const u32 *sectors = n && n <= FOG_SECTORS_MAX ? fog_words(table, n) : NULL;
+  u32 sig[4], hist[3][256], med = 0, pairs = 0, pulled = 0, i;
+  int pass, k;
+  sig[0] = (u32)g_LevelId, sig[1] = table, sig[2] = n, sig[3] = sectors ? sectors[0] : 0;
+  if (!memcmp(sig, s_fog_sig, sizeof sig))
+    return;
+  memset(hist, 0, sizeof hist);
+  for (pass = 0; pass < 2 && sectors; pass++) {
+    if (pass) {
+      for (k = 0; k < 3; k++) { /* the lower median */
+        u32 acc = 0, v = 0;
+        while (v < 255 && (acc += hist[k][v]) * 2 < pairs)
+          v++;
+        med |= v << (k * 8);
+      }
+    }
+    for (i = 0; i < n; i++) {
+      const u32 *h = fog_words(sectors[i], 6), *cols;
+      u32 nc, c;
+      if (!h)
+        continue;
+      nc = (h[5] >> 8) & 0xFF; /* +0x14: vertices, colours, ..., low-poly words */
+      cols = fog_words(sectors[i] + 0x1Cu + ((h[5] >> 24) + (h[5] & 0xFF)) * 4u, nc * 2);
+      if (!cols)
+        continue;
+      for (c = 0; c < nc; c++) {
+        const u32 far = cols[nc + c] & 0xFFFFFF;
+        if (!pass) {
+          for (k = 0; k < 3; k++)
+            hist[k][(far >> (k * 8)) & 0xFF]++;
+          pairs++;
+        } else if (fog_near(far, med) && !fog_near(cols[c] & 0xFFFFFF, med)) {
+          pulled++;
+        }
+      }
+    }
+  }
+  if (!pairs)
+    return; /* no colours (a table mid-load): look again next draw */
+  memcpy(s_fog_sig, sig, sizeof sig);
+  s_fog_pct = (int)((unsigned long long)pulled * 100 / pairs);
+  s_fog = pulled * 100 >= pairs * FOG_PULLED_PCT;
+}
+#endif
+
+/* The fill rule (#354, terrain_fill.h): the low-poly faces no high-poly face
+ * stands in for keep the original's distance, or their land vanishes when a
+ * longer one drops them. Which faces: worked out from the level's data once a
+ * level, by the game's copy on the game thread. That takes a while, so it is
+ * spread over FILL_DRAWS draws, which a new level spends at 1x anyway (its
+ * hold is 60); a draw that is already past 1x (a save state, a scene change
+ * within a gamestate, --lod-guards-only) finishes it first.
+ *
+ * Two tables in turn, so the presenter can still draw the last level's while
+ * the next one's is written. The renderers' hook reads the finished one
+ * through s_fill, a handle, which the presenter's copy gets with the rest of
+ * the state: the table's distance from the arena, in 64s, with the top four
+ * bits set so that pres_draw.c lod_begin never takes it for an address in the
+ * primitive buffers and moves it. */
+static u32 s_fill; /* this draw's marks, 0 none */
+
+const TerrainFill *port_terrain_fill(void) {
+  if ((MUTANT(12) ? s_mk : g_lod_k) <= LOD_ONE || !s_fill)
+    return NULL;
+  return (const TerrainFill *)(g_psx_arena_base + (uintptr_t)((intptr_t)(s32)(s_fill << 4) >> 4 << 6));
+}
+
+#ifndef RENDER_PRES
+#define FILL_DRAWS 48
+static struct {
+  TerrainFill t[2];
+  int cur;    /* the one in use, or being made */
+  u32 sig[6]; /* the level it is for */
+  TfWork work;
+} s_mark; /* not in LOD_STATE: whatever a presenter frame's draw_begin makes stays made */
+
+static void fill_build(int now) {
+  const u32 at = (u32)(uintptr_t)P32_ENC(P32_GET(g_Environment.m_SectorPointer));
+  const u32 n = (u32)g_Environment.m_SectorCount;
+  const u32 *const table = n && n <= TF_SECTORS ? fog_words(at, n) : NULL;
+  const u32 *const a = table ? fog_words(table[0], 6) : NULL, *const b = table ? fog_words(table[n - 1], 6) : NULL;
+  TerrainFill *t;
+  u32 sig[6], k;
+  if (!a || !b)
+    return; /* a table mid-load: look again next draw */
+  sig[0] = (u32)g_LevelId, sig[1] = at, sig[2] = n, sig[3] = table[0], sig[4] = a[5], sig[5] = b[5];
+  if (memcmp(sig, s_mark.sig, sizeof sig)) {
+    memcpy(s_mark.sig, sig, sizeof sig);
+    s_mark.cur ^= 1;
+    memset(&s_mark.t[s_mark.cur], 0, sizeof s_mark.t[0]);
+  }
+  t = &s_mark.t[s_mark.cur];
+  for (k = now ? n : (n + FILL_DRAWS - 1) / FILL_DRAWS; k && t->n < n; k--)
+    tf_step(t, &s_mark.work, fog_words, table, n);
+  if (t->n == n)
+    s_fill = 0xF0000000u | ((u32)(((uintptr_t)t - g_psx_arena_base) >> 6) & 0x0FFFFFFFu);
+}
+#endif
+
 void port_lod_draw_begin(int shown) {
   const DB *db = P32_GET(g_CurDB) == &g_DB[0] ? &g_DB[1] : &g_DB[0]; /* GamestateDraw's */
   u32 lo = (u32)(uintptr_t)P32_ENC(port_poly_start(P32_GET(db->m_PolyBuf))); /* D54 */
@@ -403,6 +608,9 @@ void port_lod_draw_begin(int shown) {
   s_env_end = 0;
   s_rec2 = ~0u;
   s_near = 0;
+  s_tnow = LOD_ONE;
+  s_env = ENV_NONE;
+  s_tbytes = s_tverts = 0;
 #ifndef RENDER_PRES
   if (s_budget_hook && shown && g_lod.scale > LOD_ONE)
     s_budget_hook(); /* the Vita's dd_budget=auto (lod_time.c, #212) */
@@ -414,13 +622,18 @@ void port_lod_draw_begin(int shown) {
     s_rec_mark = records_now(); /* dd_free (#271) */
 #endif
   if (g_lod.guards_only || s_loaded) {
-    s_k = scale_top();
-    s_hold = 0;
+    s_k = s_tk = scale_top();
+    s_hold = s_thold = 0;
     s_level = g_LevelId;
     s_gamestate = g_Gamestate;
     s_loaded = 0;
     s_ref_ok = 0;
   } else if (g_LevelId != s_level || g_Gamestate != s_gamestate) {
+    if (g_LevelId != s_level) { /* in the same level the GPU's terrain stays where it is: a new
+                                   gamestate's draw costs it no more (#360) */
+      s_tk = LOD_ONE;
+      s_thold = 60;
+    }
     s_level = g_LevelId;
     s_gamestate = g_Gamestate;
     s_k = LOD_ONE;
@@ -431,11 +644,23 @@ void port_lod_draw_begin(int shown) {
    * (level_loading) every draw is at 1x, and the hold starts again each
    * time. */
   if (level_loading() && !g_lod.load_rule_off) {
+    s_k = s_tk = LOD_ONE;
+    s_hold = s_thold = 60;
+  }
+#ifndef RENDER_PRES
+  if (!level_loading())
+    fog_scan();
+#endif
+  /* The fog rule (#334): a fog level keeps the original's distances. */
+  if (s_fog && !g_lod.fog_rule_off) {
     s_k = LOD_ONE;
-    s_hold = 60;
+    if (!MUTANT(2))
+      s_tk = LOD_ONE;
   }
   if (s_k > scale_top() || s_k < LOD_ONE)
     s_k = s_k < LOD_ONE ? LOD_ONE : scale_top();
+  if (s_tk > (MUTANT(11) ? scale_top() : g_lod.scale)) /* (to scale_top step by step: limit_terrain) */
+    s_tk = MUTANT(11) ? scale_top() : g_lod.scale;
 #ifndef RENDER_PRES
   /* The demo rule (D224, #236): an attract demo at 16:9 draws its
    * presenter frames at 1x. There the game's own draws are the hidden 4:3
@@ -452,9 +677,15 @@ void port_lod_draw_begin(int shown) {
    * ws_logic, no presenter) keeps the limiter after that first draw, which
    * a new gamestate puts at 1x anyway. */
   if (g_DemoMode != DEMO_MODE_NONE && !s_demo_shown)
-    s_k = LOD_ONE;
+    s_k = s_tk = LOD_ONE;
+#endif
+  s_fill = 0;
+#ifndef RENDER_PRES
+  if (!level_loading() && (!s_fog || g_lod.fog_rule_off))
+    fill_build(s_k > LOD_ONE || (s_tk > LOD_ONE && !MUTANT(13))); /* the fill rule (#354) */
 #endif
   g_lod_k = s_k;
+  s_tnow = s_tk;
   memset(s_ext[s_ext_cur], 0, sizeof s_ext[0]);
 }
 
@@ -517,10 +748,15 @@ static int logic60(void) {
  * reference). A draw under the budget takes the budget's rules alone. With
  * no reference yet (a save state loaded at full scale) the budget's rules
  * hold. 0 is the rule before #271. */
+/* The GPU's terrain in this draw is within 1/8 of the vertices it may have,
+ * or past them: no distance grows, the mobys' neither, whatever bytes and
+ * time that terrain saves the CPU (#360) */
+static int gpu_full(void) { return s_env == ENV_GPU && s_tverts > g_lod.gpu_verts / 8 * 7; }
+
 static void limit(int used, int cap, int work, int budget, int near, int k, unsigned recs) {
   int over = budget > 0 && work > budget, far_over = over && work > budget + budget / 8;
   int room = (budget <= 0 || work < budget - budget / 8) &&
-             (s_k < LOD_TWO || near < NEAR_GROW); /* past 2x: the near list too */
+             (s_k < LOD_TWO || near < NEAR_GROW) && !(gpu_full() && !MUTANT(3)); /* past 2x: the near list too */
   if (g_lod.grow_free && budget > 0) {
     s_st.recs += recs;
     if (k <= LOD_ONE) { /* the reference: the last 1x draw */
@@ -531,7 +767,7 @@ static void limit(int used, int cap, int work, int budget, int near, int k, unsi
     if (over && s_ref_ok) {
       if (k <= LOD_ONE || (work <= s_ref_bytes && recs <= s_ref_recs)) {
         over = far_over = 0; /* let through: no more than 1x writes */
-        room = s_k < LOD_TWO || near < NEAR_GROW;
+        room = (s_k < LOD_TWO || near < NEAR_GROW) && !(gpu_full() && !MUTANT(3));
         s_st.free_ok++;
       } else { /* past the 1x draw: back off, the reference as the budget */
         far_over = work > s_ref_bytes + s_ref_bytes / 8 || recs > s_ref_recs + s_ref_recs / 8;
@@ -568,13 +804,75 @@ static void limit(int used, int cap, int work, int budget, int near, int k, unsi
   }
 }
 
+/* The GPU's terrain (#360), after limit() has settled the mobys' scale (it
+ * was `was` in this draw). It grows as that one does, 1/32 a draw up to
+ * scale_top (2x where nothing measures the time a draw takes: its sectors
+ * are still visited, claimed and compared on the game thread). What holds it:
+ *  - the budget, which stands for the game thread's time, and the buffer. The
+ *    mobys give way first: only in a draw over either that didn't bring them
+ *    nearer (they are at 1x, or dd_free let them through as no dearer than
+ *    that) does the terrain come back, under the mobys' distance if need be. While they are past 1x it may grow in any draw within
+ *    the budget, after that only in one under 7/8 of it;
+ *  - the GPU: over g_lod.gpu_verts vertices the mobys come back with it, and
+ *    near them nothing grows (gpu_full);
+ *  - the near list, which the GPU's sectors pass through as well: limit()'s
+ *    own rule.
+ * It comes back 1/16 a draw, not by halves, so the land doesn't jump; so too
+ * to scale_top, when 30 Hz logic starts in the same level (a dialogue). What
+ * the CPU still draws of it (semi-transparent faces, a sector the packet had
+ * no room for) is at the same scale, or water and glass would end before the
+ * land around them; if that alone fills the buffer the terrain is at 1x at
+ * once, as limit() does. Terrain that is all the CPU's is at the mobys' scale,
+ * and the GPU's starts from there after it. */
+static void limit_terrain(int used, int cap, int work, int budget, int near, int was) {
+  const int over = ((budget > 0 && work > budget) || used > cap / 10 * 8) && (s_k >= was || MUTANT(4)) && !MUTANT(5);
+  const int least = s_k > LOD_ONE ? budget : budget - budget / 8;
+  const int room = (budget <= 0 || work <= least) && (!s_tbytes || used < cap / 100 * 65) && !gpu_full();
+  const int top_over = s_tk > scale_top();
+  const int verts_over = s_env == ENV_GPU && s_tverts > g_lod.gpu_verts && !MUTANT(6);
+  if (s_env == ENV_NONE)
+    return; /* no world in this draw (the pause screen) */
+  if (s_env == ENV_CPU) {
+    s_tk = s_k;
+    s_thold = s_hold;
+    return;
+  }
+  s_st.gpu_held += gpu_full();
+  if (s_tbytes && used > cap / 10 * 9 && !MUTANT(7)) {
+    s_tk = LOD_ONE;
+    s_thold = 60;
+    s_st.gpu_cuts++;
+  } else if (over || verts_over || top_over) {
+    s_tk = MUTANT(8) ? LOD_ONE + (s_tk - LOD_ONE) / 2 : s_tk - LOD_ONE / 16;
+    s_thold = 30;
+    s_st.gpu_cuts++;
+    if (verts_over && s_k > s_tk)
+      s_k = s_tk > LOD_ONE ? s_tk : LOD_ONE;
+  } else if (s_tk > LOD_TWO && near > NEAR_HIGH) {
+    s_tk = LOD_TWO + (s_tk - LOD_TWO) / 2;
+    s_thold = 30;
+    s_st.gpu_cuts++;
+    s_st.near_cuts++;
+  } else if (s_thold > 0) {
+    s_thold--;
+  } else if (room && s_tk < scale_top() && (s_tk < LOD_TWO || near < NEAR_GROW)) {
+    s_tk += LOD_ONE / 32;
+  }
+  if (s_tk < LOD_ONE)
+    s_tk = LOD_ONE;
+  if (!g_lod.gpu_own)
+    s_tk = s_k; /* tied to the mobys' */
+}
+
 /* With stats and the option off, only measured. */
 void port_lod_draw_end(int shown) {
   int used, cap, k = g_lod_k, on = g_lod.scale > LOD_ONE;
+  const int gpu = s_env == ENV_GPU, tk = gpu ? s_tnow : k;
   g_lod_pass = 0;
   g_lod_k = LOD_ONE;
   g_lod_stats = 0;
   s_last_60 = 0;
+  s_last_gpu = gpu;
   s_demo_shown = shown && g_DemoMode != DEMO_MODE_NONE; /* the game's draws only:
                                      the presenter's never end here */
   if (!shown || !P32_GET(g_CurDB) || !(on || g_lod.stats))
@@ -596,8 +894,9 @@ void port_lod_draw_end(int shown) {
     if (g_lod.grow_free)
       recs = records_now() - s_rec_mark;
 #endif
-    limit(world_eff > used ? world_eff : used, cap, used, s_logic60 ? g_lod.budget : 0, s_near,
-          k, recs);
+    const int full = world_eff > used ? world_eff : used, budget = s_logic60 ? g_lod.budget : 0, was = s_k;
+    limit(full, cap, used, budget, gpu && g_lod.gpu_own ? 0 : s_near /* (the terrain's) */, k, recs);
+    limit_terrain(full, cap, used, budget, s_near, was);
     s_last_bytes = used;
     s_last_60 = s_logic60 && g_lod.budget > 0;
   }
@@ -607,7 +906,19 @@ void port_lod_draw_end(int shown) {
   s_st.draws++;
   if (level_loading()) {
     s_st.loading++;
-    s_st.loading_far += k > LOD_ONE;
+    s_st.loading_far += tk > LOD_ONE;
+  }
+  if (s_fog) {
+    s_st.fog++;
+    s_st.fog_far += tk > LOD_ONE;
+  }
+  if (on && gpu) {
+    s_st.gpu++;
+    s_st.gpu_k += (unsigned)tk;
+    if (!s_st.gpu_k_min || (unsigned)tk < s_st.gpu_k_min)
+      s_st.gpu_k_min = (unsigned)tk;
+    if (s_tverts > s_st.gpu_verts)
+      s_st.gpu_verts = s_tverts;
   }
   s_st.used += (unsigned)used;
   s_st.k += (unsigned)k;
@@ -632,8 +943,14 @@ int lod_set_budget(int bytes, int used_us, int target_us) {
   const int top = draw_room(s_poly_lo);
   if (bytes > top)
     bytes = top;
-  if (bytes < LOD_BUDGET_60)
-    bytes = LOD_BUDGET_60;
+  /* the least: 48 KB, or with the GPU's terrain LOD_BUDGET_GPU after
+   * LOD_LATE_FRAMES, until it has grown past 48 KB again (#360) */
+  s_late = used_us > target_us ? s_late + 1 : 0;
+  if (bytes < LOD_BUDGET_60) {
+    const int low = s_last_gpu && !MUTANT(9) &&
+                    (s_late >= LOD_LATE_FRAMES || g_lod.budget < LOD_BUDGET_60 || MUTANT(14));
+    bytes = !low ? LOD_BUDGET_60 : bytes < LOD_BUDGET_GPU ? LOD_BUDGET_GPU : bytes;
+  }
   g_lod.budget = bytes;
   if (used_us < 0)
     used_us = 0;
@@ -713,13 +1030,31 @@ void port_lod_report(char *out, unsigned len) {
              (unsigned)(s_st.recs / d));
     n = f > 0 ? n + f : n;
   }
+  /* the GPU's terrain (#360): only in a window with draws whose terrain the
+   * GPU had (about 90 bytes) */
+  if (s_st.gpu && n > 0 && (unsigned)n + 1 < len) {
+    const unsigned g = (unsigned)(s_st.gpu_k / s_st.gpu);
+    const int t = snprintf(out + n, len - (unsigned)n,
+             "; GPU terrain x%u.%02u (lowest x%u.%02u), %u of %u vertices, held %u, back-offs %u",
+             g / 256, g % 256 * 100 / 256, s_st.gpu_k_min / 256, s_st.gpu_k_min % 256 * 100 / 256,
+             s_st.gpu_verts, g_lod.gpu_verts, s_st.gpu_held, s_st.gpu_cuts);
+    n = t > 0 ? n + t : n;
+  }
   /* the load rule (D283): only in a window with draws while a level loads
    * (level_loading),
    * so other lines are as before; L of them, F beyond 1x (0 with the rule;
    * about 40 bytes, the line stays under 600) */
-  if (s_st.loading && n > 0 && (unsigned)n + 1 < len)
-    snprintf(out + n, len - (unsigned)n, "; loading %u draws, %u beyond 1x", s_st.loading,
-             s_st.loading_far);
+  if (s_st.loading && n > 0 && (unsigned)n + 1 < len) {
+    const int l = snprintf(out + n, len - (unsigned)n, "; loading %u draws, %u beyond 1x",
+             s_st.loading, s_st.loading_far);
+    n = l > 0 ? n + l : n;
+  }
+  /* the fog rule (#334): only in a window with draws in a fog level, so
+   * other lines are as before; F of them, B beyond 1x (0 with the rule),
+   * and the level's pulled pairs (about 50 bytes) */
+  if (s_st.fog && n > 0 && (unsigned)n + 1 < len)
+    snprintf(out + n, len - (unsigned)n, "; fog level (%d%% pulled) %u draws, %u beyond 1x",
+             s_fog_pct, s_st.fog, s_st.fog_far);
   memset(&s_st, 0, sizeof s_st);
   memset(&s_bt, 0, sizeof s_bt);
 }
@@ -733,7 +1068,9 @@ void port_lod_report(char *out, unsigned len) {
   X(s_ext_cur) X(s_level) X(s_gamestate) X(s_loaded) X(s_demo_shown)        \
   X(s_poly_lo) X(s_env_limit) X(s_moby_limit) X(s_env_last) X(s_env_end)      \
   X(s_rec2) X(s_st) X(s_logic60) X(s_near) X(s_last_bytes) X(s_last_60) X(s_bt)  \
-  X(s_ref_bytes) X(s_ref_ok) X(s_ref_recs) X(s_rec_mark)
+  X(s_ref_bytes) X(s_ref_ok) X(s_ref_recs) X(s_rec_mark) X(s_fog) X(s_fog_pct)  \
+  X(s_fog_sig) X(s_fill) X(s_tk) X(s_thold) X(s_tnow) X(s_mk) X(s_env) X(s_last_gpu)          \
+  X(s_tbytes) X(s_tverts) X(s_late)
 #define LOD_SIZE(v) + sizeof v
 /* D282: the presenter's copies (pres_draw.c lod_begin) hold LOD_STATE_MAX */
 static_assert(0 LOD_STATE(LOD_SIZE) <= LOD_STATE_MAX, "lod.c's state outgrew LOD_STATE_MAX (lod.h)");

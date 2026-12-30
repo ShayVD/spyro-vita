@@ -1,7 +1,7 @@
 # Testing Spyro Vita on a PS Vita (and in Vita3K)
 
-This is the M3 Vita build. It aims to boot to the title screen and play what the linux32 host
-plays, drawn by the Vita's GPU. Read "What to expect" before you test.
+For testers and developers: how to build and install the VPK, every option in `config.txt`, and what
+was measured on hardware. To play, the [README](../README.md) is enough.
 
 ## What you need
 
@@ -33,7 +33,9 @@ The result is `build/vita/spyro-vita.vpk` (title "Spyro Vita", title ID `SPYV000
 01.22). Besides `eboot.bin` and `param.sfo` it holds the bubble icon and LiveArea (drawn at build
 time by `tools/vita/make_livearea.py`, decisions D55, or, as now, converted from `assets/livearea/` (the committed official art), or from your own art in the gitignored `disc/livearea/` when that holds `icon0.png`, `bg.png` and `startup.png`: `tools/vita/livearea_local.sh LOGO TITLE [GATE]` makes them, then re-run cmake; D59), `README.md` and `licenses/`. CI builds the
 same VPK for every pull request and push to `main` (`.github/workflows/build.yml`; locally:
-`docker run --rm -v "$PWD:/work" -w /work vitasdk/vitasdk:latest tools/ci/build_vpk.sh`, D57). Notes:
+`docker run --rm -v "$PWD:/work" -w /work IMAGE tools/ci/build_vpk.sh`, with the
+`vitasdk/vitasdk@sha256:...` that `build.yml` names; with another image the script stops when a library
+isn't the version `THIRD_PARTY_NOTICES.md` names, D57, D350). Notes:
 
 - The VPK is a safe app (`-DSPYRO_UNSAFE=OFF`, the default; D157): it plays a disc image, the extracted files, or the
   PlayStation Store copy's `EBOOT.PBP` from `ux0:data/spyro/`. `-DSPYRO_UNSAFE=ON` (or
@@ -125,6 +127,7 @@ Files the app writes:
 | `ux0:data/spyro/spyro.log` | the log. **Please send it back after a test**, whatever happened |
 | `ux0:data/spyro/save/card0` | memory card 1 (created when the game first saves) |
 | `ux0:data/spyro/save/state1.bin` … `state3.bin` | quick-save states from the menu (3.8 MB each; decisions D51) |
+| `ux0:data/spyro/reports/<date-time>-v<vblank>/` | bug reports (L1+R1+SELECT, or the menu's `SAVE BUG REPORT`; D308, D351). No save state in them unless `config.txt` has `bug_report_state=1` |
 | `ux0:data/spyro/save/pal/`, `save/jp/` | the PAL and Japanese discs' own cards, states and `disc-verified.txt`, once those discs run (D132); `save/` itself stays the US disc's |
 | `ux0:data/spyro/shots/` | PNGs, only if `config.txt` asks for them |
 
@@ -209,6 +212,10 @@ Files the app writes:
 | `shader_cache=0` | GPU: compile every shader program at each start, as before #201. Default 1: a program compiled once is kept in `ux0:data/spyro/shader_cache/` (one `.bin` a program, from vitaGL's `glGetProgramBinary`; the installed vitaGL has no `HAVE_SHADER_CACHE`) and later starts load it instead of compiling (10 s of start-up on hardware before). A binary's key covers its sources and attribute bindings, the compiler's options, the vitaGL and vitashark libraries linked and the `libshacccg.suprx` found; the folder's `stamp` file holds the last three, and a different one empties the folder. A file that doesn't match or link is removed and the program compiled. The log: `gpu: shader cache ... stamp ...`, a `gpu: program N (...): loaded from the shader cache (hit)` or `compiled (cache miss)` line a program with its time, and the `gpu: shaders compiled in N ms: P programs, H from the shader cache ...` total. Deleting the folder is safe: the next start compiles and writes it again |
 | `state_slot=N` | the menu's state slot, 1–3 (the menu writes it) |
 | `state_test=V:save:N,V:load:N,...` | tests without a controller: save or load state slot N at vblank V (D51; up to 8) |
+| `bug_report=0` | the bug report's recorder off (the menu's `BUG REPORTS` row; D308) |
+| `bug_report_secs=N`, `bug_report_kb=N` | the seconds of `last.txt` (60), and the most memory the input log may take (4096 KB) |
+| `bug_report_test=V` | tests without a controller: a report at vblank V |
+| `bug_report_state=1` | for developers: the report also has `state1.bin`, a save state of that moment, so that `tools/bugrep_replay.py` can compare everything. It holds the disc's data: never share it (D351) |
 | `bench=1` | GPU: measure the picture options (leave the game alone for ~4 minutes; `bench final` lines in the log; D41) |
 
 **Options menu:** hold SELECT and press START, or tap the middle of the front touch screen, in any screen. The game stops while the menu is open. The rows are grouped under section headers (PICTURE, CONTROLS, GAME, SAVE); with more rows than fit, the list scrolls and arrows at the right show there is more. Up/down chooses a row, left/right (or ✕) changes it, ○ (or START, △) closes. Changes apply at once and every row is written back to `config.txt` (with `config_version=7` since #267; 6 since #177, D194; 5 since D153; 4 since D150) when the menu closes; other lines in the file stay as they were. Under PICTURE: widescreen (on by default), 60 fps (`60 FPS`: OFF, INTERPOLATED, 60 HZ; 60 HZ by default since D150, off before; `60 FPS (EXPERIMENTAL)` with ON, NO ANIM and CAMERA until D148; one row for every disc since D150, when D148's `PAL 60` row and `60 HZ LOGIC: US DISC ONLY` went), then `WOBBLE FIX` (ON, the default: the fix on, no wobble; OFF: the PS1's look; `wobble=`, D194; named `PSX WOBBLE` with the values the other way round until D282, the same `wobble=` values), `RESOLUTION` (NATIVE, PS1; 2X–4X until D85) and `DRAW DISTANCE` (NORMAL, MAX (ADAPTIVE); #260: `DRAW DISTANCE (EXP.)` with three values from D49 until then). `PSX WOBBLE` replaced D48's `PERSPECTIVE TEXTURES` and `SUB-PIXEL VERTICES` rows with #177; `TEX FILTER` (D48) and `DYNAMIC RES` (D75) were rows here until D153. The three GPU rows are hidden with `gpu=0`. The default's shader programs compile at start-up; the first time a setting needing others is chosen (`PSX WOBBLE` ON, say), they compile: the menu pauses a few seconds (the log says how long). Under GAME (decisions D50): `SKIP INTRO LOGOS` (off by default, from the next start), then the game's own cheats as one-shot actions, never saved: `99 LIVES`, `LEVELS OPEN` (all levels and homeworlds open; kept in your save once you save), `CREDITS`, and `WARP TO` (choose a level) with `LEVEL WARP` (an unused developer cheat left in the game). Press ✕ once to ask and again to apply; the menu closes, the game opens its inventory and takes the cheat there, as if its code had been typed. The cheats work only in a level (playing, paused or in the inventory), never at the title or in a demo: there they read `IN A LEVEL`. The game never sees the buttons that open or close the menu. The rows are a table that each feature file adds to (decisions D45).
@@ -503,6 +510,7 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
         points included, leaves such a polygon unfound.
   - `vcache order past the log:` (#237, D253) `<ord_x> projections of frames whose order log was
     full (8192) placed past it, for the own points' names only; <ord_lost> with no place`.
+    (Since #378 a moved corner is looked up past the log as well, not only the own points' names.)
     - **How it works:** each table logs the frame's projections in order, `VC_LOG` (8,192) places.
       The first time a table's log fills, it mallocs an `Xlog` store (84 KB: a `log[8192]` of its
       own and its answers, `lc[8192]` and `lfar[512]`). The frame's later projections (not the
@@ -520,6 +528,63 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
       every route.
     - **Measured:** EnvDraw missed host S 6 → 0, Si 6 → 0 (frame g6742); `own_nosrc` S 618 → 0,
       Si 1,214 → 0.
+  - `vcache handover:` and `vcache handover in-between:` (with `handover=1` to `4`; D339 to D342,
+    D344) the draws whose corners their renderers hand to the walk themselves, the logic draw's and
+    the presenter's; no line in a window without any. `<draws> draws handed over (<vertices>,
+    <faces named>), <full> without room`: whole draws and single models that had none, which are
+    looked up in the table as with `handover=0`. Then what the walk did with the faces, the models,
+    the triangles dropped without area, and the pinned vertices' twins (#382).
+    - **How full a set got (#387):** `the most in a set: 8184 of 8192 entries, 7 of 16 ranges, 17006
+      of 262130 pool words`. A set is what the renderers hand over for one list: an entry a vertex,
+      a range a draw, and the words of the record pool in use, every renderer's. Each of the three
+      is the most any draw of the window left there, so they can be three different draws'. Entries
+      a model gave back because it was dropped whole count too.
+    - **What refused:** `refused for lack of entries 4, ranges 0, pool words 0`. Each refusal counts
+      once, for the first of ranges, entries and pool words that didn't fit. Together they are
+      `<full>`; what is missing had another reason (a model with more vertices than its renderer
+      hands over, 256, or 128 for a lit one).
+    - **A near miss** is a window with 0 refusals and entries close to 8,192. A draw or model asks
+      for the most it could need, so it can be refused with some entries left.
+    - On the host at 4x with the budget lifted (`--draw-distance 4 --tick60 --lod-budget 1000000`,
+      `handover=4`, a walk in level 52): 157 refused, all for lack of entries, in 3 of the 9
+      whole windows in the level; the fullest of the other 6 had 7,709 entries. In Artisans at 2x none
+      refused, at most 3,959 entries, 7 ranges and 12,305 pool words.
+    - A report's figures are its window's; the host's lines at exit are the whole run's.
+  - `vita the ground: terrain_gpu=1, drawn by the GPU; the models' corners: handover=4, handed over
+    (#404)`, once at the start: both are on without a line in `config.txt` since #404 (DNNN).
+    `terrain_gpu=0` and `handover=0` there turn them off one by one, and the line then says `drawn by
+    the CPU` and `looked up`.
+    - **What each needs.** `terrain_gpu=1`: `gpu=1`, `native_draw=1` without `nd_ab`,
+      `subpixel=1` and `tex_filter=0`. `handover=4`: `gpu=1`, `native_draw=1`, and `persp` or
+      `subpixel`. Without `gpu` or `native_draw` a line of its own says `off, it needs ...` before it.
+    - **A list cut after the ground.** With `terrain_gpu=1` the `gpu N: terrain_gpu=1:` line ends with
+      three counts. `N went on without the ground's depth` has to be 0: in those lists something was
+      drawn over the hills for one picture. The counts before it, `lists cut after the GPU's ground`,
+      say why a list went to the GPU in more than one part once its ground was sent (the first cause
+      only). `by a late frame shown`, `by one shown while idle` and `by another present` cost the
+      depth, so they are 0 too; `by a VRAM upload` keeps it since #404. `N vblanks kept back until
+      such a list's end` counts the vblanks at which a picture would have been shown in the middle of
+      such a list. One that was a vblank late by then is shown right after the list. One that was only
+      due waits for the next boundary, where the list's own picture may take its place.
+    - **The menu's WOBBLE FIX row** turns both off and on again in the middle of a level. The log
+      says `gpu: terrain_gpu=1: off, it needs subpixel=1 and tex_filter=0`, and later `on`;
+      with the fix off no `vcache handover:` line comes.
+  - `wobble fix: grid_corner=1 (...), sky_cut=1 (...)`, once at the start (#401): what these two
+    rules are in this run. Both are on without a line in `config.txt`; `grid_corner=0` or
+    `sky_cut=0` there turns one off, and the line then says `=0 (off`. `sky_cut` takes 0.35 MB, and
+    none with 0 or with PSX WOBBLE on. Without that memory it says `no memory for its lists: off`.
+    What they cost on a Vita isn't measured yet. An A/B run names both values itself.
+  - `vita near_split=1: ...`, once at the start (#400, D349; `near_split=` is 0 by default): the ground's
+    nearest pieces keep their corners in 3D. It needs `gpu=1`, `persp=1` and `subpixel=1`; without one of
+    them the line says it is off. It is for `terrain_gpu=0`: with `terrain_gpu=1`, the default since
+    #404, the GPU draws these pieces itself. A mirrored piece of wall over the picture means that this GPU doesn't cut a corner
+    behind the camera as Vita3K's and the Mac's do.
+  - `vcache grid corners:` and `vcache grid corners in-between:` (with `grid_corner=1`, D345): the
+    ground's corners the game moved on the screen, the quads with one on such a pixel, those asked
+    of the frame's order, and those drawn at their own point.
+  - `vcache sky cut:` (with `sky_cut=1`, D346): the portals' skies, their corners made by a cut,
+    the portals' flat faces (#404) and how many of them were left to the vertex table, and the
+    triangles answered from the clipper's lists.
   Since #181 (D178) each report takes the counters since the last one (`psx_vcache_stats_take`)
   instead of resetting them, so a window no longer carries over another's polygons.
 - `mixer N: M vblanks mixed, X ms each, worst Y ms; game thread waited W ms in K waits; E position
@@ -595,8 +660,8 @@ In the options menu (SELECT+START), CONTROLS:
 - **The picture is drawn by the GPU** (decisions D35), 4:3 in the middle of the 960×544 screen, at
   the screen's resolution: sharper than the PS1, with the PS1's own textures, colours and
   semi-transparency. There is no dithering. The pause and inventory screens show the game frame
-  at the PS1's resolution, as the game itself copies it. Widescreen and 60 fps come later (M4).
-  It hasn't run on hardware yet. Shader compilation adds a few seconds before the first picture.
+  at the PS1's resolution, as the game itself copies it. (Written for the first
+  build: 16:9 and 60 fps are the defaults now.) Shader compilation adds a few seconds before the first picture.
   `gpu=0` gives the CPU picture of the earlier builds.
 - **Speed on hardware (first test, 2026-10-30, build `a60dd0b`): too slow.** 14–20 vblanks per
   second in 3D scenes (60 is full speed): about 120 ms of CPU per game frame against 33 ms. Builds

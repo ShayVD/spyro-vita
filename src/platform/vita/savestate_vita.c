@@ -17,7 +17,6 @@
 #include <string.h>
 
 uint16_t *soft_host_vram(void); /* linux32/gpu_soft.c, the gpu=0 renderer */
-const char *vita_save_dir(void); /* main.c: ux0:data/spyro/save through enc_path (#287) */
 
 #define NOTICE_TICKS 60 /* about 2 s */
 #define MAX_TESTS 8
@@ -130,7 +129,10 @@ static void tick(void) {
   const char *msg = savestate_message(&s);
   if (s != serial) {
     int h = menu_panel_height(0);
+    const char *rep = vita_bugrep_saved(msg, v); /* a bug report's state (#339) */
     serial = s;
+    if (rep)
+      msg = rep;
     vita_log("savestate: %s (vblank %d)", msg, v);
     refresh();
     if (!panel)
@@ -151,6 +153,7 @@ static void tick(void) {
       savestate_request(s_test[i].load, s_test[i].slot);
       break;
     }
+  vita_bugrep_tick(v); /* a bug report asked for (#339) */
 }
 
 void vita_savestate_init(void) {
@@ -161,4 +164,5 @@ void vita_savestate_init(void) {
   if (s_slot < 1 || s_slot > SAVESTATE_SLOTS)
     s_slot = 1;
   refresh();
+  vita_bugrep_init(); /* after the cards' folder: the cards at boot (#339) */
 }

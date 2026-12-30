@@ -51,6 +51,7 @@
 #include "../../game/present.h"
 #include "psx_fill.h"
 #include "psx_lean.h"
+#include "psx_terrain.h"
 #include "psx_vcache.h"
 #include "gpu_rt.h"
 #include "encore/platform.h"
@@ -98,7 +99,7 @@ typedef struct { /* the walk's PsxGpuSplit starts like this (psx_gpu.h, gpu_soft
  * or last cleared whole). Replayed through the software rasterizer, it gives
  * s_vram the target's pixels as the PS1 (and gpu=0) would have drawn them,
  * with no GPU readback (which Vita3K can't do; decisions D35). */
-enum { LOG_DRAW, LOG_COPY, LOG_CLEAR };
+enum { LOG_DRAW, LOG_COPY, LOG_CLEAR, LOG_TERRAIN /* terrain_gpu=1's: a TerrainPacket */ };
 typedef struct {
   int kind;
   SplitHead head;   /* LOG_DRAW: the split's environments */
@@ -109,6 +110,7 @@ typedef struct {
   int x, y, w, h;   /* LOG_COPY, LOG_CLEAR: VRAM rect */
   uint16_t color;   /* LOG_CLEAR */
   int n;            /* LOG_DRAW: vertices */
+  unsigned part;    /* LOG_DRAW, LOG_TERRAIN: those of one part share a depth */
   size_t off;       /* LOG_DRAW, LOG_COPY: into data */
 } LogEntry;
 #define LOG_MAX_DATA (8 << 20)
@@ -167,7 +169,7 @@ typedef struct {
 static Pending s_pending[MAX_PENDING];
 static int s_npending;
 
-enum { P_UNTEX, P_T4, P_T8, P_T16, P_VRAM15, P_TEX, P_COUNT };
+enum { P_UNTEX, P_T4, P_T8, P_T16, P_VRAM15, P_TEX, P_COUNT, P_TERRAIN /* terrain_gl.c's */ };
 typedef struct {
   GLuint prog;
   GLint xf, semi, vram, tex, atlas;
@@ -196,6 +198,20 @@ static int s_clip_x0, s_clip_y0, s_clip_x1, s_clip_y1; /* VRAM, exclusive end */
 static int s_texmode = P_UNTEX; /* P_UNTEX..P_T16, or -1: not drawn */
 static BlendMode s_blend;
 static GLuint s_bound_fbo = (GLuint)-1;
+/* terrain_gpu=2, 3 (#355): the bound target's depth buffer holds nothing
+ * but this vertex buffer's terrain (s_dok), or nothing at all (s_dclean) */
+static int s_dok, s_dclean;
+/* terrain_gpu=1 (#404): the ground is its list's first draw and the rest is
+ * tested against its depth, so the two belong in one part. s_gsent: 0 while
+ * this vertex buffer's ground isn't sent, then 1 + what sent it, then -1 once
+ * more of the buffer went out after it, counted in s_cut by what sent it.
+ * s_nodepth: buffers of which something went out when that depth was gone */
+enum { CUT_OTHER, CUT_SHOWN, CUT_LATE, CUT_IDLE, CUT_UPLOAD, CUT_FULL, CUT_COUNT };
+static int s_why, s_gsent, s_lost; /* s_lost: this buffer is in s_nodepth */
+static unsigned s_part = 1; /* for the logs: the draws that share one depth */
+static unsigned s_cut[CUT_COUNT], s_nodepth;
+int g_gl_show_why; /* gpu_thread.c: who shows a frame: 1 rt_look, 2 an idle moment, 0 another */
+unsigned g_gl_kept; /* gpu_thread.c: display vblanks at which 1 or 2 would have shown a frame but for such a list */
 static unsigned s_gen, s_use;
 
 /* ---- GL state shadow (issue #169, D171) ----
@@ -211,7 +227,8 @@ static unsigned s_gen, s_use;
  * the next draw; vitaGL.md item 9). Skipped calls aren't made, so the work
  * counters (vita_pc.h, D165) don't count them.
  *
- * Every GL call in the port is in this file. What the shadow can't see:
+ * Every GL call in the port is in this file, or in terrain_gl.c, after which
+ * the shadow forgets (terrain_gpu=1, #357). What the shadow can't see:
  * vitaGL's own work at the swap (gs_forget after each vglSwapBuffers), a
  * deleted texture's name (gs_tex_deleted), and the option changes that
  * build programs (gl_set_options) or remake the targets (gl_rescale), which
@@ -221,7 +238,7 @@ static unsigned s_gen, s_use;
  * glUseProgram), so they are forgotten only with the programs. */
 #define GS_ATTRS 8
 #define GS_PROGS 96
-#define GS_UNIS 4
+#define GS_UNIS 4 /* (the terrain's are set by terrain_gl.c, not through here) */
 typedef struct {
   GLint loc;
   int n;
@@ -504,6 +521,11 @@ static struct {
   unsigned ctkind;          /* ... triangles whose kind differs */
 } s_dst;
 
+/* terrain_gpu=2, 3 (#355): the parts drawn in two passes, their runs of one
+ * state, depth clears of their own, ranges of vertices sent */
+static struct {
+  unsigned parts, runs, clears, ranges;
+} s_dst3;
 /* Whether the walk may leave a list direct (native_draw.c reads it when the
  * list is linked): the lean vertex in gpu_fused's one pass. Set where the
  * options change, which the game thread waits for (gpu_thread.c's sync). */
@@ -640,6 +662,7 @@ static int s_vgl_up; /* vglInitExtended has run */
  * game thread with render_thread=0), one GL context there and no second
  * one (the PC's G6). */
 static int s_enc_open, s_enc_errs;
+static uint32_t s_swaps; /* vglSwapBuffers calls: how far the pictures on their way are (psx_terrain.h) */
 
 static void enc_err(const char *call, int r) {
   if (s_enc_errs++ < 4)
@@ -719,8 +742,10 @@ static void swap(void) {
   }
   vita_gpu_meter_display(1); /* this scene's time isn't the GPU's work (gpu_meter.c, D75) */
   vglSwapBuffers(GL_FALSE);
+  s_swaps++;
   vita_gpu_meter_display(0);
   gs_forget(); /* vitaGL's own work at the swap (D171) */
+  s_dok = s_dclean = 0;
   enc_present();
 }
 
@@ -733,6 +758,19 @@ static void swap(void) {
 #define GLSL_MD                                                                \
   "float md(float qv, float qn, float qinv) { return qv - qn * floor(qv * qinv); }\n"
 
+/* terrain_gpu=2, 3 (#355) compiles the primitives' vertex shaders with
+ * DEPTH: the depth is the triangle's key (psx_gpu.h PSX_KEY_OF: the dither
+ * byte, then a), 1 - key / 65536, the same over the whole triangle whatever
+ * its w. Without it, 0 as before, and nothing tests it. */
+#define VS_DEPTH                                                               \
+  "#ifdef DEPTH\n"                                                             \
+  "  float qz = 1.0 - (a_tex.w * 256.0 + floor(a_col.w * 255.0 + 0.5)) * (1.0 / 65536.0);\n" \
+  "#else\n"                                                                    \
+  "  const float qz = 0.0;\n"                                                  \
+  "#endif\n"
+static const char k_vs_depth_def[] = "#define DEPTH 1\n";
+static const char k_vs_lean_depth_def[] = "#define LEAN 1\n#define DEPTH 1\n";
+
 static const char k_vs_prim[] =
     "attribute vec4 a_pos;\n" /* x, y, tpage, clut (shorts) */
     "attribute vec4 a_tex;\n" /* u, v, bright, dither (bytes) */
@@ -743,7 +781,8 @@ static const char k_vs_prim[] =
     "varying vec4 v_pc;\n"    /* page x, y; clut x, y (VRAM words) */
     GLSL_MD
     "void main() {\n"
-    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, 0.0, 1.0);\n"
+    VS_DEPTH
+    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, qz, 1.0);\n"
     "  v_uv = a_tex.xy;\n"
     "  v_col = a_col;\n"
     "  float qpage = md(a_pos.z, 65536.0, 1.0 / 65536.0);\n"
@@ -777,11 +816,12 @@ static const char k_vs_prim_x[] =
     "varying vec2 v_off;\n"
     GLSL_MD
     "void main() {\n"
+    VS_DEPTH
     "#ifdef LEAN\n"
-    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, 0.0, 1.0);\n"
+    "  gl_Position = vec4((a_pos.xy + u_xf.xy) * u_xf.zw - 1.0, qz, 1.0);\n"
     "#else\n"
     "  vec2 qxy = a_pos.xy + a_qw.xy;\n"
-    "  gl_Position = vec4(((qxy + u_xf.xy) * u_xf.zw - 1.0) * a_qw.z, 0.0, a_qw.z);\n"
+    "  gl_Position = vec4(((qxy + u_xf.xy) * u_xf.zw - 1.0) * a_qw.z, qz * a_qw.z, a_qw.z);\n"
     "#endif\n"
     "  v_uv = a_tex.xy;\n"
     "  v_filt = a_flags;\n"
@@ -1125,7 +1165,6 @@ static GLuint compile(GLenum type, const char *const *src, int n, const char *wh
  * (main.c's paths_init, #287), not the backend's cache/ (gap G20); set at
  * sc_init */
 static char s_sc_dir[96]; /* "ux0:data/spyro/shader_cache" */
-const char *vita_data_dir(void); /* main.c */
 #define SC_MAGIC 0x43535053u /* "SPSC" */
 #define SC_VERSION 1u
 #define SC_MAX_BYTES (1u << 20)
@@ -1362,6 +1401,14 @@ static int link(Prog *p, const char *const *vs, int nvs, const char *const *fs, 
       b[nb++] = (Bind){3, "a_pc"};
       b[nb++] = (Bind){4, "a_org"};
     }
+  } else if (what[0] == 't' && !strncmp(what, "terrain", 7)) { /* gl_terrain_link's */
+    b[nb++] = (Bind){TERRAIN_A_POS, "a_pos"};
+    b[nb++] = (Bind){TERRAIN_A_CENTRE, "a_centre"};
+    b[nb++] = (Bind){TERRAIN_A_NEAR, "a_near"};
+    b[nb++] = (Bind){TERRAIN_A_TILE, "a_tile"};
+    b[nb++] = (Bind){TERRAIN_A_FAR, "a_far"};
+    b[nb++] = (Bind){TERRAIN_A_UV, "a_uv"};
+    b[nb++] = (Bind){6, "a_at"}; /* terrain_check=1's */
   } else {
     b[nb++] = (Bind){0, "a_pos"};
     b[nb++] = (Bind){1, "a_tex"};
@@ -1369,7 +1416,7 @@ static int link(Prog *p, const char *const *vs, int nvs, const char *const *fs, 
     if (vs[nvs - 1] == k_vs_prim_x) {
       b[nb++] = (Bind){3, "a_box"};
       b[nb++] = (Bind){4, "a_offd"};
-      if (nvs == 1)
+      if (vs[0] != k_vs_lean_def && vs[0] != k_vs_lean_depth_def)
         b[nb++] = (Bind){5, "a_qw"};
       b[nb++] = (Bind){6, "a_flags"};
     }
@@ -1428,6 +1475,12 @@ static int link(Prog *p, const char *const *vs, int nvs, const char *const *fs, 
   return 0;
 }
 
+unsigned gl_terrain_link(const char *const *vs, int nvs, const char *fs, const char *what) { /* terrain_gl.c */
+  Prog p;
+  memset(&p, 0, sizeof p);
+  return link(&p, vs, nvs, &fs, 1, 0, what) ? 0 : p.prog;
+}
+
 static int variant_of(int filter, int cache, int xmode) {
   return filter == 1 ? V_FB : filter == 2 ? V_F3 : cache ? V_A0 : xmode ? V_X0 : V_PLAIN;
 }
@@ -1436,8 +1489,12 @@ static int variant_of(int filter, int cache, int xmode) {
 static int build_variant(int v) {
   static const char *const fmt_def[3] = {"#define FMT 0\n", "#define FMT 1\n", "#define FMT 2\n"};
   static const char *const filt_def[3] = {"", "#define FILTER 1\n", "#define FILTER 2\n"};
-  const char *vs[2] = {v == V_PLAIN ? k_vs_prim : k_vs_prim_x, k_vs_prim_x};
-  int nvs = v != V_PLAIN && s_vprog == s_vprog_l ? 2 : 1;
+  const char *const body = v == V_PLAIN ? k_vs_prim : k_vs_prim_x;
+  const int lean = v != V_PLAIN && s_vprog == s_vprog_l;
+  const char *const def = lean ? g_terrain_gpu ? k_vs_lean_depth_def : k_vs_lean_def
+                               : g_terrain_gpu ? k_vs_depth_def : NULL;
+  const char *vs[2] = {def ? def : body, body};
+  int nvs = def ? 2 : 1;
   const char *fs[4];
   /* FILTER 1 in k_fs_filt_body is 3-point, 2 bilinear */
   int i, filter = v == V_F3 ? 1 : v == V_FB ? 2 : 0;
@@ -1445,8 +1502,6 @@ static int build_variant(int v) {
   if (v == V_AU) { /* one program (D74) */
     if (s_vprog[v][P_T16].prog)
       return 0;
-    if (nvs == 2)
-      vs[0] = k_vs_lean_def;
     fs[0] = fmt_def[2];
     fs[1] = k_fs_prim_head;
     fs[2] = k_fs_atlas_uber_body;
@@ -1461,8 +1516,6 @@ static int build_variant(int v) {
                 (v != V_AO && (g_vita_opts.gpu_uber || g_vita_opts.gpu_bench) &&
                  build_variant(V_AU))))
     return -1;
-  if (nvs == 2)
-    vs[0] = k_vs_lean_def;
   fs[0] = k_fs_prim_head;
   fs[1] = k_fs_untex;
   if (link(&s_vprog[v][P_UNTEX], vs, nvs, fs, 2, 0, "untextured"))
@@ -1558,6 +1611,7 @@ static void fill_buffer(void);
 
 static void bind_fbo(GLuint fbo) {
   if (s_bound_fbo != fbo) {
+    s_dok = s_dclean = 0; /* a new scene: the depth isn't kept (#355) */
     if (g_vita_opts.gpu_fill)
       fill_end();
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -1575,7 +1629,9 @@ static void upload_vram(void) {
   int i;
   if (!s_vram_dirty)
     return;
+  s_why = CUT_UPLOAD;
   batch_flush();
+  s_why = CUT_OTHER;
   t0 = now_us();
   gs_active(0);
   gs_bind_tex(s_vram_tex);
@@ -2244,9 +2300,16 @@ static LogEntry *log_add(Target *t, int kind, size_t bytes) {
 static int replay(Target *t) {
   const TargetLog *l = &t->log;
   uint16_t *sv = soft_host_vram();
+  unsigned part = 0;
   int i, j, k;
   if (!l->ok || !g_vita_opts.gpu_readback)
     return -1;
+  if (g_terrain_gpu == 1) /* a level's terrain whose buffers, or moving sectors' vertices, are gone */
+    for (k = 0; k < l->nents; k++)
+      if (l->ents[k].kind == LOG_TERRAIN &&
+          (((const TerrainPacket *)(l->data + l->ents[k].off))->serial != terrain_gl_serial() ||
+           !terrain_placed((const TerrainPacket *)(l->data + l->ents[k].off))))
+        return -1;
   memcpy(sv, s_vram, sizeof s_vram);
   for (i = 0; i < t->h; i++)
     if (l->solid)
@@ -2261,7 +2324,13 @@ static int replay(Target *t) {
       soft_GR_SetTexture(e->tex, e->fmt);
       soft_GR_SetBlendMode(e->blend);
       soft_GR_UpdateVertexBuffer((const GrVertex *)(l->data + e->off), e->n);
+      gpu_soft_depth(part && e->part == part);
       soft_GR_DrawTriangles(0, e->n / 3);
+      break;
+    case LOG_TERRAIN:
+      soft_GR_SetupClipMode(&e->head.drawenv.clip, e->enable);
+      gpu_soft_terrain((const TerrainPacket *)(l->data + e->off));
+      part = e->part;
       break;
     case LOG_COPY:
       for (i = 0; i < e->h; i++)
@@ -2515,6 +2584,7 @@ static Target *target_for(int x, int y, int w, int h) {
   }
   glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
   s_bound_fbo = t->fbo;
+  s_dok = s_dclean = 0;
   t->used = ++s_use;
   set_tscale(t, dynres_scale());
   vita_log("gpu: target %d: VRAM %d,%d %dx%d -> %dx%d (%s)", s_ntargets - 1, t->x, t->y, t->w,
@@ -2558,7 +2628,7 @@ void gl_GR_SetTexture(TextureID texture, TexFormat texFormat) {
   else if (texture == g_vramTexture)
     s_texmode = texFormat == TF_4_BIT ? P_T4 : texFormat == TF_8_BIT ? P_T8 : P_T16;
   else
-    s_texmode = -1;
+    s_texmode = texture == PSX_TERRAIN_TEXTURE ? P_TERRAIN : -1;
 }
 
 void gl_GR_SetBlendMode(BlendMode blendMode) { s_blend = blendMode; }
@@ -3028,6 +3098,22 @@ static void vertices_in(const GrVertex *vertices, const VCacheVert *side, int co
   vbo_count(t0, (size_t)count * sizeof *vertices);
 }
 
+/* terrain_gpu=2, 3 (#355): per triangle, whether it is opaque terrain by its
+ * key (kept: the vertices are the walk's, refilled later) */
+static uint8_t s_tterr[MAX_VERTEX_BUFFER_SIZE / 3 + 1];
+static int s_nterr;
+
+static void terrain_in(const GrVertex *v, int count) {
+  int i;
+  s_nterr = 0;
+  for (i = 0; i + 3 <= count; i += 3)
+    s_nterr += s_tterr[i / 3] = PSX_KEY_TERRAIN(&v[i]);
+  if (!s_dclean) /* the depths there are the last vertex buffer's */
+    s_dok = 0;
+  s_gsent = s_lost = 0;
+  s_part++;
+}
+
 void gl_vertices(const GrVertex *vertices, const VCacheVert *side, int count,
                  const uint32_t *dr, int ndr) {
   uint64_t t0 = 0, t1;
@@ -3040,6 +3126,8 @@ void gl_vertices(const GrVertex *vertices, const VCacheVert *side, int count,
     s_fmode = g_vita_opts.gpu_fused != 0;
   }
   vertices_in(vertices, side, count, dr, ndr);
+  if (g_terrain_gpu)
+    terrain_in(vertices, s_nverts);
   if (t0) {
     s_fab.bufs[s_fmode]++;
     s_fab.vert_us[s_fmode] += now_us() - t0;
@@ -3128,7 +3216,8 @@ static void bench_tick(void) {
  * blend, untextured. "per tile" flushes the whole tile at a discard or
  * blend triangle; "per pixel" only its pixels (a bound); "ideal" shades
  * each pixel's last opaque fragment once, plus every discard and blend
- * fragment (all opaque drawn first, by depth). */
+ * fragment (all opaque drawn first, by depth). The depth test of
+ * terrain_gpu=1 to 3 isn't modelled: what it hides is counted as today. */
 #define FW (SCREEN_W / 2)
 #define FH (SCREEN_H / 2)
 #define FT 16 /* tile side in samples */
@@ -3235,8 +3324,9 @@ static void fill_tri(int kind, const float *x, const float *y) {
   }
 }
 
-/* triangles t0..t1-1 of the vertex buffer, as one run of a kind */
-static void fill_run(int kind, int t0, int t1) {
+/* triangles t0..t1-1 of the vertex buffer (of list, if there is one), as one
+ * run of a kind */
+static void fill_run(int kind, const uint16_t *list, int t0, int t1) {
   const Target *t = s_cur;
   int i, k;
   if (!t || t->pw < SCREEN_W)
@@ -3250,12 +3340,63 @@ static void fill_run(int kind, int t0, int t1) {
   for (i = t0; i < t1; i++) {
     float x[3], y[3];
     for (k = 0; k < 3; k++) {
-      const GrVertex *v = &s_vorig[i * 3 + k];
+      const GrVertex *v = &s_vorig[(list ? list[i] : i) * 3 + k];
       x[k] = ((float)(v->x + s_org_x - t->x) * t->sx) * 0.5f;
       y[k] = ((float)(v->y + s_org_y - t->y) * t->sy) * 0.5f;
     }
     fill_tri(kind, x, y);
   }
+}
+
+/* The level's terrain from the buffers (#357), by the shader's C stage: x, y
+ * as terrain_gl_draw's. A triangle that reaches behind the eye isn't counted. */
+static void fill_terrain(const TerrainPacket *p, float cx, float cy, float hw, float hh) {
+  static uint16_t *idx;
+  static uint32_t cap;
+  const TerrainLevelMesh *const l = p->mesh;
+  TerrainRange cls[2][TERRAIN_DRAWS];
+  uint32_t top[2][TERRAIN_DRAWS], i;
+  TerrainView view[2];
+  int d, j;
+  if (cap < TERRAIN_INDICES(l)) {
+    free(idx);
+    idx = malloc(TERRAIN_INDICES(l) * sizeof *idx);
+    cap = idx ? TERRAIN_INDICES(l) : 0;
+  }
+  if (!idx || !(p->nhp + p->nlp) || !terrain_indices(p, idx, cap, cls, top))
+    return;
+  terrain_views(p, cx, cy, hw, hh, &view[0], &view[1]);
+  s_fill_on = 1;
+  for (d = 0; d < 2 * TERRAIN_DRAWS; d++) {
+    const int moved = d / TERRAIN_DRAWS, k = d % TERRAIN_DRAWS;
+    const TerrainRange r = cls[moved][k];
+    const int kind = k >= TERRAIN_HP_FLAT && k != TERRAIN_HP_NEAR ? FK_UNTEX : FK_PLAIN;
+    const int sides = k == TERRAIN_HP_TEX_2S || k == TERRAIN_HP_FLAT_2S || k == TERRAIN_LP_2S;
+    s_fill.runs[kind] += r.count != 0;
+    for (i = 0; i < r.count; i += 3) {
+      float x[3], y[3], a;
+      TerrainVsOut o;
+      for (j = 0; j < 3; j++) {
+        const uint32_t n = idx[r.first + i + (uint32_t)j];
+        if (TERRAIN_CLASS_IS_LP(k))
+          terrain_vs_lp(&view[1], &terrain_lp(p, moved)[n], &o);
+        else
+          terrain_vs_hp(&view[0], &terrain_hp(p, moved)[n], &o);
+        if (o.keep != 1.0f || o.pos[3] < 1.0f)
+          break;
+        x[j] = (o.pos[0] / o.pos[3] + 1) * (FW * 0.5f);
+        y[j] = (o.pos[1] / o.pos[3] + 1) * (FH * 0.5f);
+      }
+      if (j < 3)
+        continue;
+      a = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+      if (!sides && (hh < 0 ? a < 0 : a > 0))
+        continue;
+      s_fill.tris[kind]++;
+      fill_tri(kind, x, y);
+    }
+  }
+  s_fill_last = -1;
 }
 
 static void fill_report(int vblank) {
@@ -3282,6 +3423,14 @@ static void fill_report(int vblank) {
 
 static float s_xf[4]; /* this split's u_xf */
 
+/* the kind of a run the program p draws (NULL: the one for all formats) */
+static int fill_kind(const Prog *p, float sel) {
+  return s_blend != BM_NONE && sel != 1 ? FK_BLEND
+         : p ? p == &s_prog[P_UNTEX] ? FK_UNTEX
+               : p == &s_vprog[V_AO][P_T16] || p == &s_vprog[V_AU][P_T16] ? FK_PLAIN : FK_DISCARD
+         : s_texmode == P_UNTEX ? FK_UNTEX : FK_DISCARD;
+}
+
 /* the program for triangle t of the vertex buffer (its kind, s_tkind, and
  * its draw's texture format, s_tfmt). The atlas programs read no format:
  * one is used for all three, so draws joined across formats (gpu_join)
@@ -3306,13 +3455,79 @@ static const Prog *prog_of(int t, float sel) {
          : plain ? &s_vprog[V_AO][fmt] : &s_vprog[f ? V_A0 : V_X0][fmt];
 }
 
+/* terrain_gpu=2, 3 (#355): the triangles deferred_issue draws now, by their
+ * place in the vertex buffer, in order */
+static uint16_t s_dtri[MAX_VERTEX_BUFFER_SIZE / 3 + 1];
+static int s_ndtri; /* 0: draw() draws its range */
+
+/* s_dtri[from..to) as ranges of vertices: vitaGL sets the state up once for
+ * them all. Not glDrawElements: in Vita3K its triangles came out missing or
+ * between the wrong points, with the depth test off and in one pass too (the
+ * cause isn't known, nor whether the SGX does it; docs/terrain-gpu.md 5a). */
+static void draw_ranges(int from, int to) {
+  enum { RANGES = 512 };
+  static GLint first[RANGES];
+  static GLsizei count[RANGES];
+  int i, e, n = 0;
+  for (i = from; i < to; i = e) {
+    for (e = i + 1; e < to && s_dtri[e] == s_dtri[e - 1] + 1; e++)
+      ;
+    first[n] = s_dtri[i] * 3;
+    count[n++] = (e - i) * 3;
+    if (n == RANGES || e == to) {
+      glMultiDrawArrays(GL_TRIANGLES, first, count, n);
+      vita_pc(VPC_GL_DRAWS, (unsigned)n);
+      s_st.gl_draws += (unsigned)n;
+      s_dst3.ranges += (unsigned)n;
+      n = 0;
+    }
+  }
+  vita_pc(VPC_GL_TRIS, (unsigned)(to - from));
+}
+
+/* draw() for the triangles in s_dtri: runs with the same program */
+static void draw_list(float scale, float alpha, float sel) {
+  const Prog *p = &s_prog[s_texmode];
+  int i, e;
+  if (!(s_filter || s_cache) || s_texmode == P_UNTEX) {
+    if (g_vita_opts.gpu_fill)
+      fill_run(fill_kind(NULL, sel), s_dtri, 0, s_ndtri);
+    gs_uniform3f(p->semi, scale, alpha, sel);
+    draw_ranges(0, s_ndtri);
+    return;
+  }
+  for (i = 0; i < s_ndtri; i = e) {
+    const int t = s_dtri[i], f = s_tkind[t];
+    const int hw = f == 2 && s_filter == 1 && s_blend == BM_NONE;
+    p = prog_of(t, sel);
+    for (e = i + 1; e < s_ndtri && prog_of(s_dtri[e], sel) == p; e++)
+      ;
+    if (f && s_alin[s_acur] != hw) {
+      gs_active(1);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, hw ? GL_LINEAR : GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, hw ? GL_LINEAR : GL_NEAREST);
+      gs_active(0);
+      s_alin[s_acur] = hw;
+    }
+    if (g_vita_opts.gpu_fill)
+      fill_run(fill_kind(p, sel), s_dtri, i, e);
+    gs_use_program(p->prog);
+    gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
+    gs_uniform3f(p->semi, scale, alpha, sel);
+    draw_ranges(i, e);
+  }
+}
+
 static void draw(int start, int n, float scale, float alpha, float sel) {
   const Prog *p = &s_prog[s_texmode];
   int t, end;
+  if (s_ndtri) {
+    draw_list(scale, alpha, sel);
+    return;
+  }
   if (!(s_filter || s_cache) || s_texmode == P_UNTEX) {
     if (g_vita_opts.gpu_fill)
-      fill_run(s_blend != BM_NONE && sel != 1 ? FK_BLEND
-               : s_texmode == P_UNTEX ? FK_UNTEX : FK_DISCARD, start / 3, (start + n) / 3);
+      fill_run(fill_kind(NULL, sel), NULL, start / 3, (start + n) / 3);
     gs_uniform3f(p->semi, scale, alpha, sel);
     glDrawArrays(GL_TRIANGLES, start, n);
     s_st.gl_draws++;
@@ -3338,11 +3553,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
       s_alin[s_acur] = hw;
     }
     if (g_vita_opts.gpu_fill)
-      fill_run(s_blend != BM_NONE && sel != 1 ? FK_BLEND
-               : p == &s_prog[P_UNTEX] ? FK_UNTEX
-               : p == &s_vprog[V_AO][P_T16] || p == &s_vprog[V_AU][P_T16] ? FK_PLAIN
-                                                                             : FK_DISCARD,
-               t, e);
+      fill_run(fill_kind(p, sel), NULL, t, e);
     gs_use_program(p->prog);
     gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
     gs_uniform3f(p->semi, scale, alpha, sel);
@@ -3372,8 +3583,29 @@ typedef struct {
   BlendMode blend;
   int texmode;        /* a textured draw's, or P_UNTEX: all untextured */
   int start, n;       /* vertices */
+  const TerrainPacket *terrain; /* terrain_gpu=1's (P_TERRAIN): a batch of its own */
 } Batch;
 static Batch s_batch;
+
+/* terrain_gpu=1 (#357): the level's terrain the GPU draws, in the first pass */
+static void terrain_issue(const Batch *b) {
+  const float hw = 1.0f / b->xf[2], hh = 1.0f / b->xf[3]; /* its picture's centre and half size */
+  const TerrainStats *const st = terrain_stats_of(b->terrain);
+  const uint32_t draws = st->draws, indices = st->indices;
+  bind_fbo(b->t->fbo);
+  glViewport(0, 0, b->t->dpw, b->t->dph);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(b->x0, b->y0, b->x1 - b->x0, b->y1 - b->y0);
+  terrain_gl_draw(b->terrain, hw - b->xf[0], hh - b->xf[1], hw, -hh, s_vram);
+  if (g_vita_opts.gpu_fill && b->t->pw >= SCREEN_W)
+    fill_terrain(b->terrain, hw - b->xf[0], hh - b->xf[1], hw, -hh);
+  gs_forget();
+  s_xattr = 1; /* arrays 3 to 5 may be on */
+  s_gsent = 1 + s_why;
+  s_st.gl_draws += st->draws - draws;
+  vita_pc(VPC_GL_DRAWS, st->draws - draws);
+  vita_pc(VPC_GL_TRIS, (st->indices - indices) / 3);
+}
 
 static void batch_issue(const Batch *b) {
   const Prog *p;
@@ -3381,6 +3613,10 @@ static void batch_issue(const Batch *b) {
   int texmode = s_texmode, ox = s_org_x, oy = s_org_y;
   BlendMode blend = s_blend;
   float xf[4];
+  if (b->terrain) {
+    terrain_issue(b);
+    return;
+  }
   memcpy(xf, s_xf, sizeof xf);
   s_cur = t, s_texmode = b->texmode, s_blend = b->blend, s_org_x = b->ox, s_org_y = b->oy;
   memcpy(s_xf, b->xf, sizeof s_xf);
@@ -3501,14 +3737,112 @@ static void batch_issue(const Batch *b) {
   memcpy(s_xf, xf, sizeof s_xf);
 }
 
+/* terrain_gpu=2, 3 (#355): the batches not sent yet, all on one target and
+ * from one vertex buffer; the last one is s_batch, which can still grow.
+ * What is sent together stands alone: a later part's keys are all nearer
+ * than an earlier's, so depths lost between two (a new scene) aren't
+ * missed. Not so with terrain_gpu=1, where the ground goes first: there the
+ * rest needs the depth it left. A part keeps it over a VRAM upload
+ * (deferred_issue), and gpu_thread.c lets no due present in between (#404). */
+enum { MAX_DEFERRED = 1024 };
+static Batch s_def[MAX_DEFERRED];
+static int s_ndef;
+
+/* a and b draw with the same state, so one's triangles can follow the
+ * other's (gpu_join's rule; neither need be next to the other) */
+static int batch_same(const Batch *a, const Batch *b) {
+  return !a->terrain && !b->terrain && a->t == b->t && a->x0 == b->x0 && a->y0 == b->y0 && a->x1 == b->x1 && a->y1 == b->y1 &&
+         a->ox == b->ox && a->oy == b->oy && a->blend == b->blend &&
+         (a->blend != BM_SUBTRACT || (a->texmode == P_UNTEX && b->texmode == P_UNTEX)) &&
+         (a->texmode == b->texmode || s_filter || s_cache);
+}
+
+/* one pass over the deferred batches: the opaque terrain (terrain 1), or
+ * everything else, each run of batches with one state in one go */
+static void deferred_pass(int terrain) {
+  int i, j, t;
+  for (i = 0; i < s_ndef; i = j) {
+    Batch b = s_def[i];
+    s_ndtri = 0;
+    for (j = i; j < s_ndef; j++) {
+      const Batch *const d = &s_def[j];
+      const int opaque = d->blend == BM_NONE;
+      if (terrain && !opaque)
+        continue; /* between two opaque runs: drawn in the other pass */
+      if (j > i && s_ndtri && !batch_same(&b, d))
+        break;
+      if (!s_ndtri)
+        b = *d;
+      for (t = d->start / 3; t < (d->start + d->n) / 3; t++)
+        if ((opaque && s_tterr[t]) == terrain)
+          s_dtri[s_ndtri++] = (uint16_t)t;
+      if (b.texmode == P_UNTEX)
+        b.texmode = d->texmode;
+    }
+    if (s_ndtri)
+      batch_issue(&b);
+    s_dst3.runs += s_ndtri > 0;
+  }
+  s_ndtri = 0;
+}
+
+static void deferred_issue(void) {
+  int i, t, terrain = 0;
+  if (s_gsent) { /* the GPU's ground of this list went out before (#404) */
+    bind_fbo(s_def[0].t->fbo);
+    if (s_gsent > 0)
+      s_cut[s_gsent - 1]++;
+    s_gsent = -1;
+    if (!s_dok && !s_lost)
+      s_nodepth++, s_lost = 1;
+    terrain = s_dok; /* still there, as after a VRAM upload: the rest keeps its test */
+  }
+  if (s_nterr)
+    for (i = 0; i < s_ndef && !terrain; i++)
+      if (s_def[i].blend == BM_NONE)
+        for (t = s_def[i].start / 3; t < (s_def[i].start + s_def[i].n) / 3 && !terrain; t++)
+          terrain = s_tterr[t];
+  if (!terrain) { /* no depth needed: as with 0 */
+    for (i = 0; i < s_ndef; i++)
+      batch_issue(&s_def[i]);
+    s_ndef = 0;
+    return;
+  }
+  s_dst3.parts++;
+  bind_fbo(s_def[0].t->fbo);
+  if (!s_dok) {
+    glDisable(GL_SCISSOR_TEST);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    s_dst3.clears++;
+  }
+  s_dok = 1;
+  s_dclean = 0;
+  glEnable(GL_DEPTH_TEST);
+  deferred_pass(1);
+  glDepthMask(GL_FALSE);
+  deferred_pass(0);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_DEPTH_TEST);
+  s_ndef = 0;
+}
+
+
 static void batch_flush(void) {
   Batch b = s_batch;
   uint64_t t0;
-  if (!b.n)
+  if (!b.n && !s_ndef)
     return;
   s_batch.n = 0;
   t0 = g_vita_opts.gpu_parts || g_vita_opts.gpu_fused == 2 ? now_us() : 0;
-  batch_issue(&b);
+  if (g_terrain_gpu) {
+    if (b.n)
+      s_def[s_ndef++] = b;
+    deferred_issue();
+  } else {
+    batch_issue(&b);
+  }
+  if (!s_gsent || !s_dok) /* else the next draws still test against this one's ground */
+    s_part++;
   if (!t0)
     return;
   t0 = now_us() - t0;
@@ -3519,7 +3853,38 @@ static void batch_flush(void) {
 
 void gl_flush_draws(void) { batch_flush(); }
 
+/* The packet's textures lie in VRAM: what a target drew over one comes back
+ * first (none does in play). Its mesh is taken up between two pictures, its
+ * moved sectors before the log keeps the packet */
+static void terrain_ready(TerrainPacket *p) {
+  int i, did;
+  for (i = 0; i < s_ntargets; i++) {
+    const Target *const t = &s_targets[i];
+    uint32_t k;
+    if (!t->cpu_stale)
+      continue;
+    for (k = 0; k < p->mesh->tiles && !(p->mesh->used[k] && terrain_tile_in(p->tex[k], t->x, t->y, t->w, t->h)); k++)
+      ;
+    if (k < p->mesh->tiles) {
+      sync_rect(t->x, t->y, t->w, t->h);
+      terrain_gl_vram(t->x, t->y, t->w, t->h);
+    }
+  }
+  if (p->serial != terrain_gl_serial() || g_terrain_check)
+    batch_flush();
+  did = terrain_gl_take(p, s_swaps);
+  if (did & TERRAIN_GL_TARGET) {
+    s_bound_fbo = ~0u;
+    s_dok = s_dclean = 0;
+  }
+  if (did) {
+    gs_forget();
+    s_xattr = 1;
+  }
+}
+
 static void draw_triangles(int start_vertex, int triangles) {
+  TerrainPacket *terrain = NULL;
   Target *t = s_cur;
   int n = triangles * 3, x0, y0, x1, y1;
   uint64_t t0;
@@ -3543,10 +3908,18 @@ static void draw_triangles(int start_vertex, int triangles) {
   /* what follows sends the batch first wherever it reaches the GPU */
   t0 = parts_us();
   sample_begin();
-  if (s_texmode != P_UNTEX && any_stale())
+  if (s_texmode == P_TERRAIN) {
+    terrain = terrain_packet(PSX_TERRAIN_ID(&s_vorig[start_vertex]));
+    if (!terrain) {
+      __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
+      return;
+    }
+    terrain_ready(terrain);
+  } else if (s_texmode != P_UNTEX && any_stale()) {
     sync_pages(start_vertex, n);
+  }
   flush_pending();
-  if (s_texmode != P_UNTEX)
+  if (s_texmode != P_UNTEX && !terrain)
     upload_vram();
   if (s_npsrc)
     pres_touch(t, 0);
@@ -3581,13 +3954,13 @@ static void draw_triangles(int start_vertex, int triangles) {
      * what is drawn against what LoadImage put there, and leave the
      * target's first rows and columns uncovered, once targets have more
      * pixels than VRAM.) */
-    xf[0] = (float)(s_org_x - t->x) + 0.5f / t->sx;
-    xf[1] = (float)(s_org_y - t->y) + 0.5f / t->sy;
+    xf[0] = (float)((terrain ? s_head.drawenv.ofs[0] : s_org_x) - t->x) + 0.5f / t->sx;
+    xf[1] = (float)((terrain ? s_head.drawenv.ofs[1] : s_org_y) - t->y) + 0.5f / t->sy;
     xf[2] = 2.0f / t->w;
     xf[3] = 2.0f / t->h;
     for (i = start_vertex / 3; i < (start_vertex + n) / 3; i++)
       s_tfmt[i] = (uint8_t)s_texmode;
-    join = g_vita_opts.gpu_join && s_batch.n && s_batch.t == t &&
+    join = g_vita_opts.gpu_join && !terrain && !s_batch.terrain && s_batch.n && s_batch.t == t &&
            s_batch.start + s_batch.n == start_vertex && s_batch.x0 == x0 && s_batch.y0 == y0 &&
            s_batch.x1 == x1 && s_batch.y1 == y1 && s_batch.ox == s_org_x &&
            s_batch.oy == s_org_y && s_batch.blend == s_blend &&
@@ -3600,19 +3973,36 @@ static void draw_triangles(int start_vertex, int triangles) {
       if (s_batch.texmode == P_UNTEX)
         s_batch.texmode = s_texmode;
     } else {
-      batch_flush();
+      if (g_terrain_gpu && s_batch.n && s_batch.t == t && s_ndef < MAX_DEFERRED - 1) {
+        s_def[s_ndef++] = s_batch; /* kept for its two passes (#355) */
+        s_batch.n = 0;
+      } else {
+        s_why = s_ndef >= MAX_DEFERRED - 1 ? CUT_FULL : CUT_OTHER;
+        batch_flush();
+        s_why = CUT_OTHER;
+      }
       s_batch.t = t, s_batch.x0 = x0, s_batch.y0 = y0, s_batch.x1 = x1, s_batch.y1 = y1;
       s_batch.ox = s_org_x, s_batch.oy = s_org_y, s_batch.blend = s_blend;
       s_batch.texmode = s_texmode, s_batch.start = start_vertex, s_batch.n = n;
+      s_batch.terrain = terrain;
       memcpy(s_batch.xf, xf, sizeof xf);
     }
-    if (!g_vita_opts.gpu_join)
+    if (!g_vita_opts.gpu_join && !g_terrain_gpu)
       batch_flush();
   }
   t0 = parts_us();
-  {
+  if (terrain) {
+    LogEntry *e = log_add(t, LOG_TERRAIN, sizeof *terrain);
+    if (e) {
+      e->head = s_head;
+      e->enable = s_head_enable;
+      e->part = s_part;
+      memcpy(t->log.data + e->off, terrain, sizeof *terrain);
+    }
+  } else {
     LogEntry *e = log_add(t, LOG_DRAW, (size_t)n * sizeof(GrVertex));
     if (e) {
+      e->part = s_part;
       e->head = s_head;
       e->enable = s_head_enable;
       e->tex = s_texid;
@@ -3652,6 +4042,8 @@ static int s_move_dx, s_move_dy;
 /* rect (x, y, w, h) of VRAM changed in s_vram: targets over it get it too */
 static void wrote_rect(int x, int y, int w, int h) {
   int i;
+  if (g_terrain_gpu == 1)
+    terrain_gl_vram(x, y, w, h);
   s_vram_dirty = s_aflush = 1;
   s_gen++;
   for (i = 0; i < s_ntargets; i++) {
@@ -3766,7 +4158,12 @@ static void clear_targets(int x, int y, int w, int h) {
     glClearColor(s_clear_rgb[0], s_clear_rgb[1], s_clear_rgb[2], 1.0f);
     glEnable(GL_SCISSOR_TEST);
     glScissor(sx0, sy0, sx1 - sx0, sy1 - sy0);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (g_terrain_gpu && whole) { /* the depth with it (#355) */
+      glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+      s_dok = s_dclean = 1;
+    } else {
+      glClear(GL_COLOR_BUFFER_BIT);
+    }
     clr_part(&s_st.clr_gl_us, &t0);
   }
 }
@@ -3827,6 +4224,8 @@ static void clear_vram(int x, int y, int w, int h, unsigned char r, unsigned cha
   }
   clr_part(&s_st.clr_soft_us, &t0);
   pieces(x, y, w, h, clear_dirty);
+  if (g_terrain_gpu == 1)
+    pieces(x, y, w, h, terrain_gl_vram);
   s_gen++;
   flush_pending();
   clr_part(&s_st.clr_pend_us, &t0);
@@ -3951,6 +4350,15 @@ static unsigned vdm_ring_kb(void) {
   return kb & ~3u; /* whole 4 KB pages */
 }
 
+/* terrain_gpu=1 draws beside the CPU's faces only when those have exact
+ * places too, and its texels are never filtered (#357) */
+static void terrain_exact(void) {
+  const int on = s_subpixel && !s_filter;
+  if (g_terrain_gpu == 1 && s_swaps && on != g_terrain_exact) /* (the menu's row, #404) */
+    vita_log("gpu: terrain_gpu=1: %s", on ? "on" : "off, it needs subpixel=1 and tex_filter=0");
+  g_terrain_exact = on;
+}
+
 int gl_gpu_init(void) {
   SceKernelFreeMemorySizeInfo mem = {.size = sizeof mem};
   int present_only = 0;
@@ -3988,6 +4396,7 @@ int gl_gpu_init(void) {
   s_vc = s_persp || s_subpixel;
   s_xmode = s_filter || s_vc || s_cache;
   s_lean = lean_for(s_xmode, s_vc);
+  terrain_exact();
   s_vprog = s_lean ? s_vprog_l : s_vprog_x;
   t0 = now_us();
   sc_init();
@@ -4003,6 +4412,7 @@ int gl_gpu_init(void) {
   if ((s_xmode || g_vita_opts.bench) && present_only) {
     vita_log("gpu: the shaders for tex_filter/persp/subpixel don't compile: drawing without them");
     s_xmode = s_filter = s_persp = s_subpixel = s_cache = s_vc = s_lean = 0;
+    terrain_exact();
     s_vprog = s_vprog_x;
     g_vita_opts.bench = 0;
     if (build_programs(&present_only) != 0)
@@ -4015,12 +4425,24 @@ int gl_gpu_init(void) {
     vita_log("gpu: tex_filter=%d persp=%d subpixel=%d tex_cache=%d (D39, D41)%s", s_filter, s_persp,
              s_subpixel, s_cache, s_lean ? "; 28-byte vertex (gpu_lean=1, D70)" : "");
   }
+  if (g_terrain_gpu == 1) {
+    if (present_only || !terrain_gl_init()) {
+      vita_log("gpu: terrain_gpu=1: its programs don't build: off (#357)");
+      psx_terrain_gpu(0);
+    } else if (!g_terrain_exact) {
+      vita_log("gpu: terrain_gpu=1 draws the terrain only with subpixel=1 and tex_filter=0 (#357)");
+    }
+  }
   s_vram_tex = new_tex(VW / 2, VH, NULL);
   s_rgb_tex = new_tex(4, 4, NULL);
   glGenBuffers(1, &s_vbo);
   glGenBuffers(1, &s_vbo_side);
   direct_mode();
   glDisable(GL_DEPTH_TEST);
+  if (g_terrain_gpu) { /* #355; the test only on inside deferred_issue */
+    glDepthFunc(GL_LEQUAL);
+    glClearDepthf(1.0f);
+  }
   glDisable(GL_CULL_FACE);
   glDisable(GL_STENCIL_TEST);
   enc_begin();
@@ -4029,6 +4451,7 @@ int gl_gpu_init(void) {
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
   vglSwapBuffers(GL_FALSE);
+  s_swaps++;
   gs_forget(); /* D171 */
   enc_present();
   if (present_only) {
@@ -4336,6 +4759,8 @@ void gl_vram_loaded(void) {
   batch_flush();
   s_vram_dirty = 1;
   s_aflush = 1;
+  if (g_terrain_gpu == 1)
+    terrain_gl_vram(0, 0, VW, VH);
 }
 
 static void draw_overlay(void) {
@@ -4503,7 +4928,9 @@ static void present_display(void) {
  * (widescreen, 60 fps; wide: drawn 16:9), or with slot -1 the display rect.
  * hd_shot: also a 960x544 PNG for that vblank (shot_hd=1). */
 void gl_present(int slot, int wide, int hd_shot) {
+  s_why = CUT_SHOWN + g_gl_show_why;
   batch_flush();
+  s_why = CUT_OTHER;
   enc_begin();
   gprof_enter(PROF_PRESENT);
   dynres_picture(s_ovl != NULL); /* the scale the next frames' targets take (D75) */
@@ -4562,6 +4989,7 @@ int gl_set_options(int res, int filter, int persp, int subpixel, int cache) {
   s_vc = persp || subpixel;
   s_xmode = xmode;
   s_lean = lean;
+  terrain_exact();
   gs_reset(); /* new programs, maybe compiled just now (D171) */
   memcpy(s_prog, s_vprog[v], sizeof s_vprog[0]);
   psx_vcache_enable(s_vc ? 2 : filter ? 1 : 0);
@@ -4608,6 +5036,36 @@ void gl_report(int vblank) {
              vblank, g_nd_direct, s_dst.bufs, s_dst.tris, s_dst.conv, s_dst.other, s_dst.cbufs,
              (unsigned long long)s_dst.cverts, (unsigned long long)s_dst.cbad, s_dst.ctkind);
   memset(&s_dst, 0, sizeof s_dst);
+  if (g_terrain_gpu) {
+    PsxTerrainStats k;
+    psx_terrain_stats_take(&k);
+    vita_log("gpu %d: terrain_gpu=%d: %u lists keyed, %u not; triangles: %u opaque terrain, %u "
+             "semi-transparent terrain, %u others; %u packets put in before the terrain, %u on "
+             "the tie rule's other side; %u parts in two passes, %u runs, %u depth clears of "
+             "their own, %u ranges (#355); lists cut after the GPU's ground: %u by a late frame shown, "
+             "%u by one shown while idle, %u by another present, %u by a VRAM upload, %u by a full "
+             "list of batches, %u by anything else; %u went on without the ground's depth; %u vblanks "
+             "kept back until such a list's end (#404)",
+             vblank, g_terrain_gpu, k.lists, k.plain, k.terrain, k.semi, k.other, k.before, k.ties,
+             s_dst3.parts, s_dst3.runs, s_dst3.clears, s_dst3.ranges, s_cut[CUT_LATE], s_cut[CUT_IDLE],
+             s_cut[CUT_SHOWN], s_cut[CUT_UPLOAD], s_cut[CUT_FULL], s_cut[CUT_OTHER],
+             s_nodepth, g_gl_kept);
+    s_nodepth = g_gl_kept = 0;
+    memset(&s_dst3, 0, sizeof s_dst3);
+    memset(s_cut, 0, sizeof s_cut);
+  }
+  if (g_terrain_gpu == 1) {
+    char line[1024];
+    int pres;
+    for (pres = 0; pres < 2; pres++) {
+      terrain_stats_line(pres, line, sizeof line);
+      if (*line)
+        vita_log("gpu %d: %s (#357)", vblank, line);
+      psx_vc_notes_line(pres, line, sizeof line);
+      if (*line)
+        vita_log("gpu %d: %s (#357)", vblank, line);
+    }
+  }
   vita_log("gpu %d: %u draws, %u triangles, %u presents, %u VRAM uploads (%u.%02u ms), "
            "%u copies into targets (%u moves between them), %u readbacks (%u replayed; "
            "%u.%02u ms), %d targets at %dx%d; %u untextured subtract draws joined (D92)",

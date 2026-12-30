@@ -24,6 +24,7 @@
  * frame starts. */
 #include "vita.h"
 #include "../../game/present.h"
+#include "../common/psx_vcache.h"
 
 #include <psp2/kernel/cpu.h>
 #include <psp2/kernel/processmgr.h>
@@ -134,8 +135,11 @@ void vita_pres_init(void) {
                                    "(pres_demo_inline=0, D211)");
 }
 
+static void vchelp_report(int vblank); /* #272, below */
+
 /* "pres" line: the presenter's frames, its thread's time, the game
- * thread's waits for it, and the render thread's side */
+ * thread's waits for it, and the render thread's side (and #272's vchelp
+ * line, with vc_helper set) */
 void vita_pres_report(int vblank) {
   static unsigned long long t0;
   static int v0;
@@ -144,6 +148,7 @@ void vita_pres_report(int vblank) {
   unsigned long long t = now_us();
   PresentPresStats s;
   uint32_t rt[6] = {0, 0, 0, 0, 0, 0}, busy = s_busy_us, jobs = s_jobs;
+  vchelp_report(vblank);
   port_present_pres_stats(&s);
   if (g_present_pres)
     vita_gpu_pres_report(rt);
@@ -167,4 +172,84 @@ void vita_pres_report(int vblank) {
   v0 = vblank;
   busy0 = busy;
   jobs0 = jobs;
+}
+
+/* The vertex cache's helper (#272, D270; docs/vcache-core2.md): with
+ * vc_helper=1 (main.c) a thread on core 2 works out the logic draw's kept
+ * projections while the game thread records (vcache.c
+ * psx_vcache_helper_loop). Behind the render thread (0x80) and a presenter
+ * there (0x9A, pres_core=2), so it takes only their idle time. It sleeps on
+ * a semaphore with a timeout and is woken by the game thread with the
+ * render thread's sleeping-flag exchange (gpu_thread.c s_rt_sleeping; the
+ * flag is vcache.c's). Its run array is vcache.c's, so the stack is small. */
+#define VH_PRIORITY 0xA8
+#define VH_STACK (64 << 10)
+
+static SceUID s_vh_sema = -1, s_vh_th = -1;
+
+static void vh_sleep(unsigned us) {
+  SceUInt t = us;
+  sceKernelWaitSema(s_vh_sema, 1, &t);
+}
+static void vh_wake(void) { sceKernelSignalSema(s_vh_sema, 1); }
+
+static int vh_main(SceSize args, void *argp) {
+  static const PsxVcacheHelperOps ops = {vh_sleep, vh_wake};
+  (void)args;
+  (void)argp;
+  psx_vcache_helper_loop(&ops);
+  return 0;
+}
+
+/* main.c, after vita_pres_init: 0 when the helper runs (vc_helper=1) */
+int vita_vchelp_init(void) {
+  SceUID th;
+  s_vh_sema = sceKernelCreateSema("spyro_vchelp_go", 0, 0, 1, NULL);
+  th = s_vh_sema < 0 ? -1
+                     : sceKernelCreateThread("spyro_vchelp", vh_main, VH_PRIORITY, VH_STACK, 0,
+                                             SCE_KERNEL_CPU_MASK_USER_2, NULL);
+  if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
+    vita_log("vchelp: no thread (%08x): vc_helper=0 (#272)", (unsigned)th);
+    return -1;
+  }
+  s_vh_th = th;
+  vita_log("vchelp: the vertex cache's kept projections worked out on core 2, priority 0x%x, "
+           "below the render thread (vc_helper=1, #272, D270)",
+           VH_PRIORITY);
+  return 0;
+}
+
+/* "vchelp" line (with vc_helper set): per vblank the projections the
+ * helper worked out and its busy time, the game thread's keeps and its
+ * projections worked out at once with the helper behind; owners' takes
+ * before the helper, while it worked on its copy (dropped) and of its
+ * staged copies (adopted): an owner never waits for it (#272 attempt 2);
+ * the handshake's waits and the longest, and far_full (vcache.c's `vcache
+ * far:` line has it too) */
+static void vchelp_report(int vblank) {
+  static unsigned long long t0;
+  static int v0;
+  static PsxVcacheHelperStats l;
+  const unsigned long long t = now_us();
+  PsxVcacheHelperStats s;
+  if (!psx_vcache_helper_mode())
+    return;
+  psx_vcache_helper_stats(&s);
+  if (t0 && vblank > v0) {
+    const unsigned n = (unsigned)(vblank - v0), wall = (unsigned)(t - t0),
+                   b = s.busy_us - l.busy_us;
+    vita_log("vchelp %d: vc_helper=%d; the helper worked out %u projections per vblank (%u "
+             "entries), busy %u.%02u ms per vblank (%u%%); the game thread kept %u, worked out "
+             "%u at once with the helper behind; owners took %u entries before it, %u while it "
+             "worked on them (its copies dropped) and adopted %u of its copies, never waiting; "
+             "%u table handovers waited (worst %u us since the start); far_full %u",
+             vblank, psx_vcache_helper_mode(), (s.worked - l.worked) / n, s.ents - l.ents,
+             b / n / 1000, b / n % 1000 / 10, wall ? (unsigned)(b * 100ull / wall) : 0,
+             (s.kept - l.kept) / n, (s.behind - l.behind) / n, s.steal - l.steal,
+             s.drop - l.drop, s.adopt - l.adopt, s.hs_wait - l.hs_wait, s.hs_max_us,
+             s.far_full - l.far_full);
+  }
+  t0 = t;
+  v0 = vblank;
+  l = s;
 }

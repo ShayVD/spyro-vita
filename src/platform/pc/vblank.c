@@ -26,6 +26,7 @@
 #include "psx_gpu.h"
 
 HostOpts g_host_opts; /* linux32's gpu_soft.c, png.c */
+HostSchedule g_host_schedule; /* linux32's savestate_host.c (#342); no --schedule here: all zero */
 
 int host_vblank_count(void) { return psx_clock_count(); }
 void host_set_vblank(int vblank) { psx_clock_set(vblank); }

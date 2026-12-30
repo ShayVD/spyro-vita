@@ -37,6 +37,14 @@
 #include "render_hand.h"
 #include "psx_vcache.h" /* PSX_VC_DERIVE (#189) */
 
+/* #329, #348: with handover=3 the draws' corners go to the walk with their
+ * records (psx_vcache.h) */
+#if RENDER_PRES
+#define psx_vc_hand_begin pres_vc_hand_begin
+#define psx_vc_hand_end pres_vc_hand_end
+#define g_vc_handover g_pres_vc_handover
+#endif
+
 extern char g_Spyro[];      /* Spyro's moby */
 extern char g_Camera[];     /* the view matrix (+0x00), the camera position (+0x28) */
 extern char g_Models[];     /* the models, by class */
@@ -70,6 +78,22 @@ extern char g_WorldOT[];
       nd_ot_append((slot), (prim));                                            \
   } while (0)
 
+/* A draw begins, if its corners are handed over (else NULL): nverts entries
+ * from *first on, and the pool words its records may need, names included */
+static inline VcHand *HandBegin(u32 nverts, size_t words, u32 *first) {
+  VcHand *s;
+  if (__builtin_expect(g_vc_handover < 3, 1) || !g_nd.on || !g_nd.base || !g_psyxRtpDeriveHook)
+    return NULL;
+  s = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp, nverts, 0, words, first);
+  if (s)
+    g_nd.wp += VC_HAND_HEAD;
+  return s;
+}
+
+static inline void HandPoint(VcHand *s, u32 at, const NgteRtp *t, u32 key) {
+  psx_vc_hand_point(s, at, t->m1, t->m2, t->m3, t->sz3, t->flag, key, key != t->sxy);
+}
+
 /* ===================================================================== */
 /* func_80059A48: Spyro's shadow                                          */
 /* ===================================================================== */
@@ -84,10 +108,13 @@ static u32 SpyroShadow(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
    * file before the last four points */
   u32 irw[3], ir0w = 0, rgbw[3] = {0, 0, 0}, blend = 0;
   NgteProj P;
+  VcHand *hand; /* its entries: the centre, then the 16 points */
+  u32 first = 0;
   (void)a0_, (void)a1_, (void)a2_, (void)a3_;
   if ((s32)AT32(sh + 0x24) > 0)
     return 0;
   nd_begin();
+  hand = HandBegin(17, 16 * (2 + ND_BODY(ND_K_E1) + VC_HAND_NAMES + 2 + ND_BODY(ND_K_G3)), &first);
   /* the shadow's position from the camera, through the view matrix */
   dx = (s32)(AT32(sh + 0x10) - AT32(cam + 0x28));
   dy = (s32)(AT32(cam + 0x2C) - AT32(sh + 0x14));
@@ -112,12 +139,17 @@ static u32 SpyroShadow(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
     const u32 cosv = AT16(ADDR_ND(D_8006CC78) + h);
     const u32 sinv = AT16(ADDR_ND(D_8006CBF8) + h);
     const NgteProj P0 = ngte_proj_get();
-    const NgteRtp c = ngte_rtps_w(&P0, ((u32)dy & 0xFFFFu) + ((u32)dz << 16), (u32)dx);
+    const u32 cxy = ((u32)dy & 0xFFFFu) + ((u32)dz << 16);
+    const NgteRtp c = hand ? ngte_rtps(&P0, ngte_vx(cxy), ngte_vy(cxy), ngte_vz((u32)dx)) : ngte_rtps_w(&P0, cxy, (u32)dx);
     const NgteMat m = ngte_rot_of(&P0);
     const NgteVec u = ngte_mvmva(&m, 0, 0, 0, (s16)cosv, 0, (s16)sinv);
     const NgteVec v = ngte_mvmva(&m, 0, 0, 0, (s16)(0u - sinv), 0, (s16)cosv);
     sxy = c.sxy;
     sz = c.sz3;
+    if (hand) {
+      psx_vc_hand_proj(hand, P0.ofx, P0.ofy, P0.h);
+      HandPoint(hand, first, &c, c.sxy);
+    }
     CTC2((u32)c.mac3, 7);
     CTC2((u32)c.mac2, 6);
     CTC2((u32)c.mac1, 5);
@@ -247,7 +279,9 @@ static u32 SpyroShadow(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       hgt++;
       rad++;
       {
-        const NgteRtp q = ngte_rtps_w(&P, vxy, dz_);
+        const NgteRtp q = hand ? ngte_rtps(&P, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(dz_)) : ngte_rtps_w(&P, vxy, dz_);
+        if (hand)
+          HandPoint(hand, first + 1 + (o - scr) / 8, &q, q.sxy);
         AT32(o + 0x0) = q.sxy;
         AT32(o + 0x4) = q.sz3;
         (void)irw, (void)ir0w, (void)rgbw, (void)blend;
@@ -303,6 +337,11 @@ static u32 SpyroShadow(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       const u32 slot = ot + (depth << 3);
       if (g_nd.on) {
         nd_append(ND_K_E1, slot, prim);
+        if (hand) { /* the centre, point i and the next, the last's the first */
+          const u32 i = (p - scr) / 8 - 1;
+          psx_vc_hand_name(hand, g_nd.wp, first, first + 1 + i, first + 1 + (i + 1) % 16, first);
+          g_nd.wp += VC_HAND_NAMES;
+        }
         nd_append(ND_K_G3, slot, prim + 0xC);
         prim += 0x28;
         continue;
@@ -321,6 +360,8 @@ static u32 SpyroShadow(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
     prim += 0x28;
   }
   AT32(ADDR_ND(D_800757B0)) = prim;
+  if (hand)
+    psx_vc_hand_end(hand, g_nd.wp, 17);
   nd_end();
   return 0;
 }
@@ -355,6 +396,8 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   int anchored = 0;
   u32 nxy[4], nz[4], nnear = 0; /* the mobys after the anchor that were too far */
   u32 irw[3] = {0, 0, 0}, irw_set = 0;
+  VcHand *hand = NULL; /* each shadow's entries: the centre, then the four corners */
+  u32 made = 0;
   (void)a0_, (void)a1_, (void)a2_, (void)a3_;
   nd_begin();
   /* scratch: the camera position / 4 (+0x00), the view matrix (+0x0C), the
@@ -378,9 +421,18 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
   }
   AT32(scr + 0x28) = AT32(ADDR_ND(D_800757B0));
   AT32(scr + 0x2C) = AT32(ADDR_ND(g_WorldOT));
+  if (ent != last) {
+    u32 none;
+    hand = HandBegin(0, 0, &none);
+    if (hand)
+      psx_vc_hand_proj(hand, P.ofx, P.ofy, P.h);
+  }
   for (;;) {
     u32 moby, r0, r1, r2, r3, r4, cx, cy, cz, floor, ts, tc, size;
     u32 n_csxy, n_csz;
+    u32 first = 0;
+    int named = 0; /* it has its entries (else, handed over, it is recorded in the table) */
+    NgteRtp e[4];  /* ... its corners' projections */
     const u32 at = ent;
     ent += 8;
     if (at == last)
@@ -417,7 +469,18 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       ts = (floor >> 22) & 0x3Fu;
       ngte_proj_rot(&P, r0, r1, r2, r3, r4);
       ngte_proj_tr(&P, 0, 0, 0);
-      c = ngte_rtps_w(&P, vxy, vz);
+      if (hand) {
+        named = psx_vc_hand_model(hand, g_nd.wp, 5, 0, 4 * (VC_HAND_NAMES + 2 + ND_BODY(ND_K_FT3)), &first);
+        if (!named)
+          psx_vc_hand_full(hand);
+      }
+      if (named) {
+        c = ngte_rtps(&P, ngte_vx(vxy), ngte_vy(vxy), ngte_vz(vz));
+        HandPoint(hand, first, &c, c.sxy);
+        made++;
+      } else {
+        c = ngte_rtps_w(&P, vxy, vz);
+      }
       size = AT32(at + 0x4);
       tc <<= 3;
       ts <<= 3;
@@ -430,19 +493,23 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
         nxy[nnear & 3] = vxy;
         nz[nnear & 3] = vz;
         nnear++;
+        if (named)
+          psx_vc_hand_unmodel(hand, first);
         continue;
       }
       anchor.vxy = vxy;
       anchor.vz = vz;
       n_csxy = c.sxy;
       n_csz = c.sz3;
-      /* #216: the fan's centre is this projection, whatever else shares its
-       * pixel: its own point, under the centre (its triangles' first vertex) */
-      PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, c.sxy, c.sxy, c.sxy, 0, 0);
-      /* #226: and under an anchor of its own, which no corner shares (a
-       * corner on the centre's pixel, the shadow nearly edge-on, leaves
-       * (centre, centre) with two points) */
-      PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, c.sxy, c.sxy, VCD_CENTRE(c.sxy), 0, 0);
+      if (!named) {
+        /* #216: the fan's centre is this projection, whatever else shares its
+         * pixel: its own point, under the centre (its triangles' first vertex) */
+        PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, c.sxy, c.sxy, c.sxy, 0, 0);
+        /* #226: and under an anchor of its own, which no corner shares (a
+         * corner on the centre's pixel, the shadow nearly edge-on, leaves
+         * (centre, centre) with two points) */
+        PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, c.sxy, c.sxy, VCD_CENTRE(c.sxy), 0, 0);
+      }
     }
     /* the rotation tilted by the slope: about one axis, then the other */
     {
@@ -499,11 +566,20 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
       NgteRtp corner;
       const u32 depth_bias = S8(moby + 0x47) - 1u;
       dist = CFC2(7);
-      t = ngte_rtpt_w(&P, 0u, size, size, 0u, 0u, 0u - size);
-      /* #216: the three corners are these projections (2, 1 and 0 back) */
-      PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, t.sxy[0], t.sxy[0], csxy, 2, 0);
-      PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, t.sxy[1], t.sxy[1], csxy, 1, 0);
-      PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, t.sxy[2], t.sxy[2], csxy, 0, 0);
+      if (named) { /* the RTPT's three, each kept as it is (their sums) */
+        e[0] = ngte_rtps(&P, 0, 0, ngte_vz(size));
+        e[1] = ngte_rtps(&P, ngte_vx(size), ngte_vy(size), 0);
+        e[2] = ngte_rtps(&P, 0, 0, ngte_vz(0u - size));
+        t.sxy[0] = e[0].sxy, t.sxy[1] = e[1].sxy, t.sxy[2] = e[2].sxy;
+        t.sz[0] = e[0].sz3, t.sz[1] = e[1].sz3, t.sz[2] = e[2].sz3;
+        made += 3;
+      } else {
+        t = ngte_rtpt_w(&P, 0u, size, size, 0u, 0u, 0u - size);
+        /* #216: the three corners are these projections (2, 1 and 0 back) */
+        PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, t.sxy[0], t.sxy[0], csxy, 2, 0);
+        PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, t.sxy[1], t.sxy[1], csxy, 1, 0);
+        PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, t.sxy[2], t.sxy[2], csxy, 0, 0);
+      }
       /* this moby is the anchor now */
       memcpy(anchor.rot, gteRegs.CP2C.r, sizeof anchor.rot);
       memcpy(anchor.irw, irw, sizeof irw);
@@ -539,23 +615,30 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
         z2 = t.sz[2];
         AT32(scr2 + 0x44) = z0;
         AT32(scr2 + 0x48) = z1;
-        if (mac0 < 0)
-          continue; /* facing away */
+        if (mac0 < 0) { /* facing away */
+          if (named)
+            psx_vc_hand_unmodel(hand, first);
+          continue;
+        }
         AT32(scr2 + 0x4C) = z2;
         AT32(scr2 + 0x54) = z0;
-        corner = ngte_rtps_w(&P, negsz, 0u);
-        PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, corner.sxy, corner.sxy, csxy, 0, 0);
+        if (named) {
+          corner = e[3] = ngte_rtps(&P, ngte_vx(negsz), 0, 0);
+          made++;
+        } else {
+          corner = ngte_rtps_w(&P, negsz, 0u);
+          PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_SELF, corner.sxy, corner.sxy, csxy, 0, 0);
+        }
         anchor.facing = 1;
       }
-      /* the centre on screen */
-      if ((s32)csxy <= 0)
-        continue;
-      if ((s32)(csxy - 0xF00000u) >= 0)
-        continue;
       {
+        /* the centre on screen */
         const s32 cxs = (s32)(csxy << 16) >> 16;
-        if (cxs + 8 <= 0 || cxs - 0x208 >= 0)
+        if ((s32)csxy <= 0 || (s32)(csxy - 0xF00000u) >= 0 || cxs + 8 <= 0 || cxs - 0x208 >= 0) {
+          if (named)
+            psx_vc_hand_unmodel(hand, first);
           continue;
+        }
       }
       {
         /* the fourth corner: SXY2, SZ3 (+0x3C, +0x50), so the quad's four
@@ -587,14 +670,21 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
             c += 4;
             if ((s32)zc < 0) {
               AT32(c - 4) = xy + 0x10000u;
-              PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_OWN, xy + 0x10000u, xy, csxy, 0,
-                            (int)(c - v == 0x14u ? 4u : 5u - (c - v) / 4u));
+              if (!named)
+                PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_OWN, xy + 0x10000u, xy, csxy, 0,
+                              (int)(c - v == 0x14u ? 4u : 5u - (c - v) / 4u));
             } else if (zc != 0) {
               AT32(c - 4) = xy - 0x10000u;
-              PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_OWN, xy - 0x10000u, xy, csxy, 0,
-                            (int)(c - v == 0x14u ? 4u : 5u - (c - v) / 4u));
+              if (!named)
+                PSX_VC_DERIVE(VCD(VCD_ALIAS, VCD_SHADOWS) | VCD_OWN, xy - 0x10000u, xy, csxy, 0,
+                              (int)(c - v == 0x14u ? 4u : 5u - (c - v) / 4u));
             }
           }
+        }
+        if (named) { /* the corners where they were projected, whatever line they were moved to */
+          u32 i;
+          for (i = 0; i < 4; i++)
+            HandPoint(hand, first + 1 + i, &e[i], AT32(v + 4 * i));
         }
         /* the four triangles of the fan (corner i, corner i+1, centre) */
         for (;;) {
@@ -622,6 +712,14 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
           {
             const u32 slot = ot + (depth << 3);
             if (g_nd.on) {
+              if (hand && g_nd.wp < g_nd.lim) {
+                const u32 i = (v - (scr2 + 0x30)) / 4 - 1;
+                if (named)
+                  psx_vc_hand_name(hand, g_nd.wp, first, first + 1 + i, first + 1 + (i + 1) % 4, first);
+                else
+                  psx_vc_hand_unnamed(hand, g_nd.wp);
+                g_nd.wp += VC_HAND_NAMES;
+              }
               nd_append(ND_K_FT3, slot, prim);
               prim += 0x20;
               continue;
@@ -645,6 +743,8 @@ static u32 MobyShadows(u32 a0_, u32 a1_, u32 a2_, u32 a3_) {
     }
   }
   AT32(ADDR_ND(D_800757B0)) = AT32(scr + 0x28);
+  if (hand)
+    psx_vc_hand_end(hand, g_nd.wp, made);
   nd_end();
   return 0;
 }

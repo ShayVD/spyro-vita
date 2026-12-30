@@ -34,7 +34,13 @@
  *  - vc.resolved, vc.derived, vc.hooked: the logic draw's frames' vertices
  *    found again from the frame's order (#181), from their polygon (#183)
  *    and from their renderer's hand-over (#189); vcp.*: the presenter's
- *    frames'. */
+ *    frames'.
+ * #272: vc.far_full, the far and lfar slots refused (both tables, #296), and
+ * the core-2 helper's (vc_helper=1): vc.help.rec, vc.help.ents (the
+ * projections it worked out and the entries, g_vcache_rec[2]), vc.help.behind
+ * (worked out at once by the game thread, the helper behind), vc.help.steal and
+ * vc.help.drop (entries owners took before the helper, and while it worked on
+ * its copy, which it then dropped: #272 attempt 2, an owner never waits). */
 #include <stdio.h>
 
 #include "vita.h"
@@ -93,12 +99,14 @@ static long long s_pres0;
 /* #179's line (above) */
 enum {
   VC2_KEPT, VC2_ONCE, VC2_GAME, VC2_DIV, VC2_PROBE, VC2_LINES, VC2_STORE, VC2_WALK, VC2_WDIV, VC2_WLINES,
-  VC2_RESOLVED, VC2_DERIVED, VC2_HOOKED, VC2_PRESOLVED, VC2_PDERIVED, VC2_PHOOKED, VC2_N
+  VC2_RESOLVED, VC2_DERIVED, VC2_HOOKED, VC2_PRESOLVED, VC2_PDERIVED, VC2_PHOOKED, VC2_FAR_FULL,
+  VC2_HREC, VC2_HENTS, VC2_HBEHIND, VC2_HSTEAL, VC2_HDROP, VC2_N
 };
 static const char *const k_vc2[VC2_N] = {
     "vc.rec.kept", "vc.rec.once", "vc.rec.game", "vc.rec.div",  "vc.rec.probe",
     "vc.rec.lines", "vc.rec.store", "vc.walk.rec", "vc.walk.div", "vc.walk.lines", "vc.resolved",
-    "vc.derived",  "vc.hooked",   "vcp.resolved", "vcp.derived", "vcp.hooked"};
+    "vc.derived",  "vc.hooked",   "vcp.resolved", "vcp.derived", "vcp.hooked", "vc.far_full",
+    "vc.help.rec", "vc.help.ents", "vc.help.behind", "vc.help.steal", "vc.help.drop"};
 static unsigned s_vc2[VC2_N], s_vc2_0[VC2_N], s_vc2_first, s_vc2_last, s_vc2_frames;
 
 /* the running totals, read as a word each (other threads add) */
@@ -110,6 +118,15 @@ static void vc2_now(unsigned *v) {
   v[VC2_WALK] = __atomic_load_n(&g_vcache_rec[1][VCR_WORKED], __ATOMIC_RELAXED);
   v[VC2_WDIV] = __atomic_load_n(&g_vcache_rec[1][VCR_DIV], __ATOMIC_RELAXED);
   v[VC2_WLINES] = __atomic_load_n(&g_vcache_rec[1][VCR_LINES], __ATOMIC_RELAXED);
+  v[VC2_HREC] = __atomic_load_n(&g_vcache_rec[2][VCR_WORKED], __ATOMIC_RELAXED);
+  v[VC2_HENTS] = __atomic_load_n(&g_vcache_rec[2][VCR_ENTS], __ATOMIC_RELAXED);
+  v[VC2_HBEHIND] = __atomic_load_n(&g_vcache_rec[0][VCR_BEHIND], __ATOMIC_RELAXED);
+  v[VC2_HSTEAL] = __atomic_load_n(&g_vcache_rec[0][VCR_STEAL], __ATOMIC_RELAXED) +
+                 __atomic_load_n(&g_vcache_rec[1][VCR_STEAL], __ATOMIC_RELAXED);
+  v[VC2_HDROP] = __atomic_load_n(&g_vcache_rec[0][VCR_DROP], __ATOMIC_RELAXED) +
+                __atomic_load_n(&g_vcache_rec[1][VCR_DROP], __ATOMIC_RELAXED);
+  v[VC2_FAR_FULL] = __atomic_load_n(&g_vcache_stats[0].far_full, __ATOMIC_RELAXED) +
+                    __atomic_load_n(&g_vcache_stats[1].far_full, __ATOMIC_RELAXED);
   for (k = 0; k < 2; k++) {
     const VCacheStats *const st = &g_vcache_stats[k];
     unsigned h = 0;

@@ -124,13 +124,19 @@ It reads:
 | Moby animation: animation, next animation, frame, next frame, progress (`+0x3C`–`+0x40`) | advanced by `func_800522C0` in the update (64 progress units per frame); `r_moby` blends frame to next frame by progress | yes (`--interp`): halfway along the track, across at most one frame step |
 | Spyro's body, head and tail tracks (`+0x18`–`+0x26`) | advanced in `pete.c` (`func_8003CB24` and kin, 16 units per frame); read by `r_pete` | yes (`--interp`), as for mobys |
 | Particle positions (`Particle.m_Data.m_Position`) | `particle_update.c` moves them; `r_particles` draws | yes (`--interp`): by slot, when class, render type and a forward-moving timer match |
-| Line-particle end points, shadows, flame, HUD counters, texture animation | `r_particles`, `r_shadows`, `r_flame`, `draw.c`, `r_environment` | no (30 Hz). Shadows follow their moby's blended position. |
+| Line particles (render types 1 and 4): `m_Position` and `m_Line.m_End` | `particle_update.c` classes 65, 70–72, 77, 79, 80; `r_particles` draws a line between them | yes (`--interp`, #353): both ends or neither. A dying spark's slot can be taken by another in the same tick, with a random timer, so a slot is only the same spark if the timer moved by 0 or 1 and the start by no more than the line's length (and 2) on each axis (`pres_blend.h` `pres_line_same`) |
+| The credits' letters: the records at `D_8007589C` (`credits_hand.c`) | outside the snapshot's regions; the draw builds HUD mobys from them | yes (`--interp`, #353): place and angles, on the presenter's own copy of the records, by record while it holds the same letter |
+| Cutscene letterbox bars: their height `D_800756C0` | stepped by the draw itself (`draw.c` `func_80018F30`), not the update | yes (`--interp`, #335): the presenter's copy starts from the height whose step gives the one between the two ticks' (`src/game/present_border.h`) |
+| Shadows, flame, HUD counters, texture animation | `r_particles`, `r_shadows`, `r_flame`, `draw.c`, `r_environment` | no (30 Hz). Shadows follow their moby's blended position. |
 
 Saved per tick for blending (`PortPresentBeforeUpdate`, before `GamestateUpdate`): the camera position and rotation; Spyro's position, three rotations and three animation tracks; every moby's class, state, position, rotation and animation track (≤1024 slots); and the 8 KB particle space. The blend is halfway, measured from the current tick, so values stay in the game's own ranges. The 12-bit camera and 8-bit moby angles take the short way round. An animation track that started a new animation (anything but "same frames" or "one frame on") keeps this tick's pose. There is no blend when:
 
 - the gamestate or level changed (pause entry, level load: the frame is skipped);
 - the camera moved more than 0x2000 in one axis (a cut: the frame is skipped);
 - a moby changed class or died, or jumped more than 0x2000 (that moby uses its current value).
+- a moby turned a quarter or more on one axis in the tick its new pose started (Town Square's bull turns half round as its mirrored animation starts, #353): it keeps this tick's turn with this tick's pose, and only its position is blended (`pres_blend.h` `pres_reversal`).
+
+**After an update that drew nothing (#353).** The updates that take Spyro through a portal, set him down in the level and bring him home end with `g_StateSwitch`, and `main.c` skips the draw. They leave the camera's position on its sphere (`func_80034204`) but not its angles: these come from `m_Simulation`, whose azimuth has Spyro's old angle added by then, or are 0 (`func_80037714`). The next update puts them right before the first picture. So the blend for that picture starts from the sphere's angles (`present.c` `camera_angles`, `pres_blend.h` `pres_sphere_angles`), not from ones no picture showed. The rules of this section that a plain blend got wrong are in `src/game/pres/pres_blend.h`; `tests/pres/test_blend.c` runs each alone, with a mutant for each.
 
 ### Keeping the game out of it
 
@@ -180,7 +186,7 @@ What a pass writes beyond that is scratch the next real draw rewrites before any
   - With `--interp`, Spyro's wings and legs and Sparx take an intermediate pose in the in-between frame. With `--interp-no-anim`, the in-between frame shows the next tick's pose at a halfway position.
   - Over 31 in-between frames, a pixel-distance score (each in-between frame against the average of its neighbours) separates camera-only from object blending more than it separates the animation modes. The difference animation blending makes is a few limb pixels per frame.
   - Counts over the demos: 342,494 animation tracks blended, 95 kept as they were (a new animation started); 64,530 particle blends.
-- Still at 30 Hz: the flame, line-particle end points and the HUD counters' spin.
+- Still at 30 Hz: the flame and the HUD counters' spin.
 
 ## CPU cost
 
@@ -388,6 +394,26 @@ With widescreen on, players see scenery and objects appear at a distance, most v
     - Checked: host FNV per polygon `--strict` identical to develop (30 pairs): the 11 routes with the default, the 11 with 7 at `VC_LAZY_LOGIC=0` (every logic projection at once, as on the Vita's game thread), four with 7 and the host's default keeping, and 3, 5 and 0 on one or two routes each; the host's vcache lines are identical with the default. Host `--prof-draw` (O60, 6,600–9,000, `VC_LAZY_LOGIC=0`; qemu, relative only, runs of one round compared): lean takes 3.0–3.5% off the renderers' time; ahead adds 1–6% there, since qemu has no cache misses to hide and the wait costs a copy. Vita3K: the 8 routes identical to `base-e603aaa` with the default, owner60, stone60 and toasty60 with 7, owner60 with 3. Neither the host nor Vita3K models the A9's caches, so the ahead mode's gain (and the lean mode's) is the hardware A/B's to show (`runtime/autopilot/runs/vita/issue-259-2/hw/`, one VPK, `vc_fast_rec=1/3/5/7` twice each on owner60's Artisans with virtual vblanks, then Toasty in real time 1 against 7). The default stays 1 until then.
     - **On hardware (D280), and the Vita's default since D281:** Artisans' owner60 route under virtual vblanks at MAX 400 (frames 6,600–7,800, each mode twice): the game thread's 12.33 ms a vblank with 1 (both runs), 11.85 with 3, 12.06 with 5 and 11.71 with 7 (−0.62 ms; −0.79 in the heaviest window). In real time on the Toasty route, late vblanks per 300 fell from 8.78 to 5.89 with 7 (one run each). The owner moved the Vita's default to 7 (`vc_fast_rec=1` gives the counts back). It is short of the ~0.9 ms 2× needs alone; the rest is #272. Host builds keep 1 unless `VC_FAST_REC` says otherwise.
   - **The walk's lookup (#233, D226, same answers).** In hardware session 7's Toasty at 60 Hz (D219) the walk on core 1 was 93% busy, and the vertex cache's lookup is most of its time. About 99% of the walk's polygons have every vertex found valid; `psx_vcache_poly` looks their vertices up first and finishes such a polygon on a short path of its own (the depth choice, its counts, the references and the answers at side), and hands anything else to the full body (`poly_full`), which looks the polygon up again with the first pass's counts dropped. `psx_vcache_set_found_fast(0|1|2)`, the Vita's config key `found_fast=0/1/2` (#274, shown on the `threads:` line): 2 (the default) the short path with each vertex's first probe read up front, so a polygon's misses on the table can overlap on the A9; 1 the short path alone; 0 the full body for every polygon, as before #233. All three draw the same pictures; Vita3K shows no time difference between them, so only a hardware A/B on the Toasty route can tell.
+  - **Kept projections on core 2 (#272, `docs/vcache-core2.md`, off by default).** A helper thread works out the logic draw's kept projections on core 2, below the render thread, ahead of the walk on core 1. Each lazy entry has a claim word, so whoever gets to it first (the helper, the walk or the game thread) works it out, and only once.
+    - **Since attempt 2 the helper works on a copy (the design's plan B):** it copies the entry, works its records out on the copy with their log answers staged, and stages the copy with one CAS. An owner that needs the entry meanwhile takes it, and the helper drops its copy. An owner that finds it staged adopts the copy. So no owner ever waits for the helper, even when the render thread preempts it.
+    - **The switch:** `psx_vcache_set_helper(0|1|2)`, the Vita's config key `vc_helper=0/1/2` (host `VC_HELPER`, shown on the `threads:` line).
+      - 0 (the default): today's code with no thread.
+      - 1: the helper (`spyro_vchelp` in `pres_thread.c`, priority 0xA8).
+      - 2: the keep rule alone (keep every projection while the store has room, no thread), which measures what a kept projection costs the game thread.
+    - **The Vita's `vchelp N:` line**, printed when the key isn't 0, gives a vblank's figures:
+      - the helper's projections and busy time;
+      - the game thread's kept, and the ones it worked out at once because the helper was behind;
+      - the entries owners took before the helper, took while it worked on them (its copies dropped), and adopted;
+      - the table handovers waited, with the worst;
+      - `far_full`.
+    - **The perfcount keys** `vc.help.rec`, `vc.help.ents`, `vc.help.behind`, `vc.help.steal`, `vc.help.drop` and `vc.far_full`.
+    - **Attempt 1 in Vita3K** (frames 6,600–9,000 of owner60): `vc_helper=1` moved the walk's projections to the helper (`vc.walk.rec` 1,020 → 23 a vblank; the helper 1,851 a vblank at 8,700, 2.69 ms busy), with every deterministic counter and picture the same. `vc.div` and `vc.lines` rise because the at-once record is lean (D281, not counted) and the kept ones are.
+    - **Attempt 1's waits:** owners waited on an entry the helper held for up to 13 ms (owner60) and 62 ms (toasty60) in Vita3K. The protocol allowed that wait for as long as the helper was descheduled, which is what plan B removes.
+    - **Attempt 2 (plan B), checked:**
+      - The host's answers are the same as develop's on all 21 strict routes: 8 each with `vc_helper` 0, 1 and 2, and 5 more lazy modes with 1.
+      - Vita3K's 25 runs have the same pictures, and no owner waited.
+      - The race test (and ThreadSanitizer on arm64) passes, and its mutants fail.
+    - Only a hardware A/B can tell whether the game thread gains (`runs/vita/issue-272-2/hw/hw-session-272-2.sh`).
 - **Growing where a draw writes no more than 1× (`dd_free`, #271, on by default; the owner's decision of 2026-11-26).** MAX means at least 1× and farther wherever it can. With the budget alone, a scene whose 1× draw is already over the 60 Hz budget held 1×, even where a longer distance costs nothing more: in Artisans hardware session 8 (D252) held 1× because the 1× frame was over 14.5 ms, while on the host, with the budget off, 2× writes 62–74 KB a draw against 59–77 KB at 1× and records as many vertex-cache projections (D261; the record is what the game thread's time follows there). So with `dd_free=1` a draw over the budget is compared with the **last 1× draw** instead (`lod.c` `limit()`, only with a 60 Hz budget, fixed or timed):
   - a 1× draw is the reference: its bytes of primitives and the vertex-cache records the game thread made in it (`records_now()`: `g_vcache_work`'s projections plus `psx_vcache_game_recs`' frame so far, so the difference across a draw holds wherever the frame's end falls; with no vertex cache both stay 0 and only bytes compare). Over the budget it is let through, so the scale may grow by the usual rules (the buffer's 65%, the near list past 2×, the hold, 1/32 a draw);
   - a longer draw over the budget that writes **no more bytes and no more records** than the reference is let through too, and the scale keeps growing;
@@ -435,6 +461,6 @@ Only drawn pictures use the longer distances. The hidden 4:3 logic draw of attra
 ## Follow-ups
 
 1. Second hardware test after the fixes above (`docs/vita-testing.md`): no snapping, no red/green after pausing, 30 fps held with widescreen, how often the in-between frame fits, and a tuned `interp_budget` default.
-3. Flame, line-particle end points and the HUD counters' spin at 60 fps.
+3. Flame and the HUD counters' spin at 60 fps.
 4. Optional: anchor HUD items to the 16:9 edges instead of the 4:3 safe area.
 5. If a tick takes 3–4 vblanks (`g_DeltaTime` 3–4), blend at ⅓ and ⅔ instead of ½.

@@ -90,9 +90,10 @@ void psx_vcache_game_recs(unsigned out[4]);
  * it made none and every polygon of its vertex's fan was missed (1, the
  * default; 0: none, as before). The slots hold what they held before; an
  * overflow entry takes no place in the frame's order, is worked out at
- * once, is no hand-over's source, and is read only for a SkyDraw polygon's
- * vertex with no entry in the slots, so every other polygon is found as
- * before. Host builds read VC_OVERFLOW=0 from the environment too. */
+ * once, is no hand-over's source, and is read only for a polygon's vertex
+ * with no entry in the slots (#379: any polygon's; before, SkyDraw's
+ * alone), in a frame that has one. Host builds read VC_OVERFLOW=0 from the
+ * environment too. */
 void psx_vcache_set_overflow(int on);
 
 /* Points a renderer makes or moves on screen after the projection (#189):
@@ -320,6 +321,499 @@ void psx_vc_derive(int how, unsigned int sxy, unsigned int a, unsigned int b, in
  * answers were placed by the buffer the renderer had drawn last, so with
  * two walks taking turns (the presenter's in-between frame, stage 7f)
  * neither wrote any and both drew with old ones. */
+/* terrain_gpu=1's faces (#357). Points that share a pixel have no exact
+ * place under its key, and a polygon's corner there is drawn on the whole
+ * pixel (VREF_NOPOS), as the face beside it is. The GPU's terrain is always at
+ * its exact place, so beside it such a corner left a gap. The terrain the CPU
+ * still draws in a list with a packet for the GPU therefore says where its
+ * corners come from: per face its record and the vertices as the GTE took
+ * them; the walk works a place out only for a corner that has none.
+ *
+ * Its own storage, one set for each of native_draw's record pools, found by
+ * the record's address: the game writes a set only while it writes that
+ * pool's records, and a pool is not written while its list is walked, so the
+ * walk needs no other rule than the records' own. The presenter's lists
+ * (#358) have a set of their own, over its own pool, with counts of their
+ * own: it writes and walks them on its own thread. */
+enum { VC_NOTE_SETS = 2, VC_NOTE_FACES = 2048 };
+typedef struct VcNotes {
+  uintptr_t base;    /* the pool's first word */
+  size_t bytes;
+  uint32_t lo, hi;   /* the terrain's records, as offsets */
+  uint32_t nf, full;
+  int r[9], ofx, ofy, h; /* the projection (no translation) */
+  struct VcNote {
+    uint32_t at;     /* its first corner's xy, as an offset; ascending */
+    uint32_t vxy[4]; /* VXY0 and VZ0 of its corners, in the record's order */
+    int16_t vz[4];
+  } f[VC_NOTE_FACES];
+} VcNotes;
+extern VcNotes g_vc_notes[VC_NOTE_SETS];
+extern VcNotes *g_vc_note; /* the set being written, or NULL */
+typedef struct {
+  uint32_t lists, faces, full; /* noted (the game thread's), and past the room */
+  uint32_t fixed, left; /* corners given their place; still on the whole pixel, or a cut piece's */
+} VcNoteStats;
+extern VcNoteStats g_vc_note_stats, g_pres_vc_note_stats;
+/* them, for a log, and back to 0; pres 1: the in-between frames' ("" when
+ * there were none) */
+void psx_vc_notes_line(int pres, char *out, size_t len);
+/* The set of the pool at base begins (rows: the matrix), and ends at the
+ * record `to` */
+void psx_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h);
+void psx_vc_notes_end(const void *to);
+extern VcNotes g_pres_vc_notes, *g_pres_vc_note;
+void pres_vc_notes_begin(const void *base, size_t bytes, const void *from, const int rows[9], int ofx, int ofy, int h);
+void pres_vc_notes_end(const void *to);
+/* Room for the face whose record has its first xy at xy0, or NULL: the
+ * caller fills in the corners (a triangle's three) */
+static inline struct VcNote *psx_vc_note_face(VcNotes *s, const void *xy0) {
+  struct VcNote *const f = &s->f[s->nf];
+  if (s->nf == VC_NOTE_FACES) {
+    s->full++;
+    return NULL;
+  }
+  s->nf++;
+  f->at = (uint32_t)((uintptr_t)xy0 - s->base);
+  return f;
+}
+
+/* #386: a world quad's corner its 3x3 or 5x5 grid moved on the screen
+ * (VCD_MOVED) found at its own projection whatever else was projected onto its
+ * new pixel, by the frame's order (vcache.c grid_corner). Off, the ground
+ * takes a model's point there and tears. The counts, the game's and the
+ * in-between frames': */
+typedef struct {
+  uint32_t named; /* moved corners the renderer named */
+  uint32_t quads, asked; /* the walk's: the world's quads with a corner's pixel among them, those asked of the order */
+  uint32_t found, twice; /* ... with a corner found so; with two that fit (neither is taken) */
+} VcGridStats;
+extern VcGridStats g_vc_grid_stats[2];
+extern int g_vc_grid; /* grid_corner= */
+void psx_vcache_set_grid_corner(int on); /* before the cache records */
+
+/* #381: with 1, a portal's sky is drawn with the corners the clipper worked out
+ * itself (psx_sky_cut.h), not with what is found on their pixels: the horizon
+ * behind a portal tilts there and the portal's edge has notches. */
+void psx_vcache_set_sky_cut(int mode); /* sky_cut=, before the cache records */
+int psx_vcache_sky_cut(void);          /* on (0 without memory for its lists) */
+
+/* #401: both are on by default, in every build (vcache.c has the one place). A
+ * value set (config.txt; VC_GRID_CORNER, VC_SKY_CUT) wins, whether it comes before
+ * psx_vcache_enable or after. The sky's lists get their memory when the cache
+ * first records with sky_cut=1, so never with 0 or with the wobble fix off.
+ * The line for the log: what each one is, and why not if it can't be on */
+void psx_vcache_rules_line(char *out, size_t len);
+
+/* ---- a renderer's own corners, handed to the walk (#375) ----
+ *
+ * A renderer that has just projected a vertex knows its exact place, which
+ * the table then finds again by the pixel it fell on, once per polygon corner,
+ * and can't when several points share that pixel. With handover=1 it keeps
+ * the place here instead, records nothing in the table, and each of its
+ * records names its corners' entries in the VC_HAND_NAMES words in front of
+ * it (native_draw.h's records are unchanged: a record's place in its pool is
+ * free). The walk reads the entries by those names.
+ *
+ * One set for each of native_draw's record pools and one for the presenter's,
+ * found by the record's address: like the notes above, written only while its
+ * pool is written, which is never while the pool's list is walked.
+ *
+ * A draw begins with VC_HAND_HEAD words in the pool, which its range keeps
+ * too: a mark, and where it lies. A pool is written from its start without
+ * gaps, so a later list whose records reach the range has written over them,
+ * and the range then names nothing. Until then it is good, however often its
+ * list is walked.
+ *
+ * The choice is made once per draw, at its begin: with no room for all the
+ * draw could need, it records in the table as with handover=0, and is
+ * counted. So no face is left with neither. A record in a good range whose
+ * names don't fit the set is looked up in the table, and counted.
+ *
+ * A draw of many models (#376, handover=2: MobyDraw's and SpecDraw's) is one
+ * range, so the walk's search stays as short as the list's draws are few. It
+ * begins with no entries, and makes the choice for each model as it comes
+ * (psx_vc_hand_model). One without room is recorded in the table, its records
+ * with names that never fit (psx_vc_hand_unnamed), and counted. The moby
+ * shadows and the glows (handover=3) are such draws, a shadow or a glow a
+ * model, and the lit mobys (handover=4, #380), each with the projection of its
+ * own (a HUD model's screen offset); Spyro's shadow and the dragon ring are
+ * whole ones. */
+enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2,
+       VC_HAND_MODEL = 256 };
+/* what a set can run out of (#387): the refusals and the most used are counted by it */
+enum { VCH_ENTRIES, VCH_RANGES, VCH_POOL, VCH_N };
+#define VC_HAND_MAGIC 0x37505950u
+#define VC_HAND_AT(lo) ((lo) / 4 ^ 0x5AA5A5u) /* the second word, for a draw at byte lo */
+typedef struct VcHand {
+  uintptr_t base; /* the pool's first word */
+  size_t bytes;
+  uint32_t n, nr;  /* the entries; the draws */
+  uint32_t nverts, faces, models; /* the draw being written: its vertices, its records named, its models
+                                     (#376: of a draw of many) */
+  uint32_t full;                  /* ... and those without room */
+  uint32_t no[VCH_N];             /* ... by what they had no room in (#387) */
+  uint32_t top;                   /* the most entries it held before a model dropped whole gave its own back */
+  uint32_t tests, pins;           /* psx_vc_hand_pin's: triangles with no area, those pinned */
+  int pin;                        /* g_vc_hand_pins */
+  /* #382: the twins of the pinned (psx_vc_hand_twins), from handover=2 on:
+   * the model being written (or the whole draw), its first entry and its
+   * vertices; the pixels these are drawn at; those pinned, each at its own
+   * place from before */
+  int twin;
+  uint32_t first, mverts, npin;
+  uint32_t twins, crowded; /* the draw's: those pinned as another's twin; models with no room for all their vertices */
+  uint32_t key[VC_HAND_MODEL];
+  struct {
+    uint32_t key;
+    VCacheVert at;
+  } was[VC_HAND_MODEL];
+  float ox, oy, h; /* its projection (psx_vc_hand_proj) */
+  struct {
+    uint32_t lo, hi; /* a draw's words in the pool, as byte offsets */
+    uint32_t exact;  /* #400: its entries' w is the depth as it is, below 0 behind the eye */
+  } r[VC_HAND_RANGES];
+  /* a place, as g_vcache_side's. w: 0 no projection (the eye's plane or
+   * behind it: drawn at its key), negative the GTE clamped it (the depth is
+   * -w, the reference VREF_CLAMP) */
+  VCacheVert v[VC_HAND_VERTS];
+} VcHand;
+typedef struct {
+  uint32_t draws, verts, faces, full; /* the renderer's: draws handed over, those without room */
+  uint32_t walked, corners, none, lost; /* the walk's: polygons answered, their corners, those with no
+                                           projection; polygons whose names didn't fit ... */
+  uint32_t stale; /* ... or whose set was written over; both looked up in the table */
+  uint32_t models; /* the renderer's (#376): the models of the draws of many (in full: those without room) */
+  uint32_t tests, pins; /* triangles dropped with no area, those pinned */
+  uint32_t twins, crowded; /* (#382) vertices pinned as another's twin; models too large to find them all */
+  /* #387: full, by what there was no room in (the first of ranges, entries and
+   * pool words that didn't fit; neither, and so in full alone: a model of more
+   * vertices than its renderer hands over, a third pool) */
+  uint32_t no[VCH_N];
+  /* ... and the most a set held in a draw since the last window: entries,
+   * ranges, words of its pool (hand_lines starts them again) */
+  uint32_t top[VCH_N];
+} VcHandStats;
+extern VcHandStats g_vc_hand_stats[2]; /* the game's, the presenter's */
+extern int g_vc_handover;      /* handover= (default 0, on the Vita 4 since #404; 1 Spyro's, 2 the regular and specular
+                                  mobys' too, 3 the shadows', the glows' and the dragon ring's too, 4 the lit
+                                  mobys' too) */
+extern int g_pres_vc_handover; /* the same, by the presenter's name (tests/render_ctx/link_check.sh) */
+void psx_vcache_set_handover(int mode); /* before the cache records */
+/* #400: near_split= (default 0): the ground's nearest pieces, those the renderer's
+ * last list splits (env_hand.c SplitLast), hand their corners over too, each at its
+ * place in 3D, also behind the eye, where the GPU cuts the triangle. A GPU can only
+ * do that with the vertex's depth as its w: a renderer that doesn't give it (its
+ * expand() with persp=0, subpixel=1) draws such a corner at its mirrored place, a
+ * wall over half the picture. Without subpixel (persp=1, subpixel=0) the polygons
+ * beside these lie on their pixels, and a dotted seam shows. So a platform turns
+ * this on only with persp=1 and subpixel=1 */
+extern int g_vc_near_split, g_pres_vc_near_split;
+void psx_vcache_set_near_split(int on); /* before the cache records */
+extern int g_vc_hand_pins; /* 1; 0 only to measure what the pins cost: none looked at (cracks) */
+
+/* A draw's begin, while the cache records: nverts entries (its vertices,
+ * psx_vc_hand_vert, from *first on) and up to `more` appended (its clip
+ * points), and the pool words it may need, names included. from: the pool's
+ * next free word; the draw's records start VC_HAND_HEAD words on. NULL:
+ * record in the table. */
+VcHand *psx_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                          size_t words, uint32_t *first);
+VcHand *pres_vc_hand_begin(const void *base, size_t bytes, uint32_t *from, uint32_t nverts, uint32_t more,
+                           size_t words, uint32_t *first);
+/* to: the pool's next free word; made: the projections the draw made */
+void psx_vc_hand_end(VcHand *s, const void *to, unsigned made);
+void pres_vc_hand_end(VcHand *s, const void *to, unsigned made);
+
+#ifndef VC_HAND_MUTANT
+#define VC_HAND_MUTANT(m) 0 /* (tests/vcache's) */
+#endif
+/* the GTE's divide at its cap */
+#define VC_HAND_QD ((float)0x1FFFF * (1.0f / 65536))
+/* FLAG's bits: IR1, IR2, SZ3, the divide, SX or SY saturated; a sum past 44 bits */
+#define VC_HAND_SAT (1u << 24 | 1u << 23 | 1u << 18 | 1u << 17 | 1u << 14 | 1u << 13)
+#define VC_HAND_LOST 0x7E000000u
+
+/* the projection of the vertices that follow: a draw's, or a model's of its
+ * own (#380: a HUD model has a screen offset of its own) */
+static inline void psx_vc_hand_proj(VcHand *s, int ofx, int ofy, int h) {
+  if (VC_HAND_MUTANT(25) && s->models > 1)
+    return;
+  s->ox = (float)ofx * (1.0f / 65536), s->oy = (float)ofy * (1.0f / 65536), s->h = (float)h;
+}
+
+/* The place of the camera-space point x, y, z drawn under pixel key: the
+ * exact projection, or, nearer than the GTE's divide can follow, the capped
+ * one at the depth where the cap starts (D327: the game chose the model's
+ * faces for that shape). clamped: the key isn't the place's own pixel.
+ * Returns whether it is the capped one. */
+static inline int psx_vc_hand_place(const VcHand *s, VCacheVert *o, float x, float y, float z, uint32_t key,
+                                    int clamped) {
+  const int sx = (int16_t)key, sy = (int16_t)(key >> 16);
+  const int capped = z * VC_HAND_QD < s->h && !VC_HAND_MUTANT(8);
+  float q, w = z;
+  if (!(z > 0)) {
+    o->dx = o->dy = o->w = 0;
+    return 0;
+  }
+  if (capped) {
+    q = VC_HAND_QD;
+    w = s->h * (1.0f / VC_HAND_QD);
+    clamped = sx <= -1024 || sx >= 1023 || sy <= -1024 || sy >= 1023;
+  } else {
+    q = s->h / z;
+  }
+  o->dx = s->ox + x * q - (float)sx - 0.5f;
+  o->dy = s->oy + y * q - (float)sy - 0.5f;
+  o->w = clamped ? -w : w;
+  return capped;
+}
+
+/* A vertex as its RTPS left it: the sums (12 fraction bits), SZ3, FLAG and
+ * SXY. xyz: its camera-space point, for the clip points between it and
+ * another; NULL: not wanted. Returns whether it is drawn at the capped place. */
+static inline int psx_vc_hand_vert(VcHand *s, uint32_t at, long long mx, long long my, long long mz,
+                                   unsigned sz3, unsigned flag, uint32_t sxy, float *xyz) {
+  /* (as vcache.c's rtp_apply_in: the low 12 bits as an int, no 64-bit conversion) */
+  const float x = (float)(int32_t)(mx >> 12) + (float)(int32_t)(mx & 0xFFF) * (1.0f / 4096);
+  const float y = (float)(int32_t)(my >> 12) + (float)(int32_t)(my & 0xFFF) * (1.0f / 4096);
+  const float z = (float)(int32_t)(mz >> 12) + (float)(int32_t)(mz & 0xFFF) * (1.0f / 4096);
+  if (xyz)
+    xyz[0] = x, xyz[1] = y, xyz[2] = z;
+  if (at - s->first < VC_HAND_MODEL)
+    s->key[at - s->first] = sxy;
+  return psx_vc_hand_place(s, &s->v[at], x, y, sz3 && !(flag & VC_HAND_LOST) ? z : 0, sxy,
+                           (flag & VC_HAND_SAT) != 0);
+}
+
+/* #329, #348: a corner of a shadow, a glow or the dragon ring, as its RTPS left
+ * it, drawn under pixel key: its exact place however near (D327's cap is the
+ * models'). moved: the renderer put the key off the projection's own pixel (a
+ * shadow's corner moved a line: its place, counted from the key, takes the
+ * line back), or the entry names corners off it too (a glow's, each as far from
+ * its own pixel as the centre is from its), so its own place is always drawn
+ * (as a derived vertex's, #189). */
+static inline void psx_vc_hand_point(VcHand *s, uint32_t at, long long mx, long long my, long long mz, unsigned sz3,
+                                     unsigned flag, uint32_t key, int moved) {
+  const float x = (float)(int32_t)(mx >> 12) + (float)(int32_t)(mx & 0xFFF) * (1.0f / 4096);
+  const float y = (float)(int32_t)(my >> 12) + (float)(int32_t)(my & 0xFFF) * (1.0f / 4096);
+  const float z = (float)(int32_t)(mz >> 12) + (float)(int32_t)(mz & 0xFFF) * (1.0f / 4096);
+  VCacheVert *const o = &s->v[at];
+  if (VC_HAND_MUTANT(20)) {
+    psx_vc_hand_place(s, o, x, y, z, key, moved || (flag & VC_HAND_SAT) != 0);
+    return;
+  }
+  if (!sz3 || (flag & VC_HAND_LOST) || !(z > 0)) { /* at or behind the eye: at its key, as the PS1 draws it */
+    o->dx = o->dy = o->w = 0;
+    return;
+  }
+  o->dx = s->ox + x * (s->h / z) - (float)(int16_t)key - 0.5f;
+  o->dy = s->oy + y * (s->h / z) - (float)(int16_t)(key >> 16) - 0.5f;
+  if (moved && VC_HAND_MUTANT(23)) /* (the tests': counted from its own pixel, not the key's) */
+    o->dx -= (float)(int)(o->dx + (o->dx < 0 ? -0.5f : 0.5f)), o->dy -= (float)(int)(o->dy + (o->dy < 0 ? -0.5f : 0.5f));
+  o->w = (moved && !VC_HAND_MUTANT(21)) || (flag & VC_HAND_SAT) ? -z : z;
+}
+
+/* The point t / 4096 of the way from a to b (their camera-space points), drawn
+ * under pixel key: its entry. The key is worked out along the edge on the
+ * screen, so the point's own place is always drawn (as a derived vertex's,
+ * #189). */
+static inline uint32_t psx_vc_hand_cut(VcHand *s, const float *a, const float *b, int t, uint32_t key) {
+  const float f = (float)t * (1.0f / 4096);
+  const uint32_t at = s->n++;
+  psx_vc_hand_place(s, &s->v[at], a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f,
+                    key, 1);
+  return at;
+}
+
+/* #400: this draw's entries are psx_vc_hand_eye's */
+static inline void psx_vc_hand_exact(VcHand *s) { s->r[s->nr - 1].exact = 1; }
+/* The camera-space point p drawn under pixel key, before the eye or behind it:
+ * its place there is the mirrored one, its depth below 0, and place times
+ * depth is what the GPU cuts the triangle with. (In the eye's plane it has no
+ * place: a thousandth in front of it or behind.) */
+static inline void psx_vc_hand_eye(VcHand *s, uint32_t at, const float *p, uint32_t key) {
+  VCacheVert *const o = &s->v[at];
+  float w = VC_HAND_MUTANT(77) && p[2] < 0 ? -p[2] : p[2];
+  if (w < 1e-3f && w > -1e-3f && !VC_HAND_MUTANT(78))
+    w = w < 0 ? -1e-3f : 1e-3f;
+  o->dx = s->ox + p[0] * (s->h / w) - (float)(int16_t)key - 0.5f;
+  o->dy = s->oy + p[1] * (s->h / w) - (float)(int16_t)(key >> 16) - 0.5f;
+  o->w = w;
+}
+
+/* #382: a model can have the same vertex twice: a face dropped with no area
+ * names the one, the face beside it the other. With only the named one pinned
+ * they part, and a slit opens between the two faces (the ring of the home
+ * worlds' balloon). So at the model's end each vertex on the same pixel, at
+ * exactly the same place and depth as a pinned one was, is pinned too. The
+ * pixel is compared as well: an entry holds its place counted from its pixel,
+ * so different points of two pixels can look the same.
+ * The pinned are found by their pixel (a small hash), and a model with none
+ * costs nothing. Past VC_HAND_MODEL vertices (no model of the game's has
+ * more) a twin isn't found, and the model is counted. */
+static __attribute__((noinline, unused)) void psx_vc_hand_twins(VcHand *s) {
+  const uint32_t n = s->mverts < VC_HAND_MODEL ? s->mverts : VC_HAND_MODEL;
+  uint16_t head[64] = {0}, next[VC_HAND_MODEL];
+  uint32_t i, j;
+  if (s->mverts > n)
+    s->crowded++;
+  for (i = 0; i < s->npin; i++) {
+    uint16_t *const h = &head[(s->was[i].key * 0x9E3779B1u) >> 26];
+    next[i] = *h, *h = (uint16_t)(i + 1);
+  }
+  for (i = 0; i < n; i++) {
+    VCacheVert *const v = &s->v[s->first + i];
+    if (v->dx == 0 && v->dy == 0)
+      continue; /* there already */
+    for (j = head[(s->key[i] * 0x9E3779B1u) >> 26]; j; j = next[j - 1]) {
+      const VCacheVert *const w = &s->was[j - 1].at;
+      if ((s->was[j - 1].key == s->key[i] || VC_HAND_MUTANT(34)) &&
+          ((v->dx == w->dx && v->dy == w->dy && v->w == w->w) || VC_HAND_MUTANT(35))) {
+        v->dx = v->dy = 0;
+        s->twins++;
+        break;
+      }
+    }
+  }
+  s->npin = 0;
+}
+/* ... a vertex pinned at its pixel key: noted for its twins, unless it is
+ * there already (so once: there is room for every vertex of a model) */
+static inline void psx_vc_hand_pinned(VcHand *s, VCacheVert *v, uint32_t key) {
+  if (s->twin && !(v->dx == 0 && v->dy == 0) && s->npin < VC_HAND_MODEL && !VC_HAND_MUTANT(33)) {
+    s->was[s->npin].key = key;
+    s->was[s->npin++].at = *v;
+  }
+  v->dx = v->dy = 0;
+}
+
+/* #376: a model of a draw of many begins: nverts entries from *first on, and
+ * room for `more` appended and for the pool words it may need from wp on,
+ * names included. 0: no room; it is recorded in the table. */
+static inline int psx_vc_hand_model(VcHand *s, const uint32_t *wp, uint32_t nverts, uint32_t more, size_t words,
+                                    uint32_t *first) {
+  if (s->npin && !VC_HAND_MUTANT(36))
+    psx_vc_hand_twins(s); /* the model before */
+  s->npin = 0;
+  if (nverts + more > VC_HAND_VERTS - s->n) {
+    s->no[VC_HAND_MUTANT(37) ? VCH_POOL : VCH_ENTRIES]++;
+    return 0;
+  }
+  if ((uintptr_t)wp - s->base + words * 4 > s->bytes) {
+    s->no[VC_HAND_MUTANT(39) ? VCH_ENTRIES : VCH_POOL]++;
+    return 0;
+  }
+  *first = s->first = s->n;
+  s->mverts = nverts;
+  s->n += nverts;
+  s->nverts += nverts;
+  s->models++;
+  return 1;
+}
+/* ... and is dropped whole, before any record named its entries */
+static inline void psx_vc_hand_unmodel(VcHand *s, uint32_t first) {
+  if (s->n > s->top && !VC_HAND_MUTANT(41))
+    s->top = s->n;
+  s->nverts -= s->n - first;
+  s->n = first;
+}
+
+/* ... or has no room: psx_vc_hand_model's 0, counted */
+static inline void psx_vc_hand_full(VcHand *s) { s->full++; }
+
+/* #376: the centre of a square that faces the screen, the camera-space point
+ * xyz drawn under pixel key: its entry, which names all four corners (each is
+ * drawn as far from its own pixel as the centre is from its). Its real place
+ * even nearer than the cap: such a square is sized by its real depth (D327). */
+static inline uint32_t psx_vc_hand_centre(VcHand *s, const float *xyz, uint32_t key) {
+  const uint32_t at = s->n++;
+  const float q = VC_HAND_MUTANT(14) ? VC_HAND_QD : s->h / xyz[2];
+  VCacheVert *const o = &s->v[at];
+  o->dx = s->ox + xyz[0] * q - (float)(int16_t)key - 0.5f;
+  o->dy = s->oy + xyz[1] * q - (float)(int16_t)(key >> 16) - 0.5f;
+  o->w = -xyz[2];
+  return at;
+}
+
+/* A triangle the renderer dropped because the PS1's cull found no area in it
+ * (entries a, b, c under pixels xa, xb, xc; it would face the camera in this
+ * order, or, two, in both: a face drawn from both sides). With two of its
+ * corners on one pixel its neighbours meet there on the PS1; at their exact
+ * places, up to a pixel apart, they would leave a crack as wide where the
+ * triangle is missing. With its corners in a line they meet along it, and
+ * would leave a crack as long. So where the exact triangle faces the camera,
+ * those two corners, or all three, are drawn at their pixel, as the vertex
+ * cache draws different points of one pixel.
+ * Far models drop some hundreds of them a draw, most with nothing to pin
+ * (#376): so the corner outside the shared pixel comes last, and the test is
+ * one cross product of the two points' distance. */
+static inline void psx_vc_hand_pin(VcHand *s, uint32_t a, uint32_t b, uint32_t c, uint32_t xa, uint32_t xb,
+                                   uint32_t xc, int two) {
+  VCacheVert *p = &s->v[a], *q = &s->v[b], *r = &s->v[c];
+  uint32_t at = xa, last = xc;
+  float ex, ey, m;
+  int line = 0;
+  if (!s->pin)
+    return;
+  if (xa != xb) { /* turned, in the same order */
+    VCacheVert *const t = p;
+    if (xb == xc)
+      p = q, q = r, r = t, at = xb, last = xa;
+    else if (xc == xa)
+      p = r, r = q, q = t, last = xb;
+    else
+      line = 1;
+  }
+  s->tests++;
+  if (!(p->w > 0) || !(q->w > 0) || !(r->w > 0))
+    return; /* no projection, or its pixel isn't its own */
+  ex = q->dx - p->dx, ey = q->dy - p->dy;
+  if (line) {
+    if (VC_HAND_MUTANT(19))
+      return;
+    ex += (float)((int16_t)xb - (int16_t)xa), ey += (float)((int16_t)(xb >> 16) - (int16_t)(xa >> 16));
+  }
+  m = ex * ((float)((int16_t)(last >> 16) - (int16_t)(at >> 16)) + r->dy - p->dy) -
+      ey * ((float)((int16_t)last - (int16_t)at) + r->dx - p->dx);
+  if (two && !VC_HAND_MUTANT(16) ? m == 0 : !(m > 0))
+    return;
+  if (VC_HAND_MUTANT(12))
+    return;
+  s->pins++;
+  psx_vc_hand_pinned(s, p, at);
+  psx_vc_hand_pinned(s, q, line ? xb : at);
+  if (line || last == at)
+    psx_vc_hand_pinned(s, r, last);
+}
+
+/* #380: a quad (entries id under pixels xy, in the primitive's order) that the
+ * renderer dropped whole; m and m2: its NCLIPs (0 1 2) and (3 1 2). The first
+ * half faces the camera with m above 0, the second with m2 below 0, so a half
+ * without area is pinned in the order (0 1 2) or (1 3 2). A triangle: m2 not 0. */
+static inline void psx_vc_hand_drop(VcHand *s, const uint32_t *id, const uint32_t *xy, int m, int m2) {
+  if (m == 0)
+    psx_vc_hand_pin(s, id[0], id[1], id[2], xy[0], xy[1], xy[2], 0);
+  if (m2 == 0 && VC_HAND_MUTANT(26))
+    psx_vc_hand_pin(s, id[3], id[1], id[2], xy[3], xy[1], xy[2], 0);
+  else if (m2 == 0)
+    psx_vc_hand_pin(s, id[1], id[3], id[2], xy[1], xy[3], xy[2], 0);
+}
+
+/* The names of a record's corners, in the primitive's order (d: 0 for a
+ * triangle), into the two words in front of it: 14 bits each, and the low
+ * bits of its draw's VC_HAND_AT. */
+static inline void psx_vc_hand_name(VcHand *s, uint32_t *w, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+  w[0] = a | b << 14 | c << 28;
+  w[1] = c >> 4 | d << 10 | VC_HAND_AT(s->r[s->nr - 1].lo) << 24;
+  s->faces++;
+}
+/* #376: names that never fit, for a record whose corners are in the table */
+static inline void psx_vc_hand_unnamed(const VcHand *s, uint32_t *w) {
+  w[0] = 0;
+  w[1] = (VC_HAND_MUTANT(13) ? VC_HAND_AT(s->r[s->nr - 1].lo) : ~VC_HAND_AT(s->r[s->nr - 1].lo)) << 24;
+}
+
 extern int psx_vcache_polys;
 void psx_vcache_poly(void *vertex, short *const *xy, int n, VCacheVert *side);
 void psx_vcache_poly_ref(void *vertex, short *const *xy, int n);
@@ -354,6 +848,7 @@ int psx_vcache_get(uint32_t ref, VCacheVert *out);
 typedef struct {
   const void *tab;
   uint32_t gen;
+  uint32_t sky; /* #381: the draw's id in the clipper's lists (psx_sky_cut.h) */
 } PsxVcacheFrame;
 int psx_vcache_double(void); /* 0 = ok */
 void psx_vcache_frame_take(PsxVcacheFrame *f);
@@ -467,9 +962,55 @@ extern VCacheCounters g_vcache_ctr[2];
  * that cost (the records' part of g_vcache_cost, which has both), and the
  * 32-byte lines of the store the kept ones were written to (a model, as the
  * table's; not in g_vcache_cost, as #193 left the presenter's). Each thread
- * adds its own once a frame. */
-enum { VCR_KEPT, VCR_ONCE, VCR_WORKED, VCR_DIV, VCR_PROBES, VCR_LINES, VCR_STORE, VCR_N };
-extern unsigned g_vcache_rec[2][VCR_N];
+ * adds its own once a frame.
+ * #272 (D270, docs/vcache-core2.md): [2] the core-2 helper's (vc_helper=1),
+ * and the helper's words after VCR_STORE: the projections the game thread
+ * worked out at once because the helper was behind (VCR_BEHIND, [0]),
+ * entries an owner took before the helper reached them (VCR_STEAL, [0] the
+ * game thread, [1] the walk), entries an owner took while the helper was
+ * working on its copy, which it then dropped (VCR_DROP, [0] or [1]; #272
+ * attempt 2: an owner never waits for the helper), the entries the helper
+ * worked out (VCR_ENTS, [2]) and the staged copies owners adopted
+ * (VCR_ADOPT, [0] or [1]); 0 with vc_helper=0. */
+enum {
+  VCR_KEPT, VCR_ONCE, VCR_WORKED, VCR_DIV, VCR_PROBES, VCR_LINES, VCR_STORE,
+  VCR_BEHIND, VCR_STEAL, VCR_DROP, VCR_ADOPT, VCR_ENTS, VCR_N
+};
+extern unsigned g_vcache_rec[3][VCR_N];
+
+/* #272 (D270, docs/vcache-core2.md): the vertex cache's helper, a thread
+ * that works out the logic draw's kept projections while the game thread
+ * records (on the Vita core 2, below the render thread: pres_thread.c).
+ * psx_vcache_set_helper, before the cache records: 0 (the default) none,
+ * today's code; 1 the helper (its thread then runs
+ * psx_vcache_helper_loop); 2 a diagnostic with no helper: every projection
+ * of a lazy logic frame is kept while the store has room, so the walk
+ * works them all out (the game thread's cost of a kept projection). The
+ * same answers in each. Host builds read VC_HELPER=0/1/2
+ * (psx_vcache_enable) and start the helper's thread themselves. */
+typedef struct {
+  void (*sleep)(unsigned us); /* the helper's: until wake() or us microseconds */
+  void (*wake)(void);         /* the game thread's: the helper has work */
+} PsxVcacheHelperOps;
+void psx_vcache_set_helper(int mode);
+int psx_vcache_helper_mode(void);
+void psx_vcache_helper_loop(const PsxVcacheHelperOps *ops); /* the thread's body; never returns */
+/* running totals since the start (each word written by one thread, or by
+ * atomic adds; read as a word each), for the platform's line */
+typedef struct {
+  unsigned worked;   /* projections the helper worked out (its repeats skipped among them) */
+  unsigned ents;     /* entries it worked out (a claim each) */
+  unsigned busy_us;  /* its time on a table with work */
+  unsigned kept;     /* the logic draw's projections the game thread kept */
+  unsigned behind;   /* ... worked out at once because the helper was behind */
+  unsigned steal;    /* entries owners took before the helper */
+  unsigned drop;     /* ... while it worked on its copy (the copy dropped; never a wait) */
+  unsigned adopt;    /* its staged copies owners adopted */
+  unsigned hs_wait;  /* tables the game thread waited for the helper to leave */
+  unsigned hs_max_us; /* the longest of those waits since the start */
+  unsigned far_full; /* far or lfar slots refused, the array full (VCacheStats far_full, both kinds) */
+} PsxVcacheHelperStats;
+void psx_vcache_helper_stats(PsxVcacheHelperStats *out);
 
 /* Renderer contexts (#211): which renderer wrote a polygon, so a vertex
  * left with no entry can be told apart: missed (a 3D renderer's vertex the
@@ -684,15 +1225,15 @@ typedef struct {
   unsigned pk_found, pk_kept, pk_full, own_corner;
   /* #221: projections recorded in the overflow, their probe past VC_PROBE
    * (32) slots (none recorded before: counted in full then); and the
-   * vertices of SkyDraw polygons found there (the only ones that look) */
+   * polygons' vertices found there (#379: any renderer's) */
   unsigned ov_kept, ov_found;
   /* #226: moby shadows' centres not found whose own point under (centre,
    * centre) was missing or dead, taken under VCD_CENTRE (counted in hits
    * and own_found too, when their polygon is found so) */
   unsigned own_centre;
   /* #237: projections of frames whose order log was full (8,192) placed
-   * past it (vcache.c Xlog: read only by the own points and their names,
-   * not by derive's order or resolve), and those that got no place there
+   * past it (vcache.c Xlog: read by the own points, their names and, since
+   * #378, derive's order, not by resolve), and those that got no place there
    * either (that store full too, or no memory for it) */
   unsigned ord_x, ord_lost;
   /* #266: vertices with no entry counted exempt (VCX_NO_PROJ) because
