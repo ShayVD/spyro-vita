@@ -282,6 +282,8 @@ static void many_points(const char *what, int before, int found) {
     CHECK(key[i][0] == key[0][0], "%s: point %d's pixel", what, i);
   }
   for (i = 0; i < 6; i++) {
+    if (getenv("VC_TEST_RESOLVE"))
+      draw("EnvDraw", key[i], 3, a); /* repeat a selection, then move the anchors */
     draw("EnvDraw", key[i], 3, a);
     on_pixel(what, before + i, &a[0]);
     CHECK(found ? fabs(a[0].w - v[i][0].z) < 0.02 * v[i][0].z : a[0].w == 1 && a[1].w == 1,
@@ -964,6 +966,17 @@ int main(void) {
   psx_vcache_ot_done();
   for (k = 0; k < 2; k++) {
     s_presenter = k;
+    if (getenv("VC_TEST_RESOLVE")) {
+      many_points("extended, just full", LOG - 1518, 1);
+      many_points("extended, across the end", LOG - 700, 1);
+      many_points("extended, past the end", LOG + 20, 1);
+      many_points("extended, a projection lost", LOG + XLOG, 0);
+      g_vh_test_mutant = 30;
+      many_points("extended, no extra log", LOG + 20, 0);
+      g_vh_test_mutant = mu ? atoi(mu) : 0;
+      many_points("extended, next frame", 0, 1);
+      continue;
+    }
     /* first, before a frame has made a table's bits: no memory for them. (The same
      * calls as below; mutant 43 has none either, and must fail here) */
     if (!mu || g_vh_test_mutant == 43) {

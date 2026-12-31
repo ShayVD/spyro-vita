@@ -582,8 +582,8 @@ static unsigned s_opv[OP_N]; /* the report's: the run's or the window's (op_take
  * last/prev chains go on through them (log_index), so a corner the grid
  * moved late in such a frame is found at its own projection as one early in
  * it is; it used to stay at the pixel it was moved to, up to 37 pixels
- * off. resolve still gives up on such a frame (RW_FULL) and so never walks
- * a chain with a place past the log. Made the first time a table's log fills
+ * off. By default resolve still gives up on a full log (RW_FULL). The host
+ * can opt into the extended order (#383). Made the first time a table's log fills
  * (malloc, as the lazy store): a table that never fills one gains nothing. */
 typedef struct {
   LogW log[VC_XLOG]; /* as Table log: the entry, LOG_LC, LOG_CL */
@@ -700,6 +700,10 @@ typedef struct {
    * whose divide overflowed (near_note; H 0: none yet), relaxed: the owner
    * and the core-2 helper both write them, every renderer's the same */
   int nr_h, nr_ofx, nr_ofy;
+#if VH_HOST_THREAD
+  struct ResolveCache *resolve_cache; /* #383: only the walk uses this */
+  int resolve_tried;
+#endif
 } Table;
 
 /* #237: the frame's order, the places past the log too: how many, and
@@ -5113,6 +5117,11 @@ static inline __attribute__((always_inline)) void index_places(Table *tab, uint1
  * it has grown since (--native-draw-check walks a frame that goes on after
  * it): an entry that is new since has an earlier frame's last, and the chains
  * are in the other array once the log fills. */
+#if VH_HOST_THREAD
+static int s_resolve_full;
+static void resolve_reset(Table *tab);
+#endif
+
 static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
   const unsigned nx = VH_MUTANT(27) ? 0 : tab->nx;
   uint16_t *const prev = (uint16_t *)ord_prevs(tab);
@@ -5122,6 +5131,10 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
     index_places(tab, prev, nx, 1);
   else
     index_places(tab, prev, nx, 0);
+#if VH_HOST_THREAD
+  if (tab->resolve_cache)
+    resolve_reset(tab); /* a new frame or more projections, even across a generation wrap */
+#endif
   tab->idx_gen = gen;
   tab->idx_n = ord_n(tab);
   /* a model: the log read twice and prev written in order, an entry's
@@ -5621,7 +5634,8 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
  * invalid projection among those near the others (the prim may be that
  * one; #192: one elsewhere in the frame doesn't count), a clamped point
  * among several near ones, more than RC_MAX depths, or a frame whose log is
- * full (a projection may be missing). Until #192 a key with more than 32
+ * full (with #383 enabled, only if a projection was lost). Before #192 a
+ * key with more than 32
  * projections, any clamped or invalid one among them, or a clamped first
  * point stayed ambiguous too.
  *
@@ -5764,6 +5778,87 @@ static inline int res_place(const Table *tab, const Entry *en, unsigned r, float
 }
 
 
+#if VH_HOST_THREAD
+/* #383: anchors are sorted from newest to oldest. Merge their neighborhoods
+ * into at most four intervals. More than four just uses the normal walk.
+ * Keep the first and last selected places and the two excluded neighbors.
+ * A new interval can move between those neighbors without changing which
+ * projections it selects. This also covers a gap with no selected place. */
+enum { RESOLVE_SLOTS = 1024, RESOLVE_WINDOWS = 4 };
+typedef struct {
+  int low, high, above, first, last, below;
+} ResolveWindow;
+typedef struct {
+  ResolveWindow w[RESOLVE_WINDOWS];
+  unsigned n, pos;
+} ResolveSelection;
+typedef struct {
+  ResolveSelection sel;
+  int key, one;
+  unsigned n;
+  Cand depth[RC_MAX];
+} ResolveAnswer;
+struct ResolveCache {
+  ResolveAnswer slot[RESOLVE_SLOTS];
+};
+
+static void resolve_reset(Table *tab) {
+  unsigned i;
+  for (i = 0; i < RESOLVE_SLOTS; i++)
+    tab->resolve_cache->slot[i].n = 0;
+}
+
+static int resolve_windows(ResolveSelection *sel, const unsigned *anc, unsigned na) {
+  unsigned j;
+  sel->n = sel->pos = 0;
+  for (j = 0; j < na; j++) {
+    const int low = (int)anc[j] - VC_NEAR, high = (int)anc[j] + VC_NEAR;
+    if (sel->n && high >= sel->w[sel->n - 1].low - 1) {
+      sel->w[sel->n - 1].low = low;
+      continue;
+    }
+    if (sel->n == RESOLVE_WINDOWS)
+      return 0;
+    sel->w[sel->n++] = (ResolveWindow){low, high, VC_NOSEQ + VC_NEAR, -1, -1, -VC_NEAR - 1};
+  }
+  /* Without anchors the first pass already takes every projection. */
+  if (!na)
+    sel->w[sel->n++] = (ResolveWindow){0, VC_NOSEQ, VC_NOSEQ + VC_NEAR, -1, -1, -VC_NEAR - 1};
+  return 1;
+}
+
+static void resolve_visit(ResolveSelection *sel, int r) {
+  unsigned j;
+  while (sel->pos < sel->n && r < sel->w[sel->pos].low)
+    sel->w[sel->pos++].below = r;
+  if (sel->pos < sel->n) {
+    ResolveWindow *w = &sel->w[sel->pos];
+    if (r > w->high)
+      w->above = r;
+    else {
+      if (w->first < 0)
+        w->first = r;
+      w->last = r;
+    }
+    for (j = sel->pos + 1; j < sel->n; j++)
+      sel->w[j].above = r;
+  }
+}
+
+static int resolve_same(const ResolveSelection *old, const ResolveSelection *next) {
+  unsigned j;
+  if (old->n != next->n)
+    return 0;
+  for (j = 0; j < old->n; j++) {
+    const ResolveWindow *w = &old->w[j], *v = &next->w[j];
+    if (v->low <= w->below || v->high >= w->above ||
+        (w->first >= 0 && (v->low > w->last || v->high < w->first)))
+      return 0;
+  }
+  return 1;
+}
+#endif
+
 /* #302: a clamped point among several near ones (resolve, above: until
  * #302 such a vertex stayed ambiguous, its polygon affine and the vertex at
  * its key, which for a saturated projection lies tens of pixels from any of
@@ -5827,6 +5922,11 @@ static int sev_depths(const Entry *en, int rk, float x, float y, float w, int al
 static int res_several(const Table *tab, const Entry *en, int k, const unsigned *anc, unsigned na,
                        int pass, const Cand *const *fe, const unsigned *fen, const int *amb, int n,
                        Cand *rc, unsigned *rn, float *rp, unsigned *cost, unsigned *seen) {
+#if VH_HOST_THREAD
+  const uint16_t *const prev = ord_prevs(tab);
+#else
+  const uint16_t *const prev = tab->prev;
+#endif
   struct {
     float x, y, ox, oy;
     unsigned nd;
@@ -5835,7 +5935,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   float x0 = 0, x1 = 0, y0 = 0, y1 = 0, x, y, w;
   unsigned r, a = 0, ng = 0, have = 0, t, m, fit = 0, gf = 0;
   int alt, cl, rk, j;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 1: the key's box */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r]) { /* 1: the key's box */
     ++*seen;
     if (!res_place(tab, en, r, &x, &y, &w, &alt, &cl))
       continue;
@@ -5856,7 +5956,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   }
   if (!fe)
     return 0;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 2: the points near, by depth */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r]) { /* 2: the points near, by depth */
     ++*seen;
     if (!pass && na) { /* (resolve's walk of the chain and the anchors) */
       while (a < na && anc[a] > r + VC_NEAR)
@@ -5908,7 +6008,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   *rn = g[gf].nd;
   rp[0] = g[gf].ox;
   rp[1] = g[gf].oy;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r], ++*seen) /* its oldest (#192's) */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r], ++*seen) /* its oldest (#192's) */
     if (res_place(tab, en, r, &x, &y, &w, &alt, &cl) && near8(g[gf].x, g[gf].y, x, y)) {
       rp[0] = x;
       rp[1] = y;
@@ -5919,17 +6019,27 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
 static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int n,
                    Cand rc[4][RC_MAX], unsigned *rn, float rp[4][2], int *rx, unsigned *cost,
                    int *one, int *why, const Cand *const *fe, const unsigned *fen, int *sev) {
+#if VH_HOST_THREAD
+  const uint16_t *const prev = ord_prevs(tab);
+#else
+  const uint16_t *const prev = tab->prev;
+#endif
   unsigned anc[32], na = 0, a;
   int i;
   *one = 1;
   *why = RW_FULL;
+#if VH_HOST_THREAD
+  if (tab->nlost || (tab->nlog >= VC_LOG && !s_resolve_full))
+    return 0;
+#else
   if (tab->nlog >= VC_LOG)
     return 0;
+#endif
   log_index(tab, gen, cost);
   for (i = 0; i < n; i++) /* the places of the polygon's found vertices (#189: not a hand-over's) */
     if (!amb[i] && ks[i] >= 0) {
       unsigned r = tab->last[ks[i]], k;
-      for (k = 0; r != VC_NOSEQ && k < 8 && na < 32; r = tab->prev[r], k++) {
+      for (k = 0; r != VC_NOSEQ && k < 8 && na < 32; r = prev[r], k++) {
         /* #206: kept largest first, for the walk below */
         for (a = na++; a && anc[a - 1] < r; a--)
           anc[a] = anc[a - 1];
@@ -5948,6 +6058,27 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       continue;
     rx[i] = 0;
     sev[i] = 0;
+#if VH_HOST_THREAD
+    ResolveSelection sel;
+    ResolveAnswer *answer = NULL;
+    if (tab->nlog >= VC_LOG && resolve_windows(&sel, anc, na)) {
+      if (!tab->resolve_tried) {
+        tab->resolve_tried = 1;
+        tab->resolve_cache = calloc(1, sizeof *tab->resolve_cache);
+      }
+      if (tab->resolve_cache) {
+        answer = &tab->resolve_cache->slot[ks[i] % RESOLVE_SLOTS];
+        if (answer->n && answer->key == ks[i] && (VH_MUTANT(83) || resolve_same(&answer->sel, &sel))) {
+          if (VH_MUTANT(84)) /* drop a repeated selection */
+            return 0;
+          *one &= answer->one;
+          rn[i] = answer->n;
+          memcpy(rc[i], answer->depth, rn[i] * sizeof(Cand));
+          continue;
+        }
+      }
+    }
+#endif
     /* The projections near the others in the order, or all of them if none
      * is (a second pass). #192: the whole chain, however long; only those
      * taken are kept, and only to count the points. */
@@ -5956,8 +6087,12 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       cl = 0;
       onept = 1;
       a = 0;
-      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r]) {
+      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = prev[r]) {
         seen++;
+#if VH_HOST_THREAD
+        if (answer && !pass)
+          resolve_visit(&sel, (int)r);
+#endif
         if (!pass && na) { /* only whether one is near counts (#193: not the nearest) */
           /* |r - anc[a]| <= VC_NEAR for some a. #206: the chain's places
            * fall and the anchors are largest first, so one walk of both:
@@ -6017,6 +6152,15 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       if (pass || !na || near)
         break;
     }
+#if VH_HOST_THREAD
+    if (answer && !cl) { /* clamped choices can also depend on the other vertices' depths */
+      answer->sel = sel;
+      answer->key = ks[i];
+      answer->one = pts == 1 && near;
+      answer->n = rn[i];
+      memcpy(answer->depth, rc[i], rn[i] * sizeof(Cand));
+    }
+#endif
     if (pts != 1 || !near)
       *one = 0;
     if (cl) { /* a clamped point near: drawn at its place, if the order names it alone */
@@ -6033,7 +6177,7 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       rx[i] = 1;
       rp[i][0] = pl_x(&f);
       rp[i][1] = pl_y(&f);
-      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r], seen++) /* its oldest */
+      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = prev[r], seen++) /* its oldest */
         if (res_pl(tab, en, r, &p, &w, &alt, &ccl) && near8p(&f, &p)) {
           rp[i][0] = pl_x(&p);
           rp[i][1] = pl_y(&p);
@@ -8757,6 +8901,10 @@ int psx_vcache_get(uint32_t ref, VCacheVert *out) {
 }
 
 void psx_vcache_enable(int mode) {
+#if VH_HOST_THREAD
+  const char *const full = getenv("VC_RESOLVE_FULL");
+  s_resolve_full = full && !strcmp(full, "1");
+#endif
   pend_flush(); /* #259 (FR_AHEAD) */
 #ifndef __vita__
   { /* #221: VC_OVERFLOW=0, the probe's 32 slots as before (host builds) */

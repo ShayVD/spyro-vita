@@ -212,6 +212,15 @@ target_compile_definitions(test_vcache_full PRIVATE VH_TEST=1)
 target_compile_options(test_vcache_full PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_vcache_full PRIVATE -m32 -no-pie)
 add_test(NAME vcache_full COMMAND test_vcache_full)
+# #383: resolve full logs on request. Mutant 83 reuses a different selection.
+add_test(NAME vcache_full_resolve COMMAND test_vcache_full)
+set_tests_properties(vcache_full_resolve PROPERTIES ENVIRONMENT "VC_TEST_RESOLVE=1;VC_RESOLVE_FULL=1")
+# 84 drops a repeated selection instead of copying its depths.
+foreach(m 83 84)
+  add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
+  set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT "VC_TEST_RESOLVE=1;VC_RESOLVE_FULL=1;VC_FULL_MUTANT=${m}")
+  spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")
+endforeach()
 # #401: the same cases with grid_corner=0, but the rule's own
 add_test(NAME vcache_full_grid0 COMMAND test_vcache_full)
 set_tests_properties(vcache_full_grid0 PROPERTIES ENVIRONMENT VC_FULL_GRID0=1)
