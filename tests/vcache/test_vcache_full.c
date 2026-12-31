@@ -12,7 +12,7 @@
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
  * VC_FULL_GRID0=1: the same with grid_corner=0, without the rule's own cases (#401).
- * VC_FULL_MUTANT=27|28|31|32|43-52|58-65 (vcache.c VH_MUTANT; the test must fail): 27 the
+ * VC_FULL_MUTANT=27|28|31|32|43-52|58-65|82 (vcache.c VH_MUTANT; the test must fail): 27 the
  * order read to the log's end only; 28 the overflow read for SkyDraw's polygons
  * only; 31 an entry whose projections all lie past the log's end keeps the place
  * it had in an earlier frame; 32 the order not read again when the frame has
@@ -28,7 +28,7 @@
  * point of the grid on a corner's pixel, 61 with every grid's row 3 long; 62 of two that
  * fit, the second; 63 only a corner's last eight projections are looked at; 64 a
  * corner the full table had no entry for counts as not in place, 65 the moved one is taken though its
- * new pixel is such a key. (30 and 42, no mutant: no memory for the places past
+ * new pixel is such a key. 82 counts two corners on one pixel twice. (30 and 42, no mutant: no memory for the places past
  * the log, which the test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
@@ -711,6 +711,30 @@ static void grid_own(const char *what, int w, int before, int model, int again, 
 
 /* what isn't the moved point keeps its own: a triangle along the grid's edge and another
  * face's quad with a corner really projected on that pixel, and a model's quad */
+/* Edge-on grid. The first two corners project to one pixel. */
+static void grid_shared_pixel(int before) {
+  Pt3 g[9], v;
+  uint32_t key[9], q[4], to;
+  VCacheVert a[4];
+  int i;
+  face(g, 3, -200, 700);
+  g[1] = g[0];
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  to = moved(key[4]);
+  name_moved(to, 4);
+  v = on(to, 900);
+  q[0] = key[0], q[1] = key[1], q[2] = to, q[3] = rtps((Pt3){-420, 380, 1200});
+  draw("EnvDraw", q, 4, a);
+  at("one supporting pixel", before, &a[2], to, v);
+  q[3] = key[3];
+  draw("EnvDraw", q, 4, a);
+  at("two supporting pixels", before, &a[2], to, g[4]);
+  frame_end();
+}
+
 static void grid_not(int before) {
   Pt3 g[25], h[4], v;
   uint32_t key[25], q[4], to;
@@ -900,6 +924,7 @@ static void grid_corners(void) {
         grid_own("a grid drawn twice", w, k_at[i], m, 1, 1);
         grid_own("a grid drawn 20 times", w, k_at[i], m, 19, 1);
       }
+    grid_shared_pixel(k_at[i]);
     grid_not(k_at[i]);
     grid_beside(k_at[i], 0);
     grid_beside(k_at[i], 1);

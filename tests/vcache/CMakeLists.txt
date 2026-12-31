@@ -215,7 +215,7 @@ add_test(NAME vcache_full COMMAND test_vcache_full)
 # #401: the same cases with grid_corner=0, but the rule's own
 add_test(NAME vcache_full_grid0 COMMAND test_vcache_full)
 set_tests_properties(vcache_full_grid0 PROPERTIES ENVIRONMENT VC_FULL_GRID0=1)
-foreach(m 27 28 31 32 43 44 45 46 47 48 49 50 51 52 58 59 60 61 62 63 64 65)
+foreach(m 27 28 31 32 43 44 45 46 47 48 49 50 51 52 58 59 60 61 62 63 64 65 82)
   add_test(NAME vcache_full_mutant${m} COMMAND test_vcache_full)
   set_tests_properties(vcache_full_mutant${m} PROPERTIES ENVIRONMENT VC_FULL_MUTANT=${m})
   spyro_mutant_test(vcache_full_mutant${m} "test_vcache_full: FAILED")

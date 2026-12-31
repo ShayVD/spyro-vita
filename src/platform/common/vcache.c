@@ -6380,6 +6380,7 @@ static __attribute__((noinline)) int grid_corner(int pres, short *const *xy, con
     const int *off;
     const uint16_t *prev;
     unsigned hits = 0;
+    const short *support = NULL;
     int last, bad = 0;
     if (!(tb->gk[b / 32] >> b % 32 & 1))
       continue;
@@ -6409,18 +6410,25 @@ static __attribute__((noinline)) int grid_corner(int pres, short *const *xy, con
       unsigned q;
       if (j == i)
         continue;
-      hits += (unsigned)none[j];
-      if (ks[j] < 0)
+      if (ks[j] < 0 && !none[j])
         continue;
       /* its projections, the last first, down to the grid's: however many models' points or
        * later faces' lie on that pixel (level 51 has nine; mutant 63 stops after eight). They end: ord_prevs (only mutant 31's go round) */
-      for (q = tb->last[ks[j]]; q != VC_NOSEQ && (int)q >= first && !(VH_MUTANT(63) && m == 8) && !(VH_MUTANT(31) && m == 4096); q = prev[q], m++) {
+      for (q = none[j] ? VC_NOSEQ : tb->last[ks[j]]; q != VC_NOSEQ && (int)q >= first && !(VH_MUTANT(63) && m == 8) && !(VH_MUTANT(31) && m == 4096); q = prev[q], m++) {
         const int d = (int)q - (int)o->r;
         hit |= d == want;
         in |= d <= o->back; /* a point of this grid */
       }
-      hits += (unsigned)hit;
       bad |= in && !hit;
+      /* An edge-on grid can project two corners to one pixel. Check both
+       * positions for conflicts, but require two distinct supporting pixels. */
+      if (hit || none[j]) {
+        if (!support) {
+          support = xy[j];
+          hits = 1;
+        } else if (VH_MUTANT(82) || support[0] != xy[j][0] || support[1] != xy[j][1])
+          hits = 2;
+      }
     }
     if (hits < (VH_MUTANT(58) ? 1u : 2u) || (bad && !VH_MUTANT(60))) /* (58: one is enough; 60: whatever else is there) */
       continue;
