@@ -711,8 +711,6 @@ static void grid_own(const char *what, int w, int before, int model, int again, 
   frame_end();
 }
 
-/* what isn't the moved point keeps its own: a triangle along the grid's edge and another
- * face's quad with a corner really projected on that pixel, and a model's quad */
 /* Edge-on grid. The first two corners project to one pixel. */
 static void grid_shared_pixel(int before) {
   Pt3 g[9], v;
@@ -734,9 +732,16 @@ static void grid_shared_pixel(int before) {
   q[3] = key[3];
   draw("EnvDraw", q, 4, a);
   at("two supporting pixels", before, &a[2], to, g[4]);
+  /* Keep the two distinct witnesses at 1 and 3. Position 0 is now a
+   * different point of this grid, which must veto the move (mutant 60). */
+  q[0] = key[2];
+  draw("EnvDraw", q, 4, a);
+  at("two supporting pixels and a conflict", before, &a[2], to, v);
   frame_end();
 }
 
+/* what isn't the moved point keeps its own: a triangle along the grid's edge and another
+ * face's quad with a corner really projected on that pixel, and a model's quad */
 static void grid_not(int before) {
   Pt3 g[25], h[4], v;
   uint32_t key[25], q[4], to;

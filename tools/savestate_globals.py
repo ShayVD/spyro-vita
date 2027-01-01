@@ -53,6 +53,8 @@ CONSTANT = {
     # the queued pieces' corners, the renderer's own list and the bytes its pieces use
     "env_hand.c:s_near", "env_hand.c:s_grid_at", "env_hand.c:s_last_at",
     "env_hand.c:s_eye", "env_hand.c:s_eyes", "env_hand.c:s_lost",
+    "env_hand.c:s_whole",       # #402: depth range for the two Subdiv4x4Pass calls.
+                                # Cleared before SplitLast, including on early exhaustion.
     "port.c:s_kuseg_sink",      # the native build's sink for stray stores, never read (D106)
     # a record's faces copied while the presenter draws beside the game's draw (D126):
     # written by ReplaceFaces, emptied by RestoreFaces in the same record, never across ticks
