@@ -161,3 +161,9 @@ add_executable(test_pres_pressure test_pres_pressure.c)
 target_compile_options(test_pres_pressure PRIVATE ${SPYRO_HOST_FLAGS})
 target_link_options(test_pres_pressure PRIVATE -m32 -no-pie)
 add_test(NAME pres_pressure COMMAND test_pres_pressure)
+
+# #412. A GPU copy can contain nonzero bytes and still give an all-black frame.
+add_executable(test_readback test_readback.c)
+target_compile_options(test_readback PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_readback PRIVATE -m32 -no-pie)
+add_test(NAME readback_rgb555 COMMAND test_readback)

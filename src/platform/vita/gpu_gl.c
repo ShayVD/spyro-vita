@@ -32,6 +32,7 @@
  * vertex (XVertex); with all off the draws are as before. */
 #include "vita.h"
 #include "draw_limit.h"
+#include "readback.h"
 
 #include <assert.h> /* PsyCross headers use static_assert */
 #include <math.h>
@@ -2434,7 +2435,7 @@ static void readback(Target *t) {
     /* Vita3K can return zeroes (D35). Ignore alpha. A legitimate fade to
      * black can safely take the slow path too. Don't touch VRAM first. */
     const uint8_t *p = buf, *end = buf + (size_t)t->w * t->h * 4;
-    while (p < end && !(p[0] | p[1] | p[2]))
+    while (p < end && !vita_readback_pixel(p))
       p += 4;
     if (p == end) {
       s_st.terrain_retry++;
@@ -2448,7 +2449,7 @@ static void readback(Target *t) {
     const uint8_t *s = buf + (size_t)i * t->w * 4;
     uint16_t *d = s_vram + ((t->y + i) & (VH - 1)) * VW;
     for (j = 0; j < t->w; j++, s += 4)
-      d[(t->x + j) & (VW - 1)] = (uint16_t)(s[0] >> 3 | (s[1] >> 3) << 5 | (s[2] >> 3) << 10);
+      d[(t->x + j) & (VW - 1)] = vita_readback_pixel(s);
   }
 done:
   t->cpu_stale = 0;
