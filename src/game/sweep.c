@@ -365,7 +365,10 @@ static const Vector3D *portal_pt(const Portal *p, int k) {
 
 /* The portal to L, approached from side (s_try & 1): Spyro out along its
  * facing (square to the arch's widest span), at its foot, facing it, and
- * steered through the middle of the arch. Farther out on later tries. */
+ * steered through the middle of the arch. After the longer approaches,
+ * try each side close up twice. Placement keeps the previous run's motion:
+ * at the 60 -> 63 arch it can carry Spyro away before steering starts on
+ * the first close pass (#364). Leave the game's physics and entry test alone. */
 static void portal_place(const Portal *p) {
   int nx = 1, ny = 0, len, k, j, minz = p->m_Center.z, d, npt;
   int side = (s_try & 1) ? -1 : 1;
@@ -550,7 +553,7 @@ int spyro_sweep_vblank(int vblank) {
         s_shot(name);
         s_log("sweep: portal %d: try %d over, Spyro at (%d,%d,%d), closest %d", st->to, s_try,
               g_Spyro.m_Position.x, g_Spyro.m_Position.y, g_Spyro.m_Position.z, s_best);
-        if (++s_try >= 8) {
+        if (++s_try >= 10) {
           step_end(vblank, 0, "Spyro never went in");
           return 0;
         }

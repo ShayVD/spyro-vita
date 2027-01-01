@@ -193,7 +193,7 @@ python3 tools/oracle/route_pairs.py logs/run18-host-routeA-merged logs/run13-ora
 The balloon crash (D283) needed a ride played at the owner's settings, and the tour only warps. So `--sweep` (`src/game/sweep.c`) plays every way the game moves between levels, from a new game, closed-loop on the game's own state, in one run. It takes over once the `--pad` script (the new game) is done and Artisans plays, with what the LEVELS OPEN cheat stores (typed in memory, since the PAL inventory has none) and 99 lives, then plays 70 steps in this order:
 
 1. Each homeworld, 10 to 60. For each level 11-15 ... 61-64:
-   - **in by its portal:** Spyro is poked down in front of the arch (its outline from `g_Portals`; `m_Center` is really the outline's first point, `loaders.c`), facing it, 700, 1,200, 1,700 then 300 units out, from both sides. The pad then steers him through the middle and jumps in near it. From there on it's the portal surface (`special_surfaces.c` type 6) and gamestate 1.
+   - **in by its portal:** Spyro is poked down in front of the arch (its outline from `g_Portals`; `m_Center` is really the outline's first point, `loaders.c`), facing it, 700, 1,200, 1,700 then 300 units out, from both sides. The sweep repeats the 300-unit pair once if needed (#364). Motion left over from the previous approach can carry Spyro away from the arch before steering starts. The pad then steers him through the middle and jumps in near it. From there on it's the portal surface (`special_surfaces.c` type 6) and gamestate 1.
    - **out:** by the exit vortex where the level has one. Spyro is held just above the vortex moby (class 9), inside the height window `moby_update.c` case 9 takes him from (`m_0x0c`, or 0x2000), until it holds him (`m_ControlFlags` 0x80008000). Otherwise by EXIT LEVEL: Start, Down to item 3, Cross (`update.c`), and in the flight results Down to item 1 and Cross (`flight.c`).
    - Stone Hill (11) is entered twice: EXIT LEVEL first (the ground kind), then its vortex.
    - The flight levels (15, 25, ..., 55) have no vortex: EXIT LEVEL and their results.
@@ -212,6 +212,8 @@ Whenever the sweep moves Spyro, the camera goes with him, behind and above: left
 ```bash
 TC_TIMEOUT=14400 tools/tc env SPYRO_SWEEP=1 ctest --test-dir build/linux32 -L sweep -j5 --output-on-failure   # TC_TIMEOUT: docs/host-build.md, "Time limits"
 python3 tests/sweep/sweep_check.py --report build/linux32/sweep_us_owner/out.txt us_owner   # again, from the log
+# Optional #364 regression for the 60 → 63 portal and the exit back to 60
+tools/tc env SPYRO_SWEEP=1 python3 tests/sweep/sweep_check.py /work/build/linux32/src/platform/linux32/spyro /work /work/build/linux32/sweep_us_wide_4x us_wide_4x
 ```
 
 | Row | Disc | Settings | Steps ok | Loading draws (beyond 1x) | Ends at vblank | Run time |

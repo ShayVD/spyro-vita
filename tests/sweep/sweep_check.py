@@ -35,6 +35,9 @@ OWNER = ["--tick60", "--interp", "--widescreen", "--draw-distance", "4", "--nati
 OWNER_ENV = {"SPYRO_TERRAIN_GPU": "1", "VC_HANDOVER": "4"}
 ROWS = {
     "us_1x": ("disc/files", "tools/oracle/pads/newgame_host.txt", []),
+    # Manual regression for #364, without the owner's camera and renderer options.
+    "us_wide_4x": ("disc/files", "tools/oracle/pads/newgame_host.txt",
+                   ["--tick60", "--interp", "--widescreen", "--draw-distance", "4"]),
     "us_owner": ("disc/files", "tools/oracle/pads/newgame_host.txt", OWNER),
     "pal_1x": ("disc/files-pal", "tools/oracle/pads/newgame_pal60_host_en.txt", ["--region-dev"]),
     "pal_owner": ("disc/files-pal", "tools/oracle/pads/newgame_pal60_host_en.txt",
