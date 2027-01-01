@@ -49,6 +49,7 @@
  * --peek: log N words of PS1 RAM from hex ADDR with every shot.
  * --tour: after the pad script, visit levels with the level-warp cheat, run
  *   the credits or an ending (src/platform/linux32/tour.c).
+ * --sweep-fast: tests/sweep only, omit terrain pixels outside portal retries.
  * --sweep: after the pad script and the tour, play every portal, exit
  *   vortex, EXIT LEVEL kind and balloonist ride (src/game/sweep.c, D285);
  *   exits when done: 0 if every step went through, 3 if one failed, 4 if
@@ -672,7 +673,9 @@ int main(int argc, char **argv) {
       TAKE();
       if (host_tour_set(val) != 0)
         usage();
-    } else if (strcmp(a, "--sweep") == 0) {
+    } else if (strcmp(a, "--sweep") == 0 || strcmp(a, "--sweep-fast") == 0) {
+      if (strcmp(a, "--sweep-fast") == 0)
+        g_host_opts.sweep_needs_pixels = spyro_sweep_needs_pixels;
       spyro_sweep_init(host_log, sweep_shot);
     } else if (strcmp(a, "--tour-stay") == 0) {
       TAKE();

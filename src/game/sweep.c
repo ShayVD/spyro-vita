@@ -142,6 +142,15 @@ void spyro_sweep_init(void (*log)(const char *fmt, ...), void (*shot)(const char
 }
 
 int spyro_sweep_active(void) { return s_on && !s_done; }
+
+/* Successful sweeps save only portal retries, after 300 vblanks in phase 2.
+ * Warm both display buffers before then, including after a fall sets s_t to
+ * 290. For an unexpected step failure sweep_check.py replays in full. */
+int spyro_sweep_needs_pixels(void) {
+  return !spyro_sweep_active() ||
+         (s_i >= 0 && s_steps[s_i].kind == K_PORTAL && s_phase == 2 && s_t >= 290);
+}
+
 /* 1 once every step has ended; *code: 0 all went through, 3 a step
  * failed, 4 a stray store */
 int spyro_sweep_done(int *code) {

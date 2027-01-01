@@ -546,6 +546,12 @@ static int soft_terrain(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_DRAW
     __atomic_fetch_add(&g_terrain_stats.lost, 1, __ATOMIC_RELAXED);
     return 0;
   }
+#ifndef GR_SetupClipMode
+  /* Still build and validate the index list and report the draw. Only the
+   * headless sweep test can opt out of rasterising unseen terrain (#372). */
+  if (g_host_opts.sweep_needs_pixels && !g_host_opts.sweep_needs_pixels())
+    return 1;
+#endif
   for (y = s_clip_y0; y <= s_clip_y1; y++)
     memset(s_depth + y * VW, 0, VW * sizeof *s_depth);
   s_depth_on = 1;

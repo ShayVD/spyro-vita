@@ -52,6 +52,7 @@ void spyro_moby_dump(const char *path); /* level mobys as TSV (trace.c) */
 void spyro_sweep_init(void (*log)(const char *fmt, ...), void (*shot)(const char *name));
 int spyro_sweep_vblank(int vblank); /* buttons, or -1 */
 int spyro_sweep_active(void);
+int spyro_sweep_needs_pixels(void);
 int spyro_sweep_done(int *code); /* 1 when over; code 0, 3 or 4 */
 
 /* Function-level oracle replay (src/game/oracle_replay.c). */

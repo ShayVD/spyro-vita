@@ -13,6 +13,7 @@ typedef struct {
   int frames;          /* exit once this many vblanks have passed; 0 = never */
   int shots[HOST_MAX_SHOTS];
   int nshots;
+  int (*sweep_needs_pixels)(void); /* only for the headless transition test */
   int shot_every;      /* 0 = off */
   const char *shot_dir;
   int vram_shot;       /* also dump the whole VRAM at each shot */
