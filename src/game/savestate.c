@@ -654,10 +654,12 @@ int savestate_hash(char tags[][5], uint32_t *hashes, int max) {
 
 void savestate_vram_hash(uint32_t h[4]) {
   const uint16_t *v = savestate_plat_vram(PSX_STATE_SAVE);
+  const int height = g_Region == PSX_REGION_PAL ? 256 : 240;
+  const int copy = g_Region == PSX_REGION_PAL ? 256 : 224;
   int y;
   h[0] = h[1] = h[2] = h[3] = 0x811C9DC5u;
   for (y = 0; y < 512; y++, v += 1024) {
-    const int left = y < 240 ? 0 : y < 480 ? 1 : 3, mid = y < 224 ? 2 : 3;
+    const int left = y < height ? 0 : y < height * 2 ? 1 : 3, mid = y < copy ? 2 : 3;
     h[left] = hash32((const unsigned char *)v, 1024, h[left]);
     h[mid] = hash32((const unsigned char *)(v + 512), 512, h[mid]);
     h[3] = hash32((const unsigned char *)(v + 768), 512, h[3]);

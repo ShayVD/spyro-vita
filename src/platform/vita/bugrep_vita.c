@@ -490,6 +490,8 @@ static int write_report(int vblank) {
   for (i = 0; i < n; i++)
     fprintf(f, "hash.%s=%08x\n", tags[i], (unsigned)hashes[i]);
   savestate_vram_hash(vram);
+  if (g_Region == PSX_REGION_PAL) /* older PAL reports used the US hash boundaries */
+    fprintf(f, "vram.height=256\n");
   fprintf(f, "vram.picture0=%08x\nvram.picture1=%08x\nvram.copy=%08x\nvram.textures=%08x\n",
           (unsigned)vram[0], (unsigned)vram[1], (unsigned)vram[2], (unsigned)vram[3]);
   fprintf(f, "[notes]\n");
