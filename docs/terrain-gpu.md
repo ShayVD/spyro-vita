@@ -668,17 +668,19 @@ The count isn't highest at the longest distance: a sector in the band where it f
 | Stone Hill | 206 | 285 | 966 |
 | Lofty Castle | 74 | 172 | 551 |
 
-**Pictures, mode 0 against mode 1 at a held 4x.** Nothing is missing anywhere. The differences are the classes of 5c to 5e (straighter texture lines, outlines, one-pixel edges):
+**Pictures, mode 0 against mode 1 at a held 4x.** Most differences are the classes of 5c to 5e (straighter texture lines, outlines, one-pixel edges). The Artisans view inside terrain also differs in visibility.
 
 | Where | What | Most pixels over 32 that differ by more than a 2-pixel shift |
 |---|---|---|
-| #354's examples 1 to 3 (PC, 1920x1088) | Every face is there at 2x and 4x | 1,109; 4,763 on a horizon line that only mode 0 loses |
+| #354's examples 1 to 3 (PC, 1920x1088) | The wall at the camera in example 3 covers the sea in mode 1 at 2x and 4x | 1,109; 4,763 on a horizon line that only mode 0 loses |
 | The six levels with semi-transparent faces (host, 960x544) | Water and glass end with the land | 131 to 5,206: textures on near ground and walls |
 | Gnasty's World, Alpine Ridge (many moving vertices; PC) | Whole | 241; 30,636 where the camera is inside a rock (below) |
 | Artisans, Toasty, Stone Hill, Dark Hollow (Vita3K, 2x and 4x) | The same to the eye | |
 
 - **Camera inside terrain (#374).** Neither difference below comes from draw distance. We ran the US disc in PCSX-Redux with the software GPU and set the camera at `CameraUpdateMatrices` using poses from the host replay. The original framing is narrower and the player is elsewhere. Compare terrain landmarks in `runtime/autopilot/runs/vita/issue-374-1/` with the archived PC shots in `runtime/autopilot/runs/vita/issue-360-1/`.
-  - **Artisans, example 3, vblank 7440.** The original game shows sea and sky to the right of the arch, as mode 0 does. Mode 1 fills that gap with a wall at both 2x and 4x. This visibility difference needs investigation. Compare `pcsx-art/shot-9200.png` and `shot-9600.png` with `ex4/ex3b-{0a,1}/shots/shot-7440.png`. The camera position was (69151, 89365, 5905), rotation (0, 160, 1024), occlusion group 3.
+  - **Artisans, example 3, vblank 7440.** The original game shows sea and sky to the right of the arch, as mode 0 does. Mode 1 fills that gap with a wall at both 2x and 4x. Compare `pcsx-art/shot-9200.png` and `shot-9600.png` with `ex4/ex3b-{0a,1}/shots/shot-7440.png`. The camera position was (69151, 89365, 5905), rotation (0, 160, 1024), occlusion group 3.
+    - **Why the wall fills the right side.** At both distances, the near triangle with indices 3184, 3185 and 3186 crosses the eye. Along row 112 its depth falls from 1.75 at x = 320 to 0.51 at x = 480. The GPU clips at zero, so it can draw this whole strip. The software replay clips at one and leaves some sea visible. See `runtime/autopilot/runs/vita/issue-374-2/rays.txt` and `ray.py`.
+    - **Host experiment only.** Skipping near-atlas samples with interpolated depth below two exposed more sea without moving triangle edges. At each distance we sampled the right half every eight pixels across 22 camera placements. The number of samples differing from mode 0 by more than 32 in any colour channel fell from 23,261 to 10,002. Fifteen placements improved and seven tied. All 172 control shots on Metalhead and Alpine Ridge matched the unmodified host. See `fragscores` and `fragwalk.sh` in the same folder. This measures agreement with mode 0. The effect on GPU output and cost still needs testing.
   - **Alpine Ridge, vblank 8260.** The original game also stretches the texture across the rock at lower right. Mode 0 reproduces that smear more closely. Mode 1 keeps the rock in view and shows more texture detail, consistent with the perspective correction in §5e. Compare `pcsx-alpine/shot-11480.png` and `shot-12480.png` with `mv/lvl22-{0a,1}/shots/shot-8260.png`. The replay camera at 8260 was at (99524, 116856, 24971), rotation (0, 529, 3672), occlusion group −1. We checked adjacent poses too because the PC saved the replay one vblank earlier than the archived shot.
 - **Moving textures in an in-between frame don't lag.** Lofty Castle's water and Jacques' lava, 6 vblanks in a row at 30 Hz logic: mode 1's picture is nearest to mode 0's of the same vblank every time.
 
