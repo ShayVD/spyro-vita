@@ -1380,7 +1380,7 @@ vblanks taking at least 16,667 microseconds of CPU work. Read the number after
 was printed. The lines may be out of order.
 
 For a short diagnostic run, add `io_trace=1` with `stats=1`. Each report
-lists the first 32 vblanks with a completed CD read, card file access or missed
+lists the first 32 vblanks with a completed CD read, native XA read-ahead miss, card file access or missed
 display interval. It reports the number omitted if there are more. The default
 is off. A vblank can appear in both the `io vb` and `slow vb` lines.
 
@@ -1397,7 +1397,10 @@ Check adjacent events and the audio queue before attributing a delay to I/O.
   window's count of grains containing silence. A queue sample alone cannot
   establish an audible dropout.
 - For #418 use the state number to distinguish dragon (8), fairy (11) and
-  ordinary play (0). The card counts cover reads and writes through
+  ordinary play (0). Match `xa miss vb` by vblank number. It times raw music
+  sectors read on the game thread when the native worker could not supply
+  them. These reads can happen even when the CD and card counters are zero.
+  The card counts cover reads and writes through
   `MemCardReadFile` and `MemCardWriteFile`. They exclude other operations such
   as directory creation. With tracing enabled, match the following `card vb`
   line by vblank number. Times sum across calls in that tick. Preparation

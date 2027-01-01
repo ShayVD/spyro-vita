@@ -660,6 +660,14 @@ void psx_cdn_stream_start(int lba) {
     ask(0);
 }
 
+static PsxXaWait s_xa_wait;
+
+void psx_cdn_xa_wait_take(PsxXaWait *out) {
+  *out = s_xa_wait;
+  if (s_xa_wait.reads)
+    memset(&s_xa_wait, 0, sizeof s_xa_wait);
+}
+
 int psx_cdn_xa_accept(int lba, unsigned char *raw, const struct PsxXaPcm **pcm) {
   const PsxCdStream *st = psx_cd_stream();
   Chunk *c;
@@ -695,10 +703,18 @@ int psx_cdn_xa_accept(int lba, unsigned char *raw, const struct PsxXaPcm **pcm) 
   }
   s_st.misses++; /* the same bytes, read here */
   ask(k);
-here:
-  if (psx_cd_read_raw(lba, raw) != 0)
-    return 0;
-  return psx_xa_check(raw);
+here: {
+    const unsigned long long start = psx_cd_now();
+    const int rc = psx_cd_read_raw(lba, raw);
+    const unsigned long long elapsed = psx_cd_now() - start;
+    if (!s_xa_wait.reads || elapsed > s_xa_wait.longest_us) {
+      s_xa_wait.lba = lba;
+      s_xa_wait.longest_us = elapsed;
+    }
+    s_xa_wait.reads++;
+    s_xa_wait.us += elapsed;
+    return rc == 0 && psx_xa_check(raw);
+  }
 }
 
 void psx_cdn_xa_release(const struct PsxXaPcm *pcm) {

@@ -573,6 +573,8 @@ static void test_native(const char *what) {
     CdControlB(CdlSetfilter, (u_char *)&filter, 0);
     CdIntToPos(start, &loc);
     CdControlB(CdlReadS, (u_char *)&loc, 0);
+    PsxXaWait wait;
+    psx_cdn_xa_wait_take(&wait);
     psx_cdn_stats(&st0);
     for (lba = start; lba < start + 4000; lba++) {
       int x, y;
@@ -589,6 +591,19 @@ static void test_native(const char *what) {
         diff++;
     }
     psx_cdn_stats(&st);
+    psx_cdn_xa_wait_take(&wait);
+    CHECK(wait.reads == st.misses - st0.misses);
+    /* Jump outside the current read-ahead twice. The slower first
+     * request must keep its LBA even when the second one plays. */
+    clock_step = 100;
+    psx_cdn_xa_accept(start + 1024, rb, NULL);
+    clock_step = 1;
+    psx_cdn_xa_accept(start + 2048, rb, NULL);
+    psx_cdn_xa_wait_take(&wait);
+    CHECK(wait.reads == 2 && wait.lba == start + 1024);
+    CHECK(wait.us > wait.longest_us && wait.longest_us >= 100);
+    psx_cdn_xa_wait_take(&wait);
+    CHECK(!wait.reads && !wait.us && !wait.longest_us && !wait.lba);
     CHECK(diff == 0 && plays > 0 && st.hits > st0.hits);
     printf("native %s: XA %s: 4000 sectors, %d play, %d differ; %u answered from the "
            "read-ahead, %u read here\n", what, f ? "no filter" : "file 1 chan 3", plays, diff,

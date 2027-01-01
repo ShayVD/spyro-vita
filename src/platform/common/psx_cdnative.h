@@ -45,6 +45,15 @@ void psx_cdn_stream_start(int lba);
 int psx_cdn_xa_accept(int lba, unsigned char *raw, const struct PsxXaPcm **pcm);
 void psx_cdn_xa_release(const struct PsxXaPcm *pcm);
 
+/* Game thread only. Take and reset synchronous XA fallback reads. These
+ * are separate from the game's CdRead requests and the worker's chunks. */
+typedef struct {
+  unsigned reads;
+  unsigned long long us, longest_us;
+  int lba;
+} PsxXaWait;
+void psx_cdn_xa_wait_take(PsxXaWait *out);
+
 /* Counts since the start, read across threads (approximate while it runs). */
 typedef struct {
   /* CdRead on the worker: file-system calls, KB, time in them (us); the

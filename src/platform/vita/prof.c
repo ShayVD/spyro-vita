@@ -7,6 +7,7 @@
 #include "vita.h"
 #include "watchdog.h"
 #include "psx_cdimage.h"
+#include "psx_cdnative.h"
 #include "psx_hooks.h"
 #include "encore/platform.h"
 #include "../../game/where_port.h"
@@ -94,6 +95,7 @@ typedef struct {
   int vb;
   PortWhere where;
   PsxCdWait cd;
+  PsxXaWait xa;
   unsigned reads, writes, card_us;
   CardTimes card;
   int queued, late;
@@ -109,15 +111,17 @@ static unsigned s_events;
 
 static void slow_frame(int vb, int late, uint64_t busy) {
   PsxCdWait cd;
+  PsxXaWait xa;
   int i, slot = 0;
   psx_cd_wait_take(&cd);
+  psx_cdn_xa_wait_take(&xa);
   unsigned reads = s_card_reads, writes = s_card_writes, card_us = s_card_us;
   CardTimes card = s_card_times;
   s_card_times = (CardTimes){0};
   s_card_reads = s_card_writes = s_card_us = 0;
   if (!g_vita_opts.stats)
     return;
-  const int event = g_vita_opts.io_trace && (cd.loads || reads || writes || late);
+  const int event = g_vita_opts.io_trace && (cd.loads || xa.reads || reads || writes || late);
   const int trace = event && s_events++ < IO_COUNT;
   if (busy < 16667 && !trace)
     return;
@@ -128,7 +132,7 @@ static void slow_frame(int vb, int late, uint64_t busy) {
   }
   const int slow = busy >= 16667 && busy > s_slow[slot].busy;
   if (slow || trace) {
-    SlowFrame f = {.busy = busy, .vb = vb, .cd = cd, .reads = reads, .writes = writes,
+    SlowFrame f = {.busy = busy, .vb = vb, .cd = cd, .xa = xa, .reads = reads, .writes = writes,
                    .card_us = card_us, .card = card,
                    .queued = enc_audio_queued(), .late = late};
     port_where(&f.where);
@@ -191,6 +195,9 @@ void prof_report(int vblank) {
              f->vb, f->late, f->where.level, f->where.gamestate, f->where.load_stage,
              (unsigned)f->busy, f->cd.loads, (unsigned)f->cd.wait_us, (unsigned)f->cd.longest_us,
              f->cd.lba, f->cd.sectors, f->reads, f->writes, f->card_us, f->queued);
+    if (f->xa.reads)
+      vita_log("xa miss vb %d: %u sectors read here in %u us, longest %u us at LBA %d",
+               f->vb, f->xa.reads, (unsigned)f->xa.us, (unsigned)f->xa.longest_us, f->xa.lba);
     if (f->reads || f->writes)
       vita_log("card vb %d: prep %u us, open %u us, transfer %u us, close %u us",
                f->vb, f->card.us[CARD_PREP], f->card.us[CARD_OPEN],
