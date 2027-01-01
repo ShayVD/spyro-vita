@@ -49,6 +49,18 @@ static inline int pres_sphere_angles(short *rot, int az, int el, const int *off)
   return bad;
 }
 
+/* Particle slots (#365). A hole (0xFE) can have live slots after it.
+ * Beyond either end marker the bytes can belong to a much older list. */
+static inline int pres_particle_end(int prev_type, int cur_type) {
+  return prev_type == 0xFF || cur_type == 0xFF;
+}
+
+/* A class 1 puff starts at zero and ages on each update. A culled puff's
+ * replacement can also be zero ticks old in the very next snapshot. */
+static inline int pres_particle_age(int cls, int prev, int cur) {
+  return !(cls == 1 && cur == 0) && cur >= prev && cur - prev <= 16;
+}
+
 /* ---- line particles: a streak between two positions ----
  *
  * Types 1 and 4 are drawn from m_Position to m_Line.m_End

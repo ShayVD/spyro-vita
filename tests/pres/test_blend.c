@@ -10,7 +10,7 @@
  *  - the credits' letters: flight, landing and fall in between, the dash's
  *    record taken for another letter not blended;
  *  - the bull's reversal: turn and pose from one tick; other turns blended.
- * BLEND_MUTANT=1..4 puts one rule back as it was; each must fail. */
+ * BLEND_MUTANT=1..6 puts one rule back as it was; each must fail. */
 #include <stdio.h>
 #include <string.h>
 
@@ -62,6 +62,31 @@ static void camera(void) {
     r[2] = (short)(r[2] + 2), keep[2] = r[2];
     want(!pres_sphere_angles(r, t[i].az, t[i].el, off) && !memcmp(r, keep, sizeof r), "right angles touched", r[2], keep[2]);
   }
+}
+
+/* The old list ends before a stale point with a plausible timer. */
+static int age_matches(int cls, int prev, int cur) {
+#if BLEND_MUTANT == 6
+  return cur >= prev && cur - prev <= 16;
+#else
+  return pres_particle_age(cls, prev, cur);
+#endif
+}
+static void particle_slots(void) {
+  const unsigned char prev[] = {0xFE, 2, 0xFF, 0};
+  const unsigned char cur[] = {0, 2, 0, 0};
+  int i;
+  for (i = 0; i < 4; i++)
+    if (BLEND_MUTANT == 5 ? cur[i] == 0xFF : pres_particle_end(prev[i], cur[i]))
+      break;
+  want(i == 2, "previous end after a hole", i, 2);
+  want(pres_particle_end(0, 0xFF), "current end", 0, 0xFF);
+  want(!pres_particle_end(2, 0xFE), "current hole", 2, 0xFE);
+  want(!age_matches(1, 0, 0), "replacement puff", 0, 0);
+  want(pres_particle_age(1, 0, 1), "aging puff", 0, 1);
+  want(pres_particle_age(66, 0, 0), "unchanged point timer", 0, 0);
+  want(pres_particle_age(66, 4, 20) && !pres_particle_age(66, 4, 21), "timer limit", 4, 20);
+  want(!pres_particle_age(66, 7, 6), "timer reset", 7, 6);
 }
 
 /* ---- line particles ---- */
@@ -208,6 +233,7 @@ static void reversal(int wn, int wd) {
 int main(void) {
   int wd, wn;
   camera();
+  particle_slots();
   for (wd = 2; wd <= 24; wd++)
     for (wn = 1; wn < wd; wn++) {
       if (wd > 6 && wn % 5 != 1)
