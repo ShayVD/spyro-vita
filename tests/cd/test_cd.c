@@ -569,10 +569,28 @@ static void test_native(const char *what) {
     int start = 60000, diff = 0, plays = 0;
     PsxCdnStats st0, st;
     CdInit();
+    /* The second pass deliberately predicts the wrong channel and position. */
+    PsxCdStream before = *psx_cd_stream();
+    CHECK(!psx_cdn_prefetch_music(start, -1) && !psx_cdn_prefetch_music(start, 8));
+    CHECK(!psx_cdn_prefetch_music(0, 3));
+    if (!strcmp(what, "image")) {
+      /* The previous pass ends with a forced miss. Its worker may still own slot 0. */
+      int tries = 0;
+      while (tries < 500 && !psx_cdn_prefetch_music(start + f, 3 - f)) {
+        usleep(1000);
+        tries++;
+      }
+      CHECK(tries < 500);
+      CHECK(!psx_cdn_prefetch_music(start + f, 3 - f));
+    } else {
+      CHECK(!psx_cdn_prefetch_music(start, 3));
+    }
+    CHECK(!memcmp(&before, psx_cd_stream(), sizeof before));
     CdControlB(CdlSetmode, &mode, 0);
     CdControlB(CdlSetfilter, (u_char *)&filter, 0);
     CdIntToPos(start, &loc);
     CdControlB(CdlReadS, (u_char *)&loc, 0);
+    CHECK(!psx_cdn_prefetch_music(start + 32, 2));
     PsxXaWait wait;
     psx_cdn_xa_wait_take(&wait);
     psx_cdn_stats(&st0);
@@ -675,6 +693,9 @@ int main(int argc, char **argv) {
     if (psx_cd_open(argv[3]) || g_Region != PSX_REGION_PAL || psx_cdn_start())
       return 1;
     test_async_read(argv[2]);
+    CHECK(psx_cdn_prefetch_music(130523, 2));
+    CHECK(!psx_cdn_prefetch_music(130523, 2));
+    CHECK(!psx_cd_stream()->active);
     return failures ? 1 : 0;
   }
   test_spu_transfer();

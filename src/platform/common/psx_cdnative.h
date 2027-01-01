@@ -18,6 +18,8 @@ extern int g_psx_cd_native; /* 1 once psx_cdn_start has started the worker */
 /* The platform's switch on: starts the worker thread and sets
  * g_psx_cd_native. 0, or -1 (the sector reads as before). */
 int psx_cdn_start(void);
+/* Queue just the first XA chunk while music is paused. Returns 1 if queued. */
+int psx_cdn_prefetch_music(int lba, int channel);
 /* The worker's thread id (the Vita's SceUID), 0 if none. */
 int psx_cdn_thread(void);
 /* 1 while the worker reads or decodes, 0 while it waits (watchdog lines) */

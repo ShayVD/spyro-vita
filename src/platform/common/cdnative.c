@@ -625,12 +625,12 @@ static int same_filter(const Chunk *c, const PsxCdStream *st) {
  * chunk k or one the head has left (k - NCHUNK or before, another stream's),
  * so a slot is taken unless the worker is reading it or the mixer still
  * holds its PCM; the next sector asks again. */
-static void ask(int k) {
-  const PsxCdStream *st = psx_cd_stream();
+static int ask_chunks(const PsxCdStream *st, int base, int k, int count) {
+  int requested = 0;
   int j;
-  for (j = k; j < k + NCHUNK; j++) {
+  for (j = k; j < k + count; j++) {
     Chunk *c = &s_chunk[j % NCHUNK];
-    int lba = s_base + j * CHUNK, state = __atomic_load_n(&c->state, __ATOMIC_ACQUIRE);
+    int lba = base + j * CHUNK, state = __atomic_load_n(&c->state, __ATOMIC_ACQUIRE);
     if (state != C_FREE && c->lba == lba && same_filter(c, st))
       continue;
     if (state == C_WANTED) {
@@ -649,7 +649,26 @@ static void ask(int k) {
     c->predecode = g_psx_spu_native;
     __atomic_store_n(&c->state, C_WANTED, __ATOMIC_RELEASE);
     sem_signal(s_work);
+    requested++;
   }
+  return requested;
+}
+
+static void ask(int k) {
+  ask_chunks(psx_cd_stream(), s_base, k, NCHUNK);
+}
+
+int psx_cdn_prefetch_music(int lba, int channel) {
+  PsxCdLoc loc;
+  if (!g_psx_cd_native || !s_started || psx_cd_stream()->active || lba <= 0 ||
+      (unsigned)channel >= 8 || !psx_cdimage_path() || psx_cdimage_pbp() ||
+      psx_cd_locate(lba, &loc) != 0 || !loc.xa)
+    return 0;
+  /* SetMusicState's resume filter. Leave the live stream and its base alone
+   * until ReadS supplies the actual position and filter. */
+  const PsxCdStream next = {
+      .mode = CdlModeSF | CdlModeRT | CdlModeSpeed, .file = 1, .chan = channel};
+  return ask_chunks(&next, lba, 0, 1);
 }
 
 void psx_cdn_stream_start(int lba) {

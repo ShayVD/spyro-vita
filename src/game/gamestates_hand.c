@@ -38,6 +38,8 @@
 #include "variables.h"
 #include "vector.h"
 #include "region.h"
+#include "music.h"
+#include "psx_cdnative.h"
 #include "psx_region.h"
 #include "region_data.h" /* PortCutsceneTicks (D150) */
 
@@ -989,6 +991,9 @@ static void DragonCount(void) {
   }
   if (dc.m_CutsceneTicks < 0x60 || dc.m_Stage != 6)
     return;
+  /* The level is back. Warm the paused track during the flash before DragonEnd. */
+  if (g_psx_cd_native && (unsigned)g_CdMusic.m_CurrentTrack < PETE_XA_COUNT * PETE_XA_TRACKS)
+    psx_cdn_prefetch_music(g_CdMusic.m_TrackPosition, g_CdMusic.m_CurrentTrack % PETE_XA_TRACKS);
   dc.m_State = DRAGON_END;
   dc.m_CutsceneTicks = 0;
   P32_SET(g_ParticleAllocPtr , P32_GET(g_Particles));
