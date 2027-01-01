@@ -405,10 +405,20 @@ The probes add a varying and may change interpolation precision. A missing marke
 sampler precision difference or a coverage gap.
 
 Match the camera and settings of the original captures before comparing. Run
-`python3 tools/vita/terrain_pixels.py toasty REFERENCE MARKED CLAMPED` with the three capture folders.
+`python3 tools/vita/terrain_pixels.py --compare toasty REFERENCE MARKED CLAMPED` with the three capture folders.
 The Toasty route needs HD shots at 11700, 12000, 12300, 12600, 13200, 13500 and 13700.
 Use `stone` for Stone Hill at 8400 and 9000. The distance is the smallest maximum RGB channel difference
-from the four adjacent pixels. Check the surrounding picture too, since an edge may move between runs.
+from the four adjacent pixels. The comparison counts new magenta pixels absent from both other captures,
+lists up to five examples outside the targets and counts all RGB changes between reference and clamp.
+Check any unexplained differences between mark and clamp before interpreting a changed target. An object
+moving between captures can also change the counts.
+
+At Stone Hill 8400 the two GPU captures in `hw-vh359s1` and `hw-vh359s2` match across the entire RGB frame.
+Four more isolated blue pixels at (538,351), (577,340), (584,338) and (708,303) line up with the two
+original points at (446,377) and (492,364). All six are within 0.04 pixels vertically of the line through
+the endpoints. They differ from every adjacent pixel by at least 93 in one channel. In the CPU capture
+`hw-vh359s0` each has a neighbour within 13. This locates a repeatable edge but does not distinguish an
+out-of-tile texture sample from a gap between faces.
 
 
 The check draws each vertex three times with `glDrawArrays`, and vitaGL's own index list for that holds 49,152 entries (`MAX_IDX_NUMBER`). Until #388 it drew a level in one call, so with over 16,384 near vertices (29 of the 35 levels) it read past the list: in Metalhead 3,753 of 20,137 and 10,031 of 26,415 vertices had no pixel, and up to 2,429 differed. The far shader, under the limit, had 0 differences. It now draws at most 16,384 vertices a call and says so when a level has more than its target's 32,768 pixels (the disc's most is 27,359). The game's terrain uses `glDrawElements` with its own indices and never had this limit. The new check hasn't run on hardware yet; until it has, the near shader there is unproven.
