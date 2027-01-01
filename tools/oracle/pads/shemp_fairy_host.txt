@@ -1,0 +1,35 @@
+# #418 host only (PAL 60 or US). Use a fresh --save directory.
+# --native-draw --widescreen --vcache --interp --draw-distance 4
+# --lod-budget 1000000 --cheat 7218:warp:24 --frames 11400
+# Check the level 24 trace for states 0, 8, 0, 11, 0 and slot 1 for level 24.
+# Place Spyro on the dragon pad once, then let the game handle the rescue.
+# This isolates the interactions and skips the walk to the dragon.
+2 none
+1902 start
+1908 none
+2102 cross
+2108 none
+2402 cross
+2408 none
+2602 cross
+2608 none
+2802 cross
+2808 none
+# g_Spyro.m_Position = (47155, 45107, 19640) at the level 24 crystal.
+@gs=0,level=24 +1082 poke:80078a58=0000b833
+@gs=0,level=24 +1082 poke:80078a5c=0000b033
+@gs=0,level=24 +1082 poke:80078a60=00004cb8
+@gs=8,level=24 +0 none
+# Walk back onto the platform after control returns.
+@gs=0,level=24 +248 left
+@gs=0,level=24 +288 none
+@gs=0,level=24 +308 down+left
+@gs=0,level=24 +342 none
+@gs=0,level=24 +432 right
+@gs=0,level=24 +462 none
+@gs=0,level=24 +582 right
+@gs=0,level=24 +594 none
+@gs=11,level=24 +184 cross
+@gs=11,level=24 +190 none
+@gs=11,level=24 +434 cross
+@gs=11,level=24 +440 none
