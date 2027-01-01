@@ -23,10 +23,9 @@ void psx_cd_set_read_latency(int ticks);
  * poll once a frame) animate the loading screen while the worker reads, as
  * on the PS1 (D159). CdSync(0) and CdReadSync(0) still wait for it, and so
  * does a loop that polls without a vblank between (PortCdLoadPoll, libcd.c).
- * The timing then depends on the file system, so it is off unless asked for:
- * the Vita turns it on for the digital copy only (an image or extracted
- * files complete as before), the host with --cd-async. A setting, not part
- * of a save state. */
+ * Timing depends on the file system. The Vita enables it for digital
+ * copies and real-time disc images (#417). Hosts opt in with --cd-async.
+ * This setting is independent of save states. */
 void psx_cd_set_read_async(int on);
 int psx_cd_read_async(void); /* the setting */
 /* The "cd: asynchronous CdReads" line into out (where each was completed:

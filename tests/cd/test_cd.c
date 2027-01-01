@@ -8,6 +8,7 @@
  * cases run again with the native reads (cdnative.c, D93), which must give
  * every CdRead's buffer and every XA answer the sector reads do. */
 #include "psx_cd.h"
+#include "../../src/platform/vita/cd_policy.h"
 #include "psx_cdimage.h"
 #include "psx_cdnative.h"
 #include "psx_hooks.h"
@@ -638,6 +639,19 @@ int main(int argc, char **argv) {
   char path[512];
   FILE *f;
 
+  if (argc == 2 && !strcmp(argv[1], "--vita-policy")) {
+    for (int rt = 0; rt <= 1; rt++) {
+      CHECK(!vita_cd_async(-1, rt, 0, 0)); /* extracted */
+      CHECK(vita_cd_async(-1, rt, 1, 0) == rt);
+      CHECK(vita_cd_async(-1, rt, 0, 1)); /* digital */
+      for (int mode = 0; mode <= 1; mode++) {
+        CHECK(vita_cd_async(mode, rt, 0, 0) == mode);
+        CHECK(vita_cd_async(mode, rt, 1, 0) == mode);
+        CHECK(vita_cd_async(mode, rt, 0, 1) == mode);
+      }
+    }
+    return failures ? 1 : 0;
+  }
   psx_cd_set_clock(test_clock);
   if (argc == 4 && !strcmp(argv[1], "--async-pal")) {
     snprintf(path, sizeof path, "%s/WAD.WAD", argv[2]);

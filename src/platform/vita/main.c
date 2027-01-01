@@ -156,10 +156,9 @@
  *                       (default 1; D158)
  *       cd_async=0|1    with cd_native=1: 0, a CdRead completes inside
  *                       CdRead; 1, at the first vblank after the worker is
- *                       done, so the loaders animate meanwhile (D159). Not
- *                       set: 1 for the digital copy, whose reads are slow
- *                       enough to freeze the loading screen, 0 for a disc
- *                       image or extracted files, as before D159
+ *                       done, so the loaders animate meanwhile (D159).
+ *                       Defaults to 1 for digital copies and real-time disc
+ *                       images, 0 for other sources and virtual-clock images.
  *       gpu_opaque=0    every atlas triangle drawn with the discard shader
  *                       (default 1: with gpu=1 and tex_cache=1, triangles
  *                       whose texture blocks have no transparent or
@@ -459,6 +458,7 @@
 #include "watchdog.h"
 #include "psx_arena.h"
 #include "psx_cdimage.h"
+#include "cd_policy.h"
 #include "psx_cdnative.h"
 #include "psx_hooks.h"
 #include "psx_mcrd_import.h"
@@ -511,7 +511,7 @@ VitaOpts g_vita_opts = {.stats = 1, .filter = 1, .realtime = 1,
                         .atlas_cpu = 1, /* D79 */
                         .gpu_fused = 1, /* D92 */
                         .cd_native = 1, /* D93: on after hardware runs V1/V2 */
-                        .cd_async = -1, /* D159: on for the digital copy only, unless config.txt says */
+                        .cd_async = -1, /* D159, #417: choose after opening the disc */
                         .parse_core = 1, .pres_thread = 1, .pres_core = 1, /* D126 */
                         .shacc_ur0 = 1, /* D163 */
                         .free_camera = 1, .cam_invert_x = 1, .cam_invert_y = 1, /* D53 */
@@ -1306,12 +1306,12 @@ int main(int argc, char **argv) {
       vita_watchdog_thread(WD_T_XA, (SceUID)psx_cdn_thread());
       vita_log("cd: native file reads and the XA stream on a worker on core %d, priority 0x%x "
                "(cd_native=1, D93)", core, priority);
-      /* asynchronous completion (D159): the digital copy's default, an image's only when asked for */
-      if (g_vita_opts.cd_async < 0 ? copy : g_vita_opts.cd_async) {
+      if (vita_cd_async(g_vita_opts.cd_async, g_vita_opts.realtime, psx_cdimage_path() != NULL, copy)) {
         psx_cd_set_read_async(1);
         vita_log("cd: a CdRead completes at the first vblank after the worker is done; the loaders "
                  "animate meanwhile (cd_async=1, D159%s)",
-                 g_vita_opts.cd_async < 0 ? ": the digital copy's default" : "");
+                 g_vita_opts.cd_async >= 0 ? "" : copy ? ": the digital copy's default" :
+                                                        ": real-time disc image default, #417");
       }
     } else {
       vita_log("cd: no worker thread for cd_native=1: the sector reads as before");

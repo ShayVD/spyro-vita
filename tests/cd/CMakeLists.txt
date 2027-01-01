@@ -12,3 +12,4 @@ set_tests_properties(cd PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME cd_async_pal COMMAND test_cd --async-pal "${CMAKE_SOURCE_DIR}/disc/files-pal"
   "${CMAKE_SOURCE_DIR}/disc/image-pal")
 set_tests_properties(cd_async_pal PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME cd_vita_policy COMMAND test_cd --vita-policy)
