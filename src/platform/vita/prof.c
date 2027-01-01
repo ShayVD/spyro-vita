@@ -7,6 +7,7 @@
 #include "vita.h"
 #include "watchdog.h"
 #include "psx_cdimage.h"
+#include "psx_hooks.h"
 #include "encore/platform.h"
 #include "../../game/where_port.h"
 
@@ -60,11 +61,23 @@ void prof_leave(void) {
 /* Fairy save operations are synchronous. Count the file calls separately
  * from the disc worker, including opening and closing the card file. */
 static unsigned s_card_reads, s_card_writes, s_card_us;
+static uint64_t s_card_mark;
+typedef struct { unsigned us[CARD_PHASES]; } CardTimes;
+static CardTimes s_card_times;
+
+void psx_platform_card_phase(PsxCardPhase completed) {
+  if (g_vita_opts.stats && g_vita_opts.io_trace) {
+    uint64_t t = now_us();
+    s_card_times.us[completed] += (unsigned)(t - s_card_mark);
+    s_card_mark = t;
+  }
+}
 
 #define CARD_CALL(name, count)                                                 \
   int __real_##name(int, char *, unsigned *, int, int);                         \
   int __wrap_##name(int chan, char *path, unsigned *buf, int off, int size) {    \
     const uint64_t start = now_us();                                           \
+    s_card_mark = start;                                                       \
     int result = __real_##name(chan, path, buf, off, size);                     \
     s_card_us += (unsigned)(now_us() - start);                                  \
     count++;                                                                   \
@@ -82,6 +95,7 @@ typedef struct {
   PortWhere where;
   PsxCdWait cd;
   unsigned reads, writes, card_us;
+  CardTimes card;
   int queued, late;
 } SlowFrame;
 enum { SLOW_COUNT = 8 };
@@ -98,6 +112,8 @@ static void slow_frame(int vb, int late, uint64_t busy) {
   int i, slot = 0;
   psx_cd_wait_take(&cd);
   unsigned reads = s_card_reads, writes = s_card_writes, card_us = s_card_us;
+  CardTimes card = s_card_times;
+  s_card_times = (CardTimes){0};
   s_card_reads = s_card_writes = s_card_us = 0;
   if (!g_vita_opts.stats)
     return;
@@ -113,7 +129,8 @@ static void slow_frame(int vb, int late, uint64_t busy) {
   const int slow = busy >= 16667 && busy > s_slow[slot].busy;
   if (slow || trace) {
     SlowFrame f = {.busy = busy, .vb = vb, .cd = cd, .reads = reads, .writes = writes,
-                   .card_us = card_us, .queued = enc_audio_queued(), .late = late};
+                   .card_us = card_us, .card = card,
+                   .queued = enc_audio_queued(), .late = late};
     port_where(&f.where);
     if (slow)
       s_slow[slot] = f;
@@ -174,6 +191,10 @@ void prof_report(int vblank) {
              f->vb, f->late, f->where.level, f->where.gamestate, f->where.load_stage,
              (unsigned)f->busy, f->cd.loads, (unsigned)f->cd.wait_us, (unsigned)f->cd.longest_us,
              f->cd.lba, f->cd.sectors, f->reads, f->writes, f->card_us, f->queued);
+    if (f->reads || f->writes)
+      vita_log("card vb %d: prep %u us, open %u us, transfer %u us, close %u us",
+               f->vb, f->card.us[CARD_PREP], f->card.us[CARD_OPEN],
+               f->card.us[CARD_TRANSFER], f->card.us[CARD_CLOSE]);
   }
   if (s_events > IO_COUNT)
     vita_log("io trace: %u more events omitted", s_events - IO_COUNT);

@@ -62,6 +62,14 @@ int spyro_replay(const char *dir, const char *only, const char *ignore, const ch
 void psx_mcrd_set_root(const char *dir);
 const char *psx_mcrd_root(void);
 
+/* Boundaries in a synchronous card file call, for optional I/O tracing. */
+typedef enum { CARD_PREP, CARD_OPEN, CARD_TRANSFER, CARD_CLOSE, CARD_PHASES } PsxCardPhase;
+#ifdef __vita__
+void psx_platform_card_phase(PsxCardPhase completed);
+#else
+static inline void psx_platform_card_phase(PsxCardPhase completed) { (void)completed; }
+#endif
+
 #ifdef __cplusplus
 }
 #endif

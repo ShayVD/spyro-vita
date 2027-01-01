@@ -168,11 +168,15 @@ int MemCardReadFile(int chan, char *file, unsigned int *adrs, int ofs, int bytes
     return 1;
   }
   file_path(chan, file, p, sizeof p);
+  psx_platform_card_phase(CARD_PREP);
   f = fopen(p, "rb");
+  psx_platform_card_phase(CARD_OPEN);
   if (f) {
     if (fseek(f, ofs, SEEK_SET) == 0 && fread(adrs, 1, (size_t)bytes, f) == (size_t)bytes)
       r = McErrNone;
+    psx_platform_card_phase(CARD_TRANSFER);
     fclose(f);
+    psx_platform_card_phase(CARD_CLOSE);
   }
   post(McFuncReadFile, r);
   return 1;
@@ -187,12 +191,16 @@ int MemCardWriteFile(int chan, char *file, unsigned int *adrs, int ofs, int byte
     return 1;
   }
   file_path(chan, file, p, sizeof p);
+  psx_platform_card_phase(CARD_PREP);
   f = fopen(p, "r+b");
+  psx_platform_card_phase(CARD_OPEN);
   if (f) {
     if (fseek(f, ofs, SEEK_SET) == 0 && fwrite(adrs, 1, (size_t)bytes, f) == (size_t)bytes &&
         fflush(f) == 0)
       r = McErrNone;
+    psx_platform_card_phase(CARD_TRANSFER);
     fclose(f);
+    psx_platform_card_phase(CARD_CLOSE);
   }
   post(McFuncWriteFile, r);
   return 1;

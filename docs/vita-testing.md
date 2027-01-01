@@ -1399,8 +1399,18 @@ Check adjacent events and the audio queue before attributing a delay to I/O.
 - For #418 use the state number to distinguish dragon (8), fairy (11) and
   ordinary play (0). The card counts cover reads and writes through
   `MemCardReadFile` and `MemCardWriteFile`. They exclude other operations such
-  as directory creation. Check the original interaction before attributing a
-  stall to a save.
+  as directory creation. With tracing enabled, match the following `card vb`
+  line by vblank number. Times sum across calls in that tick. Preparation
+  covers the card check and path lookup. Transfer includes the seek and
+  read or write, plus the flush on a successful write. Open and close are
+  separate. The total also includes posting the result to `MemCardSync`.
+  These are elapsed times, so thread scheduling can contribute to any phase.
+
+  In `tools/vita/hw-routes/shemp-fairy-pal.cfg` the fairy checks the header,
+  writes the slot and reads it back on separate gameplay frames. These calls
+  finish before the next VSync samples the display. Compare the verification
+  read with the header read and the write. Use an isolated card for this
+  route and verify the saved slot after exit.
 - For #390 the longest requested vertex range is measured before splitting.
   The two triangle draw paths split at 49,152 vertices. The split count
   records extra ranges. Neither counter describes the entire frame.
