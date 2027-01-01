@@ -1379,6 +1379,17 @@ vblanks taking at least 16,667 microseconds of CPU work. Read the number after
 `slow vb` for the measured vblank. The timestamp at the left is when the report
 was printed. The lines may be out of order.
 
+For a short diagnostic run, add `io_trace=1` with `stats=1`. Each report
+lists the first 32 vblanks with a completed CD read, card file access or missed
+display interval. It reports the number omitted if there are more. The default
+is off. A vblank can appear in both the `io vb` and `slow vb` lines.
+
+Read `late on entry` as the number of missed display intervals when the game
+entered VSync. A catch-up sequence records this count on its first tick only.
+The CD and card counters include work through the end of that tick. A read
+that completed during the tick could have happened after the missed deadline.
+Check adjacent events and the audio queue before attributing a delay to I/O.
+
 - For #417 compare the same BIN/CUE with `cd_async=0` and `cd_async=1`. Record
   level changes and loading stages. CD wait covers time spent finishing reads
   on the game thread. The LBA and length describe the longest such wait.

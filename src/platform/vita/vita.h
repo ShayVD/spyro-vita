@@ -20,6 +20,7 @@ typedef struct {
   int shots[VITA_MAX_SHOTS]; /* shot=V1,V2,... PNGs of the picture in shots/ */
   int nshots;
   int shot_every;     /* shot_every=N */
+  int io_trace;       /* trace disc, card and late display events with stats (#417) */
   int stats;          /* stats=0 drops the line every 5 s of vblanks */
   int filter;         /* filter=0 nearest-neighbour scaling, 1 (default) linear */
   char pad[256];      /* pad= a pad script (linux32 --pad format), ORed with the controller */
@@ -307,7 +308,7 @@ const char *vita_bugrep_saved(const char *msg, int vblank); /* savestate_vita.c 
 enum { PROF_GAME, PROF_OT, PROF_RASTER, PROF_SPU, PROF_PRESENT, PROF_WAIT, PROF_COUNT };
 void prof_enter(int part);
 void prof_leave(void);
-void prof_vblank(int vb);
+void prof_vblank(int vb, int late);
 void prof_report(int vblank);
 void prof_draw_report(int vblank, int vblanks); /* prof_draw.c: "draw" lines */
 unsigned prof_vram_gen(void); /* changes whenever the rasterizer writes VRAM */

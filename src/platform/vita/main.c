@@ -32,6 +32,7 @@
  *       shot_every=N    and every N vblanks
  *       stats=N         0: no timing line; 1 (default): one every 300 vblanks;
  *                       2: also a line per pad change
+ *       io_trace=1      with stats, log disc, card and missed vblank events
  *       filter=N        0: nearest-neighbour scaling; 1 (default): linear
  *       pad=PATH        a pad script in the linux32 host's --pad format
  *                       ("<vblank> <button>[+<button>...] | none"), played on
@@ -721,6 +722,8 @@ static void read_config(void) {
       parse_list(v, g_vita_opts.shots, &g_vita_opts.nshots, VITA_MAX_SHOTS);
     else if (!strcmp(line, "shot_every"))
       g_vita_opts.shot_every = atoi(v);
+    else if (!strcmp(line, "io_trace"))
+      g_vita_opts.io_trace = atoi(v) != 0;
     else if (!strcmp(line, "stats"))
       g_vita_opts.stats = atoi(v);
     else if (!strcmp(line, "filter"))

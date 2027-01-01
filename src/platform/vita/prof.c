@@ -82,37 +82,48 @@ typedef struct {
   PortWhere where;
   PsxCdWait cd;
   unsigned reads, writes, card_us;
-  int queued;
+  int queued, late;
 } SlowFrame;
 enum { SLOW_COUNT = 8 };
 static SlowFrame s_slow[SLOW_COUNT];
 
-static void slow_frame(int vb, uint64_t busy) {
+/* Short reads can starve the mixer without making the top eight. Keep
+ * these events in order and defer log writes until the window closes. */
+enum { IO_COUNT = 32 };
+static SlowFrame s_io[IO_COUNT];
+static unsigned s_events;
+
+static void slow_frame(int vb, int late, uint64_t busy) {
   PsxCdWait cd;
   int i, slot = 0;
   psx_cd_wait_take(&cd);
   unsigned reads = s_card_reads, writes = s_card_writes, card_us = s_card_us;
   s_card_reads = s_card_writes = s_card_us = 0;
-  if (!g_vita_opts.stats || busy < 16667)
+  if (!g_vita_opts.stats)
     return;
-  for (i = 1; i < SLOW_COUNT; i++)
-    if (s_slow[i].busy < s_slow[slot].busy)
-      slot = i;
-  if (busy > s_slow[slot].busy) {
-    SlowFrame *f = &s_slow[slot];
-    f->busy = busy;
-    f->vb = vb;
-    f->cd = cd;
-    f->reads = reads;
-    f->writes = writes;
-    f->card_us = card_us;
-    f->queued = enc_audio_queued();
-    port_where(&f->where);
+  const int event = g_vita_opts.io_trace && (cd.loads || reads || writes || late);
+  const int trace = event && s_events++ < IO_COUNT;
+  if (busy < 16667 && !trace)
+    return;
+  if (busy >= 16667) {
+    for (i = 1; i < SLOW_COUNT; i++)
+      if (s_slow[i].busy < s_slow[slot].busy)
+        slot = i;
+  }
+  const int slow = busy >= 16667 && busy > s_slow[slot].busy;
+  if (slow || trace) {
+    SlowFrame f = {.busy = busy, .vb = vb, .cd = cd, .reads = reads, .writes = writes,
+                   .card_us = card_us, .queued = enc_audio_queued(), .late = late};
+    port_where(&f.where);
+    if (slow)
+      s_slow[slot] = f;
+    if (trace)
+      s_io[s_events - 1] = f;
   }
 }
 
 /* Once per vblank, after the wait: the slowest vblank's busy time. */
-void prof_vblank(int vb) {
+void prof_vblank(int vb, int late) {
   uint64_t busy, total, t = now_us();
   int i;
   charge();
@@ -123,7 +134,7 @@ void prof_vblank(int vb) {
   busy = total - s_acc[PROF_WAIT];
   if (busy - s_busy_frame > s_worst)
     s_worst = busy - s_busy_frame;
-  slow_frame(vb, busy - s_busy_frame);
+  slow_frame(vb, late, busy - s_busy_frame);
   s_busy_frame = busy;
   s_frames++;
 }
@@ -155,6 +166,18 @@ void prof_report(int vblank) {
              f->cd.loads, (unsigned)f->cd.wait_us, (unsigned)f->cd.longest_us,
              f->cd.lba, f->cd.sectors, f->reads, f->writes, f->card_us, f->queued);
   }
+  for (unsigned j = 0; j < s_events && j < IO_COUNT; j++) {
+    const SlowFrame *f = &s_io[j];
+    vita_log("io vb %d: late on entry %d, level %d state %d load %d busy %u us, "
+             "CD %u reads wait %u us, longest %u us at LBA %d for %d sectors, "
+             "card %u reads %u writes %u us, audio %d frames",
+             f->vb, f->late, f->where.level, f->where.gamestate, f->where.load_stage,
+             (unsigned)f->busy, f->cd.loads, (unsigned)f->cd.wait_us, (unsigned)f->cd.longest_us,
+             f->cd.lba, f->cd.sectors, f->reads, f->writes, f->card_us, f->queued);
+  }
+  if (s_events > IO_COUNT)
+    vita_log("io trace: %u more events omitted", s_events - IO_COUNT);
+  s_events = 0;
   memset(s_slow, 0, sizeof s_slow);
   memset(s_acc, 0, sizeof s_acc);
   s_frames = 0;
