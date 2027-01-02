@@ -16,10 +16,11 @@
  *   - s_vram gets a target's pixels back only when something reads that
  *     VRAM: StoreImage (the pause and inventory background), MoveImage from
  *     it, a textured prim whose page overlaps it, a screenshot, a 24-bit
- *     display. By default each target keeps a log of what was drawn into it
- *     since it was last cleared whole, and the software rasterizer replays
- *     it: the PS1's exact pixels, no GPU sync (gpu_readback=0, or a log that
- *     grew too long: drawn down to 1x and read with glReadPixels).
+ *     display. Each target logs draws since its last full clear. By default
+ *     we replay that log in software unless it contains terrain (#412).
+ *     For terrain we first try a 1x GPU copy and replay on blank RGB555.
+ *     Mode 1 always replays complete logs. Mode 0 and incomplete logs
+ *     use glReadPixels without a fallback.
  *   - The present draws the displayed VRAM rect from s_vram, then the targets
  *     on top, 4:3 into the 960x544 screen: its 224 drawn lines (shown_top).
  * Semi-transparency follows the PS1: only texels with STP set blend (one
@@ -4236,9 +4237,9 @@ static void clear_targets(int x, int y, int w, int h) {
  * row. With 2, a piece that is a target's whole rect isn't written: the
  * target is marked as drawn (cpu_stale), so whatever reads s_vram there
  * first gets the target's pixels back (sync_rect, readback, drop_target),
- * which rewrites its whole rect: from the log (replay), which this clear
- * starts again as the colour (clear_targets' log_begin). Only with
- * gpu_readback=1 (the default: the replay), and at full scale (dynres off
+ * which rewrites its whole rect. This clear restarts the log with the
+ * clear colour (clear_targets' log_begin). Only with replay available
+ * (gpu_readback=1 or 2), and at full scale (dynres off
  * or 1000 per mille). A log grown past LOG_MAX_DATA before any draw (8 MB
  * of LoadImage into the target) would be read back from the GPU instead,
  * where main read nothing: the clear's colour comes back exact there (a

@@ -49,7 +49,7 @@ typedef struct {
   int gpu_join;       /* gpu_join=0: each game draw its own GL draw (default 1: joined, D74) */
   int gpu_uber;       /* gpu_uber=1: plain and untextured triangles in one program (D74) */
   int gpu_bench;      /* gpu_bench=1: cycle the D74 draw variants by stats window, timing the GPU */
-  int gpu_readback;   /* gpu_readback=0: read the GPU back with glReadPixels, not by replay */
+  int gpu_readback;   /* 0: GPU, 1: replay, 2: GPU for terrain with replay fallback (#412) */
   int widescreen;     /* widescreen=1 (default): 16:9 (docs/presentation.md) */
   int interp;         /* interp=1 (default): 60 fps; 2: no animation blending; 3: camera only; 0: off */
   int widescreen_exact; /* widescreen_exact=1: keep the original 4:3 logic in play too (a hidden

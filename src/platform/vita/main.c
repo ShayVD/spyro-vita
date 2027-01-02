@@ -86,8 +86,9 @@
  *       shot_hd=1       with gpu=1, each shot also as a 960x544 PNG
  *       gpu_readback=0  with gpu=1, read drawn pixels back from the GPU
  *                       (glReadPixels) instead of replaying the draws in the
- *                       software rasterizer (default 1)
- *       gpu_readback=2  try GPU copies for terrain logs only, replay on blank RGB (#412)
+ *                       software rasterizer
+ *       gpu_readback=1  replay all complete draw logs in software
+ *       gpu_readback=2  default: try GPU copies for terrain logs only, replay on blank RGB (#412)
  *       widescreen=0    4:3 instead of the default 16:9 (a wider view; the
  *                       game logic is unchanged; docs/presentation.md, D30)
  *       interp=4        the menu's 60 FPS row (D148, D150): 4 (the
@@ -498,7 +499,7 @@ unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
 /* disc_dir: the data folder, set in main from enc_path (#287) */
 VitaOpts g_vita_opts = {.stats = 1, .filter = 1, .realtime = 1,
-                        .gpu = 1, .gpu_readback = 1, .gpu_time = 0, .widescreen = 1, .interp = 4 /* D150 */,
+                        .gpu = 1, .gpu_readback = 2, .gpu_time = 0, .widescreen = 1, .interp = 4 /* D150 */,
                         .persp = 1, .subpixel = 1, .wobble = 0, /* #177: PSX WOBBLE off, the fix on */
                         .interp_budget = 1, .mixer = 3, .tex_cache = 1, .analog = 1,
                         .shader_cache = 1, /* #201 */
