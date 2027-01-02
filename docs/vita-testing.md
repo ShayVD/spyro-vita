@@ -634,6 +634,14 @@ session 9; Encore kb `realtime-pad-route-splits-into-timings`):
     python3 third_party/encore/targets/vita/tools/hw_log.py summary logs/hw-X1/spyro.log \
       logs/hw-X2/spyro.log --vs logs/hw-X3/spyro.log --frames 11700-21000 --format tools/vita/hw_log.json
 
+For #198 run `python3 tools/vita/fps60_summary.py spyro.log --check-game-over`. A 300-vblank window
+ending in Game Over matches the historical slowdown when at least 50 vblanks were late and the presenter
+waited for a free buffer at least 200 times. The display can still show 300 pictures while the game
+advances only 240 ticks. Check the transition flag before attributing an entire window to Game Over.
+Exit 1 indicates a match. Exit 2 means there was no full steady window or a reported window lacked
+a complete sample. Exit 0 means no match in the sampled windows. Check the late counts separately
+and compare the same route through Toasty before drawing conclusions about a change.
+
 ## Controls
 
 The PS1 pad maps one to one: ✕ ○ □ △, START, SELECT, L, R, the d-pad. The pad is reported as

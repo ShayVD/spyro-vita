@@ -40,6 +40,7 @@ if(NOT TARGET spyro_pres_decomp)
 endif()
 # Python by its path: ctest runs an imported executable target under the
 # cross-compiling emulator (qemu-i386)
+add_test(NAME pres_game_over COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_game_over.py")
 add_test(NAME pres_link
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/link_check.py" "${CMAKE_OBJDUMP}" "${CMAKE_NM}"
                  "${CMAKE_BINARY_DIR}/pres_draw.o" "$<TARGET_OBJECTS:spyro_game_port>"

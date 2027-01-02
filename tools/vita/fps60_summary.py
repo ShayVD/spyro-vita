@@ -22,6 +22,10 @@ start, a menu warp) is a load window: it's listed but kept out of the level's
 means, and its late vblanks and falls are counted apart, as "loads".
 
   fps60_summary.py spyro.log [--all] [--from V] [--to V]
+  --check-game-over checks #198 separately. Exit 1 for a matching window,
+  2 if there is no complete steady sample or presenter data is missing,
+  0 if no match was seen in the reported sample. Check late counts too:
+  this signature does not cover every slowdown.
 """
 import argparse
 import re
@@ -29,19 +33,24 @@ from collections import OrderedDict
 
 
 def windows(path):
+    with open(path, errors="replace") as log:
+        return parse_windows(log)
+
+
+def parse_windows(log):
     w = OrderedDict()
-    where = []  # (vblank, level name)
-    for line in open(path, errors="replace"):
+    where = []  # (vblank, level name, game state)
+    for line in log:
         m = re.match(r"\[\s*(\d+)\] vita (.*)", line)
         if not m:
             continue
         v, rest = int(m.group(1)), m.group(2)
-        m = re.match(r"where: (.*?)(?: \(level \d+\))?, gamestate \d+ (.*)", rest)
+        m = re.match(r"where: (.*?)(?: \(level \d+\))?, gamestate (\d+) (.*)", rest)
         if m:
             name = m.group(1)
             if name.startswith("level "):
-                name = m.group(2)  # level 0: the title, the demos' start
-            where.append((v, name))
+                name = m.group(3)  # level 0: the title, the demos' start
+            where.append((v, name, int(m.group(2))))
             continue
         m = re.match(r"(\w+(?: meter)?) (\d+): (.*)", rest)
         if not m:
@@ -49,6 +58,9 @@ def windows(path):
         kind, n, body = m.group(1), int(m.group(2)), m.group(3)
         d = w.setdefault(n, {})
         if kind == "vblank":
+            span = re.match(r"(\d+) vblanks in ", body)
+            if span:
+                d["span"] = int(span.group(1))
             mm = re.search(r"(\d+) pictures, (\d+) vblanks late", body)
             if mm:
                 d["pics"], d["late"] = int(mm.group(1)), int(mm.group(2))
@@ -65,7 +77,14 @@ def windows(path):
             if waits:
                 d["wfr"] = waits.get("previous frame not shown yet", 0.0)
                 d["wpool"] = waits.get("ring full", 0.0) + waits.get("vertex slabs", 0.0)
+        elif kind == "pres":
+            mm = re.search(r"(\d+) waits for a free buffer", body)
+            if mm:
+                d["free_waits"] = int(mm.group(1))
         elif kind == "present":
+            ticks = re.match(r"(\d+) ticks;", body)
+            if ticks:
+                d["ticks"] = int(ticks.group(1))
             mm = re.search(r"\((\d+) falls to a held 30 fps\)", body)
             if mm:
                 d["falls"] = int(mm.group(1))
@@ -87,23 +106,52 @@ def windows(path):
     for n, d in w.items():
         if "late" not in d:
             continue
-        before = [name for v, name in where if v <= n]
-        inside = [name for v, name in where if n - 300 < v <= n]
-        d["level"] = before[-1] if before else "start"
+        before = [(name, state) for v, name, state in where if v <= n]
+        inside = [name for v, name, state in where if n - 300 < v <= n]
+        d["level"], d["state"] = before[-1] if before else ("start", None)
         d["load"] = bool(inside)
         d["n"] = n
         out.append(d)
     return out
 
 
+def game_over(ws):
+    """Check the joint late/wait signature from the December #198 captures."""
+    matches = steady = missing = 0
+    print("window level                ticks pictures late free_waits result")
+    for d in ws:
+        if d["state"] != 5:
+            continue
+        if d.get("span") != 300 or "free_waits" not in d:
+            result = "incomplete"
+            missing += 1
+        else:
+            match = d["late"] >= 50 and d["free_waits"] >= 200
+            matches += match
+            steady += not d["load"]
+            result = "MATCH" if match else "-"
+            if d["load"]:
+                result += " transition"
+        print(f"{d['n']:6d} {d['level'][:20]:20s} {d.get('ticks', '-'):>5} {d['pics']:8d} "
+              f"{d['late']:4d} {d.get('free_waits', '-'):>10} {result}")
+    print(f"#198: {matches} matching windows, {steady} full steady windows, {missing} incomplete")
+    if matches:
+        return 1
+    return 2 if missing or not steady else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("log")
-    ap.add_argument("--all", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true")
+    mode.add_argument("--check-game-over", action="store_true", help="check the #198 pacing signature")
     ap.add_argument("--from", dest="lo", type=int, default=0)
     ap.add_argument("--to", dest="hi", type=int, default=1 << 30)
     a = ap.parse_args()
     ws = [d for d in windows(a.log) if a.lo <= d["n"] <= a.hi]
+    if a.check_game_over:
+        return game_over(ws)
     cols = ["late", "pics", "falls", "rend", "gpu", "pres", "busy", "wfr", "wpool", "skip"]
 
     def fmt(d, k):
@@ -147,4 +195,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
