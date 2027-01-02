@@ -25,7 +25,8 @@
  * 28 a face stays though its polygons leave the outline open; 29 a polygon turned
  * over counts as if it covered some of it; 30 always 240 rows; 31 excess
  * area allowed; 32 only the end checked; 33 x alone; 34 one pixel only;
- * 35 losing a queued half; 36 too many points; 37 empty faces counted. */
+ * 35 losing a queued half; 36 too many points; 37 empty faces counted;
+ * 40 a clipped outline truncated at 31 points. */
 #include "clip.h"
 #include "psx_sky_cut.h"
 
@@ -681,6 +682,30 @@ static void face_limits(void) {
       s->f.x[0] -= 1.5, s->f.y[1] += 1.5;
     psx_sky_face_side(s, 0, word(1023, 220), word(120, 220));
     CHECK(s->out == (i != 3), "face endpoint case %d", i);
+  }
+  /* Clipping four or twelve left-facing teeth adds one point per tooth.
+   * The first outline just fits (twice its area is 10000 + 4 * 60).
+   * The second needs 40 points. Its first 31 alone give 600 instead of
+   * 10720: a polygon that small must not pass the area check. */
+  for (int teeth = 4; teeth <= 12; teeth += 8) {
+    const uint32_t xy[] = {word(10, 10), word(30, 10), word(10, 40)};
+    const uint32_t screen[] = {0, word(512, 0), word(512, 240)};
+    psx_sky_face_outline(s, 28, 28);
+    for (int j = 0; j < 28; j++) {
+      s->f.from[j] = j;
+      s->f.m[j][0] = (j >= 26 ? 110 : (j & 1) && j < 2 * teeth ? -10 : 10) * 4096;
+      s->f.m[j][1] = (j == 27 ? 10 : j == 26 ? 60 : 10 + 2 * j) * 4096;
+      s->f.m[j][2] = 4096;
+    }
+    id = next_id(id);
+    psx_sky_face_begin(s, now(id), prim(0), 0, 0, 1, 28);
+    psx_sky_face_tri(s, screen);
+    s->f.on[0] = s->f.on[1] = s->f.on[2] = 0;
+    psx_sky_face_put(s, prim(0), xy);
+    s->f.drawn = teeth == 4 ? 10240 : 600;
+    psx_sky_face_end(s);
+    CHECK(s->out == (teeth == 12) && s->l->n == (unsigned)(teeth == 4),
+          "clipped outline with %d teeth", teeth);
   }
 }
 

@@ -103,7 +103,8 @@ enum { SKY_CUT_POLYS = 2048, SKY_CUT_VERTS = 256, SKY_CUT_WAIT = 292, SKY_CUT_SE
  * A face goes to the vertex table as a whole, as before, when a point has no
  * place by its pixel (behind the eye, or clamped by the GTE: the clipper then cuts
  * at other lines than the outline's), when the outline has more than SKY_FACE_SIDES
- * sides or points, or when a list or the queue is full. And when its polygons leave
+ * sides or points, the clipped outline exceeds SKY_FACE_SIDES + 4 points,
+ * or a list or the queue is full. And when its polygons leave
  * more than a fifth of the outline open or add more than a fifth to its area.
  * Seen from the side, a few pixels wide, its
  * sides can lie on the pixels in another order than their own (16 in 1,000 faces of

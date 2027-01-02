@@ -482,7 +482,8 @@ void psx_sky_face_put(SkyCut *s, const void *xy0, const uint32_t *xy) {
   s->f.drawn += MUTANT(29) ? size_of(a) : a;
 }
 
-/* twice the area inside the clipper's picture (PAL has 256 rows, #411) */
+/* Twice the area inside the clipper's picture, or -1 if a nonconvex
+ * outline crosses a border too many times to keep every point (#411). */
 static double outline_area(const SkyFace *f) {
   double a[SKY_FACE_SIDES + 4][2], b[SKY_FACE_SIDES + 4][2], sum = 0;
   int n = f->points, i, e;
@@ -491,12 +492,15 @@ static double outline_area(const SkyFace *f) {
   for (e = 0; e < 4; e++) { /* left, right, top, bottom */
     const double at = e == 1 ? 512.5 : e == 3 ? (MUTANT(30) ? 240 : f->height) + 0.5 : 0, in = e & 1 ? -1 : 1;
     int m = 0;
-    for (i = 0; i < n && m < SKY_FACE_SIDES + 3; i++) {
+    for (i = 0; i < n && (!MUTANT(40) || m < SKY_FACE_SIDES + 3); i++) {
       const double *const p = a[i], *const q = a[i + 1 == n ? 0 : i + 1];
       const double dp = (p[e >> 1] - at) * in, dq = (q[e >> 1] - at) * in;
+      const int crosses = (dp >= 0) != (dq >= 0);
+      if (m + (dp >= 0) + crosses > SKY_FACE_SIDES + 4)
+        return -1;
       if (dp >= 0)
         b[m][0] = p[0], b[m][1] = p[1], m++;
-      if ((dp >= 0) != (dq >= 0)) {
+      if (crosses) {
         const double u = dp / (dp - dq);
         b[m][0] = p[0] + (q[0] - p[0]) * u, b[m][1] = p[1] + (q[1] - p[1]) * u, m++;
       }
@@ -518,7 +522,7 @@ void psx_sky_face_end(SkyCut *s) {
     /* Seen edge-on a non-planar portal can fold back on itself. Reject
      * excessive coverage as well as a hole, for the entire face. */
     const double area = outline_area(&s->f);
-    if ((!MUTANT(28) && s->f.drawn * 5 < area * 4) || (!MUTANT(31) && s->f.drawn * 5 > area * 6))
+    if (area < 0 || (!MUTANT(28) && s->f.drawn * 5 < area * 4) || (!MUTANT(31) && s->f.drawn * 5 > area * 6))
       refuse(s);
   }
   s->made.faces += !s->out;
