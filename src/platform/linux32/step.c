@@ -58,7 +58,7 @@ void host_step_vblank(int vblank) {
         host_log("step: quit at %d", vblank);
         host_log_flush();
         remove(path);
-        exit(0);
+        exit(host_check_status(0));
       }
       if (strncmp(line, "poke:", 5) == 0) {
         unsigned addr, value;

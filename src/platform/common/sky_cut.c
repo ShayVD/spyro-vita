@@ -315,6 +315,8 @@ SkyCut *psx_sky_face_begin(SkyCut *s, const uint32_t *now, const void *prim, int
   begin(s, now, prim, ofx, ofy, h);
   s->face = 1;
   f->drawn = 0;
+  f->has_poly = 0;
+  f->height = 0;
   if (f->sides != sides || !sides || MUTANT(26)) { /* no outline came with this face */
     refuse(s);
     return s;
@@ -334,7 +336,8 @@ SkyCut *psx_sky_face_begin(SkyCut *s, const uint32_t *now, const void *prim, int
  * it by a fraction more. A point further off was clamped */
 INL int there(const SkyFace *f, int i, uint32_t pixel) {
   const double dx = f->x[i] - ((short)(pixel & 0xFFFF) + 0.5), dy = f->y[i] - ((short)(pixel >> 16) + 0.5);
-  return dx <= 1.5 && dx >= -1.5 && dy <= 1.5 && dy >= -1.5;
+  const double limit = MUTANT(34) ? 1.0 : 1.5;
+  return dx <= limit && dx >= -limit && (MUTANT(33) || (dy <= limit && dy >= -limit));
 }
 
 /* the point after p, and how many of them on q is */
@@ -349,14 +352,18 @@ INL int points_on(const SkyFace *f, int p, int q) {
 
 void psx_sky_face_side(SkyCut *s, int side, uint32_t from, uint32_t to) {
   const SkyFace *const f = &s->f;
-  if (!s->out && !MUTANT(22) && !(there(f, f->from[side], from) && there(f, after_point(f, f->from[side]), to)))
+  if (!s->out && !MUTANT(22) && !((MUTANT(32) || there(f, f->from[side], from)) &&
+                                  there(f, after_point(f, f->from[side]), to)))
     refuse(s);
 }
 
 void psx_sky_face_tri(SkyCut *s, const uint32_t *xy) {
   int i;
-  for (i = 0; i < 3; i++)
+  for (i = 0; i < 3; i++) {
+    if ((xy[i] >> 16) > s->f.height)
+      s->f.height = xy[i] >> 16;
     s->f.on[i] = (xy[i] & 0xFFFF ? SKY_FACE_RIGHT : SKY_FACE_LEFT) | (xy[i] >> 16 ? SKY_FACE_BOTTOM : SKY_FACE_TOP);
+  }
 }
 
 void psx_sky_face_half(SkyCut *s, uint32_t place) {
@@ -392,7 +399,8 @@ void psx_sky_face_split(SkyCut *s, uint32_t out, int side, uint32_t place) {
   if (k[7] == 9)
     return;
   if (place >= SKY_CUT_WAIT) {
-    refuse(s);
+    if (!MUTANT(35)) /* drop the half without refusing, never write past the queue */
+      refuse(s);
     return;
   }
   for (i = 0; i < 3; i++)
@@ -461,6 +469,7 @@ void psx_sky_face_put(SkyCut *s, const void *xy0, const uint32_t *xy) {
   SkyCutPoly *const p = next(s, xy0, xy);
   double x[3], y[3], a;
   int i;
+  s->f.has_poly = 1;
   if (!p)
     return;
   for (i = 0; i < 3; i++) {
@@ -473,21 +482,25 @@ void psx_sky_face_put(SkyCut *s, const void *xy0, const uint32_t *xy) {
   s->f.drawn += MUTANT(29) ? size_of(a) : a;
 }
 
-/* twice the area of the outline's part in the picture, down to row 240 on a PAL disc too, whose picture has 256 (#411) */
+/* Twice the area inside the clipper's picture, or -1 if a nonconvex
+ * outline crosses a border too many times to keep every point (#411). */
 static double outline_area(const SkyFace *f) {
   double a[SKY_FACE_SIDES + 4][2], b[SKY_FACE_SIDES + 4][2], sum = 0;
   int n = f->points, i, e;
   for (i = 0; i < n; i++)
     a[i][0] = f->x[i], a[i][1] = f->y[i];
   for (e = 0; e < 4; e++) { /* left, right, top, bottom */
-    const double at = e == 1 ? 512.5 : e == 3 ? 240.5 : 0, in = e & 1 ? -1 : 1;
+    const double at = e == 1 ? 512.5 : e == 3 ? (MUTANT(30) ? 240 : f->height) + 0.5 : 0, in = e & 1 ? -1 : 1;
     int m = 0;
-    for (i = 0; i < n && m < SKY_FACE_SIDES + 3; i++) {
+    for (i = 0; i < n && (!MUTANT(40) || m < SKY_FACE_SIDES + 3); i++) {
       const double *const p = a[i], *const q = a[i + 1 == n ? 0 : i + 1];
       const double dp = (p[e >> 1] - at) * in, dq = (q[e >> 1] - at) * in;
+      const int crosses = (dp >= 0) != (dq >= 0);
+      if (m + (dp >= 0) + crosses > SKY_FACE_SIDES + 4)
+        return -1;
       if (dp >= 0)
         b[m][0] = p[0], b[m][1] = p[1], m++;
-      if ((dp >= 0) != (dq >= 0)) {
+      if (crosses) {
         const double u = dp / (dp - dq);
         b[m][0] = p[0] + (q[0] - p[0]) * u, b[m][1] = p[1] + (q[1] - p[1]) * u, m++;
       }
@@ -503,8 +516,15 @@ static double outline_area(const SkyFace *f) {
 }
 
 void psx_sky_face_end(SkyCut *s) {
-  if (!s->out && s->f.drawn * 5 < outline_area(&s->f) * 4 && !MUTANT(28)) /* over a fifth of it open */
-    refuse(s);
+  if (!s->f.has_poly && !MUTANT(37))
+    return;
+  if (!s->out) {
+    /* Seen edge-on a non-planar portal can fold back on itself. Reject
+     * excessive coverage as well as a hole, for the entire face. */
+    const double area = outline_area(&s->f);
+    if (area < 0 || (!MUTANT(28) && s->f.drawn * 5 < area * 4) || (!MUTANT(31) && s->f.drawn * 5 > area * 6))
+      refuse(s);
+  }
   s->made.faces += !s->out;
   s->made.face_old += s->out;
   s->made.face_polys += s->l->n - s->first;

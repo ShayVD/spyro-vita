@@ -10,6 +10,8 @@ start-up.
   savestate_globals.py --nm NM --bin SPYRO OBJ...
 """
 import argparse
+from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -51,13 +53,19 @@ CONSTANT = {
     # the queued pieces' corners, the renderer's own list and the bytes its pieces use
     "env_hand.c:s_near", "env_hand.c:s_grid_at", "env_hand.c:s_last_at",
     "env_hand.c:s_eye", "env_hand.c:s_eyes", "env_hand.c:s_lost",
+    "env_hand.c:s_whole",       # #402: depth range for the two Subdiv4x4Pass calls.
+                                # Cleared before SplitLast, including on early exhaustion.
     "port.c:s_kuseg_sink",      # the native build's sink for stray stores, never read (D106)
     # a record's faces copied while the presenter draws beside the game's draw (D126):
     # written by ReplaceFaces, emptied by RestoreFaces in the same record, never across ticks
     "moby_hand.c:s_faces", "moby_hand.c:s_faces_on",
     # the region's data copied from the disc's executable once, at start-up, before any
     # game code; the game only reads it (region_data.c, D133)
-    "region_data.c:s_loaded",
+    "region_data.c:s_loaded", "region_data.c:s_pool", "region_data.c:s_pool_used",
+    # P32 source tables used to initialize the corresponding strings.c arrays.
+    "strings.c:g_DragonNames_p32init", "strings.c:g_HomeworldNames_p32init",
+    "strings.c:g_LevelNames_p32init", "strings.c:g_BalloonistNames_p32init",
+    "strings.c:g_BalloonistDialogue_p32init",
 }
 # The player's settings, which a load keeps, as it keeps the memory card.
 SETTINGS = {
@@ -97,7 +105,7 @@ def nm(tool, path):
     for line in out.splitlines():
         parts = line.split()
         if len(parts) >= 3 and len(parts[-2]) == 1:
-            yield parts[-2], parts[-1], int(parts[0], 16) if len(parts) >= 3 and len(parts[0]) == 8 else None
+            yield parts[-2], parts[-1], int(parts[0], 16) if len(parts) >= 3 and len(parts[0]) in (8, 16) else None
 
 
 def main():
@@ -106,6 +114,11 @@ def main():
     ap.add_argument("--bin", required=True)
     ap.add_argument("objs", nargs="+")
     a = ap.parse_args()
+    # Match the actual CALL entries. A new native callback, or removing
+    # a SLOT without removing its global, must fail the LP64 audit.
+    source = (Path(__file__).resolve().parents[1] / "src/game/savestate.c").read_text()
+    slots = re.findall(r"^  SLOT\((\w+),", source, re.MULTILINE)
+    saved = SAVED | {f"p32_fnptrs.c:{name}" for name in slots}
     syms = list(nm(a.nm, a.bin))
     linked = {name: t for t, name, _ in syms}
     where = {name: adr for _, name, adr in syms}
@@ -124,7 +137,7 @@ def main():
                 continue
             n += 1
             src = obj.rsplit("/", 1)[-1].split(".c.", 1)[0] + ".c"
-            known = SAVED | CONSTANT | SETTINGS
+            known = saved | CONSTANT | SETTINGS
             if name in known or f"{src}:{name}" in known or name.startswith(CONSTANT_PREFIXES):
                 continue
             if t.isupper() and linked.get(name) == "A":

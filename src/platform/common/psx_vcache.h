@@ -16,6 +16,20 @@
 extern "C" {
 #endif
 
+/* The host checks walk copies. Identify their renderer by the original
+ * command address, without reading the original (it may be overwritten).
+ * Each walk gets a private copy of derived positions. NULL uses the live
+ * record addresses for a marker. */
+#if !defined(__vita__) && !defined(SPYRO_NATIVE_MEM)
+void psx_vcache_check_begin(void);
+void psx_vcache_check_end(void);
+void psx_vcache_check_command(const void *command);
+#else
+static inline void psx_vcache_check_begin(void) {}
+static inline void psx_vcache_check_end(void) {}
+static inline void psx_vcache_check_command(const void *command) { (void)command; }
+#endif
+
 /* A GrVertex's reference (its last 4 bytes, little-endian). 0: not part of
  * a polygon (sprites, tiles, lines) or no cache. */
 #define VREF_POLY 0x80000000u  /* built by MakeVertexTriangle/Quad */
@@ -439,6 +453,7 @@ void psx_vcache_rules_line(char *out, size_t len);
  * model, and the lit mobys (handover=4, #380), each with the projection of its
  * own (a HUD model's screen offset); Spyro's shadow and the dragon ring are
  * whole ones. */
+enum { VC_HAND_DEPTH = 2 };
 enum { VC_HAND_SETS = 2, VC_HAND_VERTS = 8192, VC_HAND_RANGES = 16, VC_HAND_HEAD = 2, VC_HAND_NAMES = 2,
        VC_HAND_MODEL = 256 };
 /* what a set can run out of (#387): the refusals and the most used are counted by it */
@@ -471,7 +486,7 @@ typedef struct VcHand {
   float ox, oy, h; /* its projection (psx_vc_hand_proj) */
   struct {
     uint32_t lo, hi; /* a draw's words in the pool, as byte offsets */
-    uint32_t exact;  /* #400: its entries' w is the depth as it is, below 0 behind the eye */
+    uint32_t exact;  /* 1: #400 signed XYZ entries. VC_HAND_DEPTH: #402 depth words before each record */
   } r[VC_HAND_RANGES];
   /* a place, as g_vcache_side's. w: 0 no projection (the eye's plane or
    * behind it: drawn at its key), negative the GTE clamped it (the depth is
@@ -1254,12 +1269,18 @@ typedef struct {
 } __attribute__((aligned(64))) VCacheStats; /* each kind's own lines (#193) */
 extern VCacheStats g_vcache_stats[2];
 void psx_vcache_stats_reset(void);
+/* At the end of a list, on its walk thread. own identifies the presenter's
+ * separate walk. The inline presenter can also use the game walk. */
+void psx_vcache_walk_complete(int own);
 /* the two kinds' counters added (peak: the larger); also logs the cost
  * line (above) since the last call: both reports call it once a report */
 void psx_vcache_stats_sum(VCacheStats *out);
 /* The Vita's report (#181), from another thread than the walks': each
  * kind's counters since its last call (win) and their sum, with the same
- * lines as psx_vcache_stats_sum. It writes none of them but the peaks: a
+ * lines as psx_vcache_stats_sum. Polygon and vertex lookup counts cover
+ * complete walks per kind (#419). Other counters, including projection
+ * and frame totals, are sampled independently and may straddle a walk.
+ * It writes none of them but the peaks: a
  * reset (psx_vcache_stats_reset) from there raced the walk's adds, and a
  * lost one carried a whole report's polygons into the next (the 44% of
  * logs/owner-20261120-1056 at vblank 3,600). */

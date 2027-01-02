@@ -111,6 +111,7 @@ u32 render_ctx_check(const char *name, RenderCtxFn logic, RenderCtxFn pres, u32 
                      u32 a3);
 void render_ctx_check_set_log(void (*log)(const char *fmt, ...));
 /* the counts so far, by renderer; 0 when nothing differed */
+int render_ctx_check_failed(void);
 int render_ctx_check_report(void);
 
 #endif

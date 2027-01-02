@@ -625,12 +625,12 @@ static int same_filter(const Chunk *c, const PsxCdStream *st) {
  * chunk k or one the head has left (k - NCHUNK or before, another stream's),
  * so a slot is taken unless the worker is reading it or the mixer still
  * holds its PCM; the next sector asks again. */
-static void ask(int k) {
-  const PsxCdStream *st = psx_cd_stream();
+static int ask_chunks(const PsxCdStream *st, int base, int k, int count) {
+  int requested = 0;
   int j;
-  for (j = k; j < k + NCHUNK; j++) {
+  for (j = k; j < k + count; j++) {
     Chunk *c = &s_chunk[j % NCHUNK];
-    int lba = s_base + j * CHUNK, state = __atomic_load_n(&c->state, __ATOMIC_ACQUIRE);
+    int lba = base + j * CHUNK, state = __atomic_load_n(&c->state, __ATOMIC_ACQUIRE);
     if (state != C_FREE && c->lba == lba && same_filter(c, st))
       continue;
     if (state == C_WANTED) {
@@ -649,7 +649,26 @@ static void ask(int k) {
     c->predecode = g_psx_spu_native;
     __atomic_store_n(&c->state, C_WANTED, __ATOMIC_RELEASE);
     sem_signal(s_work);
+    requested++;
   }
+  return requested;
+}
+
+static void ask(int k) {
+  ask_chunks(psx_cd_stream(), s_base, k, NCHUNK);
+}
+
+int psx_cdn_prefetch_music(int lba, int channel) {
+  PsxCdLoc loc;
+  if (!g_psx_cd_native || !s_started || psx_cd_stream()->active || lba <= 0 ||
+      (unsigned)channel >= 8 || !psx_cdimage_path() || psx_cdimage_pbp() ||
+      psx_cd_locate(lba, &loc) != 0 || !loc.xa)
+    return 0;
+  /* SetMusicState's resume filter. Leave the live stream and its base alone
+   * until ReadS supplies the actual position and filter. */
+  const PsxCdStream next = {
+      .mode = CdlModeSF | CdlModeRT | CdlModeSpeed, .file = 1, .chan = channel};
+  return ask_chunks(&next, lba, 0, 1);
 }
 
 void psx_cdn_stream_start(int lba) {
@@ -658,6 +677,14 @@ void psx_cdn_stream_start(int lba) {
   s_base = lba;
   if (psx_cd_stream()->mode & CdlModeRT)
     ask(0);
+}
+
+static PsxXaWait s_xa_wait;
+
+void psx_cdn_xa_wait_take(PsxXaWait *out) {
+  *out = s_xa_wait;
+  if (s_xa_wait.reads)
+    memset(&s_xa_wait, 0, sizeof s_xa_wait);
 }
 
 int psx_cdn_xa_accept(int lba, unsigned char *raw, const struct PsxXaPcm **pcm) {
@@ -695,10 +722,18 @@ int psx_cdn_xa_accept(int lba, unsigned char *raw, const struct PsxXaPcm **pcm) 
   }
   s_st.misses++; /* the same bytes, read here */
   ask(k);
-here:
-  if (psx_cd_read_raw(lba, raw) != 0)
-    return 0;
-  return psx_xa_check(raw);
+here: {
+    const unsigned long long start = psx_cd_now();
+    const int rc = psx_cd_read_raw(lba, raw);
+    const unsigned long long elapsed = psx_cd_now() - start;
+    if (!s_xa_wait.reads || elapsed > s_xa_wait.longest_us) {
+      s_xa_wait.lba = lba;
+      s_xa_wait.longest_us = elapsed;
+    }
+    s_xa_wait.reads++;
+    s_xa_wait.us += elapsed;
+    return rc == 0 && psx_xa_check(raw);
+  }
 }
 
 void psx_cdn_xa_release(const struct PsxXaPcm *pcm) {

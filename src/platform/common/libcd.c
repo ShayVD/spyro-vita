@@ -38,6 +38,7 @@ static char s_dir[256];
 static int s_image; /* the files are in a disc image (cdimage.c), not extracted */
 static PsxCdError s_err;
 static PsxCdIo s_io;
+static PsxCdWait s_wait; /* game thread only, outside the saved drive state */
 static unsigned long long (*s_clock)(void);
 
 static struct {
@@ -69,6 +70,11 @@ static PsxCdStream s_stream = {.mix = {0x80, 0, 0, 0x80}};
 const PsxCdError *psx_cd_error(void) { return &s_err; }
 const char *psx_cd_source(void) { return s_image ? psx_cdimage_path() : "files"; }
 void psx_cd_set_clock(unsigned long long (*now_us)(void)) { s_clock = now_us; }
+void psx_cd_wait_take(PsxCdWait *out) {
+  *out = s_wait;
+  if (s_wait.loads)
+    memset(&s_wait, 0, sizeof s_wait);
+}
 void psx_cd_io(PsxCdIo *out) {
   *out = s_io;
   if (g_psx_cd_native) { /* the worker's CdReads (cdnative.c, D93) */
@@ -526,15 +532,23 @@ static void cd_copy_sectors(void) {
 static int cd_native_read(void) { return g_psx_cd_native && !(cd.rd_mode & CdlModeSize1); }
 
 static void cd_complete_read(void) {
-  unsigned long long t0 = psx_cd_now();
+  unsigned long long t0 = psx_cd_now(), elapsed;
   CdlCB cb;
 
   if (cd_native_read())
     psx_cdn_read_finish(cd.rd_lba, cd.rd_count, cd.rd_buf);
   else
     cd_copy_sectors();
+  elapsed = psx_cd_now() - t0;
   s_io.loads++;
-  s_io.wait_us += psx_cd_now() - t0;
+  s_io.wait_us += elapsed;
+  if (!s_wait.loads || elapsed > s_wait.longest_us) {
+    s_wait.longest_us = elapsed;
+    s_wait.lba = cd.rd_lba;
+    s_wait.sectors = cd.rd_count;
+  }
+  s_wait.loads++;
+  s_wait.wait_us += elapsed;
   cd.head = cd.rd_lba + cd.rd_count;
   cd.rd_pending = 0;
   cd_set_stat();

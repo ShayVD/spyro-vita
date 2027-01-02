@@ -1705,6 +1705,26 @@ static inline int GridVertex(u32 p, u32 *vz, u32 *vxy) {
 static int s_near;
 static long long s_grid_at[25][3];
 
+/* #402: whole 4x4 pieces keep the walk's screen positions. Prepend just
+ * their depths in primitive order, in GridTransform's common scale. This
+ * range uses no entries from the set SplitLast needs. End it before the
+ * first record without room so the ordinary walk handles the rest. */
+static VcHand *s_whole;
+static void WholeDepth(u32 a, u32 b, u32 c, u32 d, u32 n) {
+  const u32 at[4] = {a, b, c, d};
+  u32 i;
+  if (g_nd.lim - g_nd.wp < (int)n + 2 + (int)ND_BODY(ND_K_GT4)) {
+    psx_vc_hand_end(s_whole, g_nd.wp, 0);
+    s_whole = NULL;
+    return;
+  }
+  for (i = 0; i < n; i++) {
+    const float z = (float)s_grid_at[(at[i] - GRID(0)) >> 4][2] * (1.0f / 65536);
+    memcpy(g_nd.wp + i, &z, sizeof z);
+  }
+  g_nd.wp += n;
+}
+
 /* Transform N grid points in place. The asm clears point N's first word
  * and loads it into V0 after the last (its y half is whatever was there). */
 static void GridTransform(u32 n, int behind_flag) {
@@ -1833,6 +1853,8 @@ static u32 EdgeTriangle(u32 fp, u32 ot, u32 e, u32 tex, u32 w3, u32 code_sub) {
   if (fa & fb & fc & 0xF000)
     return fp;
   uvb = AT32(tex);
+  if (__builtin_expect(s_whole != NULL, 0))
+    WholeDepth(pa, pb, pc, 0, 3);
   zs = (fa & 0xFFF) + (fb & 0xFFF) + (fc & 0xFFF) + (fc & 0xFFF);
   {
     u32 *r = nd_open(3);
@@ -2401,9 +2423,11 @@ static u32 Subdiv4x4Quad(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *
     }
     AT32(fp) = 0xC000000;
     /* a piece SplitLast splits stays a primitive: it reads it back */
-    if (small && near == NEAR_NONE)
+    if (small && near == NEAR_NONE) {
+      if (__builtin_expect(s_whole != NULL, 0))
+        WholeDepth(g, g + 0x10, g + 0x50, g + 0x60, 4);
       ND_OT(gt4, ot + PieceSlot(zs, w3), fp);
-    else
+    } else
       OtAppend(ot + PieceSlot(zs, w3), fp);
     fp += 0x34;
   }
@@ -2532,9 +2556,11 @@ static u32 Subdiv4x4Tri(u32 fp, u32 ot, u32 poly, u32 err, const SubdivSector *h
       NearCorner(near, 2, (pc - GRID(0)) >> 4);
     }
     AT32(fp) = 0x9000000;
-    if (small && near == NEAR_NONE)
+    if (small && near == NEAR_NONE) {
+      if (__builtin_expect(s_whole != NULL, 0))
+        WholeDepth(pa, pb, pc, 0, 3);
       ND_OT(gt3, ot + PieceSlot(zs, w3), fp);
-    else
+    } else
       OtAppend(ot + PieceSlot(zs, w3), fp);
     fp += 0x28;
   }
@@ -3026,8 +3052,20 @@ static u32 EnvDraw(u32 a0, u32 a1, u32 a2, u32 a3) {
   AT32(SC(SC_LAST_END)) = LIST_LOW;
   s_near = g_vc_near_split && g_nd.on && g_nd.base && g_psyxRtpDeriveHook; /* #400 */
   s_eyes = 0;
+  if (__builtin_expect(s_near, 0) && AT32(LIST_4X4)) {
+    u32 first;
+    s_whole = psx_vc_hand_begin(g_nd.base, (size_t)(g_nd.lim - g_nd.base) * sizeof(u32), g_nd.wp, 0, 0, 0, &first);
+    if (s_whole) {
+      g_nd.wp += VC_HAND_HEAD;
+      s_whole->r[s_whole->nr - 1].exact = VC_HAND_DEPTH;
+    }
+  }
   fp = Subdiv4x4Pass(fp, ot, 0);
   fp = Subdiv4x4Pass(fp, ot, 1);
+  if (__builtin_expect(s_whole != NULL, 0)) {
+    psx_vc_hand_end(s_whole, g_nd.wp, 0);
+    s_whole = NULL;
+  }
   fp = SplitLast(fp, ot);
   s_near = 0;
   s_lost = 0;

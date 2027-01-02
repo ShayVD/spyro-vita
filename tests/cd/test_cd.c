@@ -8,6 +8,7 @@
  * cases run again with the native reads (cdnative.c, D93), which must give
  * every CdRead's buffer and every XA answer the sector reads do. */
 #include "psx_cd.h"
+#include "../../src/platform/vita/cd_policy.h"
 #include "psx_cdimage.h"
 #include "psx_cdnative.h"
 #include "psx_hooks.h"
@@ -239,6 +240,64 @@ static void test_cd_read(const char *dir) {
   /* CdInit drops callbacks (CDLoadTime re-installs it) */
   CHECK(CdInit() == 1);
   CHECK(CdReadCallback(NULL) == NULL);
+}
+
+/* Keep the worker's file timings independent of the test thread's waits. */
+static _Thread_local unsigned clock_step = 1;
+static unsigned long long test_clock(void) {
+  static _Thread_local unsigned long long now;
+  return now += clock_step;
+}
+
+/* D159 and #417. An async image or file read can complete at a vblank
+ * even with latency 0. Account for the game thread's completion only. */
+static void test_async_read(const char *dir) {
+  static unsigned char buf[3 * 2048], ref[3 * 2048];
+  PsxCdIo before, after;
+  PsxCdWait w;
+  CdlFILE wad = {0};
+  int base;
+  CHECK(CdInit() == 1);
+  CHECK(CdSearchFile(&wad, "\\WAD.WAD;1"));
+  base = CdPosToInt(&wad.pos);
+  CdReadCallback(read_done);
+  cb_count = 0;
+  psx_cd_set_read_latency(0);
+  psx_cd_set_read_async(1);
+  psx_cd_wait_take(&w);
+  psx_cd_io(&before);
+  start_read(base, 1, buf);
+  CHECK(cb_count == 0 && is_reading);
+  psx_cd_wait_take(&w);
+  CHECK(!w.loads && !w.wait_us);
+  for (int i = 0; i < 2000 && !psx_cdn_read_done(); i++)
+    usleep(1000);
+  clock_step = 2000;
+  psx_cd_vblank();
+  CHECK(cb_count == 1 && cb_intr == CdlComplete && !is_reading);
+  CHECK(CdReadSync(0, NULL) == 0);
+  CHECK(read_file(dir, "WAD.WAD", 0, ref, 2048) == 2048);
+  CHECK(memcmp(buf, ref, 2048) == 0);
+
+  clock_step = 48000;
+  start_read(base + 1000, 3, buf);
+  CHECK(cb_count == 1 && is_reading);
+  CHECK(CdReadSync(0, NULL) == 0);
+  CHECK(cb_count == 2 && cb_intr == CdlComplete && !is_reading);
+  CHECK(read_file(dir, "WAD.WAD", 1000L * 2048, ref, sizeof ref) == sizeof ref);
+  CHECK(memcmp(buf, ref, sizeof ref) == 0);
+
+  psx_cd_wait_take(&w);
+  CHECK(w.loads == 2 && w.wait_us == 50000 && w.longest_us == 48000);
+  CHECK(w.lba == base + 1000 && w.sectors == 3);
+  psx_cd_wait_take(&w);
+  CHECK(!w.loads && !w.wait_us && !w.longest_us && !w.lba && !w.sectors);
+  psx_cd_io(&after);
+  CHECK(after.loads - before.loads == 2 && after.wait_us - before.wait_us == 50000);
+  clock_step = 1;
+  psx_cd_set_read_async(0);
+  psx_cd_set_read_latency(1);
+  CdInit();
 }
 
 static void test_cd_xa(const char *dir) {
@@ -510,10 +569,30 @@ static void test_native(const char *what) {
     int start = 60000, diff = 0, plays = 0;
     PsxCdnStats st0, st;
     CdInit();
+    /* The second pass deliberately predicts the wrong channel and position. */
+    PsxCdStream before = *psx_cd_stream();
+    CHECK(!psx_cdn_prefetch_music(start, -1) && !psx_cdn_prefetch_music(start, 8));
+    CHECK(!psx_cdn_prefetch_music(0, 3));
+    if (!strcmp(what, "image")) {
+      /* The previous pass ends with a forced miss. Its worker may still own slot 0. */
+      int tries = 0;
+      while (tries < 500 && !psx_cdn_prefetch_music(start + f, 3 - f)) {
+        usleep(1000);
+        tries++;
+      }
+      CHECK(tries < 500);
+      CHECK(!psx_cdn_prefetch_music(start + f, 3 - f));
+    } else {
+      CHECK(!psx_cdn_prefetch_music(start, 3));
+    }
+    CHECK(!memcmp(&before, psx_cd_stream(), sizeof before));
     CdControlB(CdlSetmode, &mode, 0);
     CdControlB(CdlSetfilter, (u_char *)&filter, 0);
     CdIntToPos(start, &loc);
     CdControlB(CdlReadS, (u_char *)&loc, 0);
+    CHECK(!psx_cdn_prefetch_music(start + 32, 2));
+    PsxXaWait wait;
+    psx_cdn_xa_wait_take(&wait);
     psx_cdn_stats(&st0);
     for (lba = start; lba < start + 4000; lba++) {
       int x, y;
@@ -530,6 +609,19 @@ static void test_native(const char *what) {
         diff++;
     }
     psx_cdn_stats(&st);
+    psx_cdn_xa_wait_take(&wait);
+    CHECK(wait.reads == st.misses - st0.misses);
+    /* Jump outside the current read-ahead twice. The slower first
+     * request must keep its LBA even when the second one plays. */
+    clock_step = 100;
+    psx_cdn_xa_accept(start + 1024, rb, NULL);
+    clock_step = 1;
+    psx_cdn_xa_accept(start + 2048, rb, NULL);
+    psx_cdn_xa_wait_take(&wait);
+    CHECK(wait.reads == 2 && wait.lba == start + 1024);
+    CHECK(wait.us > wait.longest_us && wait.longest_us >= 100);
+    psx_cdn_xa_wait_take(&wait);
+    CHECK(!wait.reads && !wait.us && !wait.longest_us && !wait.lba);
     CHECK(diff == 0 && plays > 0 && st.hits > st0.hits);
     printf("native %s: XA %s: 4000 sectors, %d play, %d differ; %u answered from the "
            "read-ahead, %u read here\n", what, f ? "no filter" : "file 1 chan 3", plays, diff,
@@ -580,6 +672,32 @@ int main(int argc, char **argv) {
   char path[512];
   FILE *f;
 
+  if (argc == 2 && !strcmp(argv[1], "--vita-policy")) {
+    for (int rt = 0; rt <= 1; rt++) {
+      CHECK(!vita_cd_async(-1, rt, 0, 0)); /* extracted */
+      CHECK(vita_cd_async(-1, rt, 1, 0) == rt);
+      CHECK(vita_cd_async(-1, rt, 0, 1)); /* digital */
+      for (int mode = 0; mode <= 1; mode++) {
+        CHECK(vita_cd_async(mode, rt, 0, 0) == mode);
+        CHECK(vita_cd_async(mode, rt, 1, 0) == mode);
+        CHECK(vita_cd_async(mode, rt, 0, 1) == mode);
+      }
+    }
+    return failures ? 1 : 0;
+  }
+  psx_cd_set_clock(test_clock);
+  if (argc == 4 && !strcmp(argv[1], "--async-pal")) {
+    snprintf(path, sizeof path, "%s/WAD.WAD", argv[2]);
+    if (access(path, R_OK) || access(argv[3], R_OK))
+      return 77;
+    if (psx_cd_open(argv[3]) || g_Region != PSX_REGION_PAL || psx_cdn_start())
+      return 1;
+    test_async_read(argv[2]);
+    CHECK(psx_cdn_prefetch_music(130523, 2));
+    CHECK(!psx_cdn_prefetch_music(130523, 2));
+    CHECK(!psx_cd_stream()->active);
+    return failures ? 1 : 0;
+  }
   test_spu_transfer();
   test_spu_voices();
   test_cd_pos();
@@ -600,6 +718,7 @@ int main(int argc, char **argv) {
   test_cd_xa(dir);
   test_known_hashes("files");
   test_native("files");
+  test_async_read(dir);
   test_cd_read(dir); /* with the native reads on */
   test_cd_xa(dir);
   g_psx_cd_native = 0;
@@ -617,6 +736,7 @@ int main(int argc, char **argv) {
       test_cd_xa(dir);
       test_known_hashes("image");
       test_native("image");
+      test_async_read(dir);
       test_cd_read(dir);
       test_cd_xa(dir);
       g_psx_cd_native = 0;

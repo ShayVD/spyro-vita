@@ -244,6 +244,13 @@ Every option, and the extra ones `config.txt` takes, is described in
   `ux0:data/spyro/save/state1.bin` … `state3.bin` (3.8 MB each). They are separate from the memory
   card, and a state only loads in the build that made it: after installing a new VPK, old states
   show `OTHER BUILD`. Nothing is saved automatically when you close the app.
+- **Before updating**, load any quicksave you want to keep and save at a fairy. Back up
+  `ux0:data/spyro/save/`, including its subfolders. After updating, use the same disc region
+  and load the memory card save from the title screen. This carries over game progress.
+  The exact moment in the quicksave stays tied to the original build.
+- If you already see `OTHER BUILD`, keep the slot intact. With a backup and the exact VPK
+  that created the state, you may be able to load it there and make a fairy save. A rebuild
+  of the same version can have a different memory layout.
 - The log of the last run is `ux0:data/spyro/spyro.log`. Please include it with any bug report.
 
 ### Bringing over a save from another player

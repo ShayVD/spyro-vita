@@ -4,7 +4,8 @@
     sweep_check.py SPYRO REPO OUT ROW [extra spyro args...]
     sweep_check.py --report OUT/out.txt ROW     # check a finished run again
 
-Runs `spyro --sweep` from a new game with the row's settings, its output in
+Owner rows use --sweep-fast with GPU terrain. Set SPYRO_SWEEP_FULL=1 for all pixels.
+Runs the sweep from a new game with the row's settings, its output in
 OUT/out.txt, and checks:
   - spyro exits 0 (a signal or any other code is a crash; 3 is a step that
     didn't go through, 4 a stray store into PS1 kernel RAM: their lines say
@@ -34,6 +35,9 @@ OWNER = ["--tick60", "--interp", "--widescreen", "--draw-distance", "4", "--nati
 OWNER_ENV = {"SPYRO_TERRAIN_GPU": "1", "VC_HANDOVER": "4"}
 ROWS = {
     "us_1x": ("disc/files", "tools/oracle/pads/newgame_host.txt", []),
+    # Manual regression for #364, without the owner's camera and renderer options.
+    "us_wide_4x": ("disc/files", "tools/oracle/pads/newgame_host.txt",
+                   ["--tick60", "--interp", "--widescreen", "--draw-distance", "4"]),
     "us_owner": ("disc/files", "tools/oracle/pads/newgame_host.txt", OWNER),
     "pal_1x": ("disc/files-pal", "tools/oracle/pads/newgame_pal60_host_en.txt", ["--region-dev"]),
     "pal_owner": ("disc/files-pal", "tools/oracle/pads/newgame_pal60_host_en.txt",
@@ -120,10 +124,23 @@ def main():
            "--save", f"{out}/save", "--shot-dir", out, "--lod-stats", "60"] + flags + extra
     owner = OWNER_ENV if "--native-draw" in flags else {}
     env = {**owner, **os.environ}
+    # Only the standard owner tests request this. Extra arguments can
+    # schedule arbitrary screenshots or other VRAM observations.
+    fast = owner and not extra and env["SPYRO_TERRAIN_GPU"] == "1" and env.get("SPYRO_SWEEP_FULL") != "1"
+    if fast:
+        cmd[cmd.index("--sweep")] = "--sweep-fast"
     with open(f"{out}/cmd.txt", "w") as f:
         f.write(" ".join([f"{k}={env[k]}" for k in owner] + cmd) + "\n")
     with open(f"{out}/out.txt", "w") as f:
         rc = subprocess.call(cmd, cwd=repo, stdout=f, stderr=subprocess.STDOUT, env=env)
+    if fast and rc == 3:
+        # A failed step can take a picture at any time. Recreate it from
+        # a blank card with every frame rendered. Keep the original failure.
+        print(f"sweep {row}: replaying with full terrain in {out}/full")
+        replay = subprocess.call([sys.executable, sys.argv[0], spyro, repo, f"{out}/full", row],
+                                 env={**env, "SPYRO_SWEEP_FULL": "1"})
+        if replay == 0:
+            print(f"sweep {row}: failure did not reproduce with full terrain")
     if rc < 0:
         print(f"sweep {row}: spyro killed by signal {-rc}")
     return report(f"{out}/out.txt", row, rc, {k: env[k] for k in owner})

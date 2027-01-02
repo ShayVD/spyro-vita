@@ -32,6 +32,7 @@
  *       shot_every=N    and every N vblanks
  *       stats=N         0: no timing line; 1 (default): one every 300 vblanks;
  *                       2: also a line per pad change
+ *       io_trace=1      with stats, log disc, card and missed vblank events
  *       filter=N        0: nearest-neighbour scaling; 1 (default): linear
  *       pad=PATH        a pad script in the linux32 host's --pad format
  *                       ("<vblank> <button>[+<button>...] | none"), played on
@@ -85,7 +86,9 @@
  *       shot_hd=1       with gpu=1, each shot also as a 960x544 PNG
  *       gpu_readback=0  with gpu=1, read drawn pixels back from the GPU
  *                       (glReadPixels) instead of replaying the draws in the
- *                       software rasterizer (default 1)
+ *                       software rasterizer
+ *       gpu_readback=1  replay all complete draw logs in software
+ *       gpu_readback=2  default: try GPU copies for terrain logs only, replay on blank RGB (#412)
  *       widescreen=0    4:3 instead of the default 16:9 (a wider view; the
  *                       game logic is unchanged; docs/presentation.md, D30)
  *       interp=4        the menu's 60 FPS row (D148, D150): 4 (the
@@ -154,10 +157,9 @@
  *                       (default 1; D158)
  *       cd_async=0|1    with cd_native=1: 0, a CdRead completes inside
  *                       CdRead; 1, at the first vblank after the worker is
- *                       done, so the loaders animate meanwhile (D159). Not
- *                       set: 1 for the digital copy, whose reads are slow
- *                       enough to freeze the loading screen, 0 for a disc
- *                       image or extracted files, as before D159
+ *                       done, so the loaders animate meanwhile (D159).
+ *                       Defaults to 1 for digital copies and real-time disc
+ *                       images, 0 for other sources and virtual-clock images.
  *       gpu_opaque=0    every atlas triangle drawn with the discard shader
  *                       (default 1: with gpu=1 and tex_cache=1, triangles
  *                       whose texture blocks have no transparent or
@@ -261,6 +263,8 @@
  *       terrain_check=1 with terrain_gpu=1: each level's vertices through the
  *                       real vertex shader and through the C stage it copies,
  *                       the differences logged (diagnostic; default 0)
+ *       terrain_check=2 mark samples outside a terrain tile in magenta (#413)
+ *       terrain_check=3 clamp to the tile without marking (#413)
  *       terrain_gpu=2   with gpu=1 and native_draw 1 or 2: the opaque terrain
  *                       drawn first with a depth, then the rest of the walk
  *                       in its order, testing it (#355, docs/terrain-gpu.md;
@@ -280,6 +284,7 @@
  *                       gpu=1 and render_thread=1, and with persp or
  *                       subpixel on (the vertex cache) the frame is drawn
  *                       on the game thread anyway
+ *       pres_pressure=1  try a present hold after sustained buffer waits (#198)
  *       pres_core=3     that thread on core 3 if the start-up check allows
  *                       it; else core 1 (default 1; D126). 2: core 2,
  *                       behind the render thread (#195)
@@ -382,8 +387,8 @@
  *                       is read as wobble off, and persp=0 subpixel=0, the
  *                       old default the menu wrote, as today's default,
  *                       wobble off too; neither pair is taken, and the
- *                       menu's next save drops it. Any other mix there is a
- *                       developer's and is taken as written)
+ *                       menu's next save drops it. Mixed pairs migrate
+ *                       only in a complete old menu block (#407))
  *                       (wobble, res, draw_distance are also options menu
  *                       rows: picture.c, D48)
  *       draw_distance=N the draw distance, percent: 100 (the default,
@@ -454,6 +459,7 @@
 #include "watchdog.h"
 #include "psx_arena.h"
 #include "psx_cdimage.h"
+#include "cd_policy.h"
 #include "psx_cdnative.h"
 #include "psx_hooks.h"
 #include "psx_mcrd_import.h"
@@ -493,7 +499,7 @@ unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
 /* disc_dir: the data folder, set in main from enc_path (#287) */
 VitaOpts g_vita_opts = {.stats = 1, .filter = 1, .realtime = 1,
-                        .gpu = 1, .gpu_readback = 1, .gpu_time = 0, .widescreen = 1, .interp = 4 /* D150 */,
+                        .gpu = 1, .gpu_readback = 2, .gpu_time = 0, .widescreen = 1, .interp = 4 /* D150 */,
                         .persp = 1, .subpixel = 1, .wobble = 0, /* #177: PSX WOBBLE off, the fix on */
                         .interp_budget = 1, .mixer = 3, .tex_cache = 1, .analog = 1,
                         .shader_cache = 1, /* #201 */
@@ -506,7 +512,7 @@ VitaOpts g_vita_opts = {.stats = 1, .filter = 1, .realtime = 1,
                         .atlas_cpu = 1, /* D79 */
                         .gpu_fused = 1, /* D92 */
                         .cd_native = 1, /* D93: on after hardware runs V1/V2 */
-                        .cd_async = -1, /* D159: on for the digital copy only, unless config.txt says */
+                        .cd_async = -1, /* D159, #417: choose after opening the disc */
                         .parse_core = 1, .pres_thread = 1, .pres_core = 1, /* D126 */
                         .shacc_ur0 = 1, /* D163 */
                         .free_camera = 1, .cam_invert_x = 1, .cam_invert_y = 1, /* D53 */
@@ -646,7 +652,7 @@ static void read_config(void) {
   /* #267: the lines after the last config_version line are all the menu's
    * rows' keys (tail_rows), and which of k_menu_since_d48 they hold */
   int version_line = 0, tail_rows = 0;
-  unsigned tail_d48 = 0;
+  unsigned tail_d48 = 0, tail_pic = 0;
   /* #177: persp= and subpixel= lines, taken after the loop over wobble= */
   int pic_line[2] = {0, 0}, pic_value[2] = {0, 0};
   /* D153: the two keys whose menu rows are gone; taken after the loop, once
@@ -680,7 +686,7 @@ static void read_config(void) {
       wobble_line = 1; /* #177, below */
     if (!strcmp(line, "config_version")) { /* #267, below */
       version_line = tail_rows = 1;
-      tail_d48 = 0;
+      tail_d48 = tail_pic = 0;
     } else if (!vita_menu_key(line)) {
       tail_rows = 0;
     } else {
@@ -701,6 +707,7 @@ static void read_config(void) {
     }
     else if (!strcmp(line, "persp") || !strcmp(line, "subpixel")) {
       i = strcmp(line, "persp") != 0;
+      tail_pic |= 1u << i;
       pic_line[i] = 1;
       pic_value[i] = atoi(v) != 0;
     }
@@ -716,6 +723,8 @@ static void read_config(void) {
       parse_list(v, g_vita_opts.shots, &g_vita_opts.nshots, VITA_MAX_SHOTS);
     else if (!strcmp(line, "shot_every"))
       g_vita_opts.shot_every = atoi(v);
+    else if (!strcmp(line, "io_trace"))
+      g_vita_opts.io_trace = atoi(v) != 0;
     else if (!strcmp(line, "stats"))
       g_vita_opts.stats = atoi(v);
     else if (!strcmp(line, "filter"))
@@ -802,6 +811,8 @@ static void read_config(void) {
       g_vita_opts.parse_core = atoi(v);
     else if (!strcmp(line, "pres_thread"))
       g_vita_opts.pres_thread = atoi(v);
+    else if (!strcmp(line, "pres_pressure"))
+      g_vita_opts.pres_pressure = atoi(v) == 1;
     else if (!strcmp(line, "pres_core"))
       g_vita_opts.pres_core = atoi(v);
     else if (!strcmp(line, "pres_prio")) /* #195 */
@@ -957,16 +968,19 @@ static void read_config(void) {
    * has both lines, as the menu wrote every row: persp=1 subpixel=1 is the
    * fix, wobble off, and persp=0 subpixel=0 was the default before #177, so
    * it is read as today's, wobble off too. Either pair isn't taken and goes
-   * at the menu's next save. Any other mix in an old file (one line, or 1 and
-   * 0) is a developer's: kept, taken as written. */
+   * at the menu's next save. A mixed pair also came from the menu if
+   * both keys are inside its complete final block (#407). Preserve
+   * partial files and developer overrides outside that block. */
   g_vita_opts.persp = g_vita_opts.subpixel = !g_vita_opts.wobble;
   if (!wobble_line && version_max < 6 && pic_line[0] && pic_line[1] &&
-      pic_value[0] == pic_value[1]) {
+      (pic_value[0] == pic_value[1] ||
+       (tail_rows && tail_d48 == MENU_SINCE_D48_ALL && tail_pic == 3))) {
     g_vita_config_rows_gone[ngone++] = "persp";
     g_vita_config_rows_gone[ngone++] = "subpixel";
     vita_log("config: persp=%d subpixel=%d without config_version=6 is from the menu's two rows "
              "before PSX WOBBLE (#177): %s",
              pic_value[0], pic_value[1],
+             pic_value[0] != pic_value[1] ? "mixed old menu rows, WOBBLE FIX ON (#407)" :
              pic_value[0] ? "WOBBLE FIX ON" : "the old default, read as today's: WOBBLE FIX ON");
   } else {
     if (pic_line[0])
@@ -1293,12 +1307,12 @@ int main(int argc, char **argv) {
       vita_watchdog_thread(WD_T_XA, (SceUID)psx_cdn_thread());
       vita_log("cd: native file reads and the XA stream on a worker on core %d, priority 0x%x "
                "(cd_native=1, D93)", core, priority);
-      /* asynchronous completion (D159): the digital copy's default, an image's only when asked for */
-      if (g_vita_opts.cd_async < 0 ? copy : g_vita_opts.cd_async) {
+      if (vita_cd_async(g_vita_opts.cd_async, g_vita_opts.realtime, psx_cdimage_path() != NULL, copy)) {
         psx_cd_set_read_async(1);
         vita_log("cd: a CdRead completes at the first vblank after the worker is done; the loaders "
                  "animate meanwhile (cd_async=1, D159%s)",
-                 g_vita_opts.cd_async < 0 ? ": the digital copy's default" : "");
+                 g_vita_opts.cd_async >= 0 ? "" : copy ? ": the digital copy's default" :
+                                                        ": real-time disc image default, #417");
       }
     } else {
       vita_log("cd: no worker thread for cd_native=1: the sector reads as before");

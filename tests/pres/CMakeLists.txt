@@ -16,7 +16,7 @@
 #  - pres_blend: the other rules of the in-between frame, each alone
 #    (pres/pres_blend.h, #353): the camera after an undrawn update, line
 #    particles, the credits' letters, a reversal with a new pose;
-#    pres_blend_mutant_1..4 put one back each and must fail.
+#    pres_blend_mutant_1..6 put one back each and must fail.
 add_executable(test_border test_border.c)
 target_include_directories(test_border PRIVATE "${CMAKE_SOURCE_DIR}/src/game")
 add_test(NAME pres_border COMMAND test_border)
@@ -28,7 +28,7 @@ spyro_mutant_test(pres_border_mutant "border: [0-9]+ cases, 0 strictly between, 
 add_executable(test_blend test_blend.c)
 target_include_directories(test_blend PRIVATE "${CMAKE_SOURCE_DIR}/src/game")
 add_test(NAME pres_blend COMMAND test_blend)
-foreach(m 1 2 3 4)
+foreach(m 1 2 3 4 5 6)
   add_executable(test_blend_mutant_${m} test_blend.c)
   target_include_directories(test_blend_mutant_${m} PRIVATE "${CMAKE_SOURCE_DIR}/src/game")
   target_compile_definitions(test_blend_mutant_${m} PRIVATE BLEND_MUTANT=${m})
@@ -40,6 +40,7 @@ if(NOT TARGET spyro_pres_decomp)
 endif()
 # Python by its path: ctest runs an imported executable target under the
 # cross-compiling emulator (qemu-i386)
+add_test(NAME pres_game_over COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_game_over.py")
 add_test(NAME pres_link
          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/link_check.py" "${CMAKE_OBJDUMP}" "${CMAKE_NM}"
                  "${CMAKE_BINARY_DIR}/pres_draw.o" "$<TARGET_OBJECTS:spyro_game_port>"

@@ -32,6 +32,12 @@
 #include <string.h>
 
 #include "common.h"
+#if SPYRO_P32
+#include "gamepad.h"
+#include "overlay_pointers.h"
+#include "region.h"
+void PortFatal(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
+#endif
 #include "strings.h"
 
 #include <gtereg.h>
@@ -110,6 +116,72 @@ extern int (*g_PalLetterCount)(char *pText);
 extern int g_PalCutsceneCarry, g_PalAnimClock, g_PalSpyroCarry[3], g_PalCutscenePlayed;
 extern unsigned char g_WadCutscenesPal[16 * 8], g_LevelDragonsPal[5 * 6 * 8];
 
+#if SPYRO_P32
+/* SetOverlayPointers updates only some slots on a transition. Remember each
+ * independently, including NULL and callbacks left over from earlier levels.
+ * Index zero means NULL. Never accept a code address from the file. */
+#define WORLD(F, N) F##_LEVEL_##N##0, F##_LEVEL_##N##1, F##_LEVEL_##N##2, \
+                    F##_LEVEL_##N##3, F##_LEVEL_##N##4
+#define LEVELS(F) WORLD(F, 1), F##_LEVEL_15, WORLD(F, 2), F##_LEVEL_25, \
+                  WORLD(F, 3), F##_LEVEL_35, WORLD(F, 4), F##_LEVEL_45, \
+                  WORLD(F, 5), F##_LEVEL_55, WORLD(F, 6)
+#define BALLOONS(F) F##_LEVEL_10, F##_LEVEL_11, F##_LEVEL_13, F##_LEVEL_20, \
+                    F##_LEVEL_21, F##_LEVEL_22, F##_LEVEL_30, F##_LEVEL_40, \
+                    F##_LEVEL_50, F##_LEVEL_60
+#define FLIGHTS(F) F##_LEVEL_15, F##_LEVEL_25, F##_LEVEL_35, F##_LEVEL_45, F##_LEVEL_55
+
+static int callback_slots(PsxStateIO *io, int validate) {
+#define SLOT(var, choices) do {                                           \
+    static __typeof__(var) const table[] = {NULL, choices};               \
+    const size_t count = sizeof table / sizeof table[0];                  \
+    uint8_t id = 0;                                                       \
+    if (io->mode == PSX_STATE_SAVE) {                                     \
+      while (id < count && table[id] != var)                              \
+        id++;                                                             \
+      if (id == count)                                                    \
+        PortFatal("Unknown callback " #var);                              \
+    }                                                                     \
+    psx_state_io(io, &id, sizeof id);                                     \
+    if (id >= count)                                                      \
+      return -1;                                                          \
+    if (io->mode == PSX_STATE_LOAD && !validate)                           \
+      var = table[id];                                                    \
+  } while (0)
+  /* The GPU chunk used to write raw host pointers. A macOS PIE can
+   * slide between runs even when all header layout offsets match.
+   * Initialization registers PadVSync, ResetCallback clears it, and
+   * the game never registers a draw-sync callback. */
+  SLOT(vsync_callback, PadVSync);
+  SLOT(drawsync_callback, /* NULL only */);
+  SLOT(g_SpawnMoby, LEVELS(SpawnMoby));
+  SLOT(g_UpdateMoby, LEVELS(UpdateMoby));
+  SLOT(g_SpawnParticle, LEVELS(SpawnParticle));
+  SLOT(g_UpdateParticle, LEVELS(UpdateParticle));
+  SLOT(D_800757A0, BALLOONS(Balloonist1));
+  SLOT(D_800758A8, BALLOONS(Balloonist2));
+  SLOT(D_8007574C, BALLOONS(Balloonist3));
+  SLOT(D_800758D8, BALLOONS(Balloonist4));
+  SLOT(D_80075694, FLIGHTS(Flight1));
+  SLOT(D_800757A8, FLIGHTS(Flight2));
+  SLOT(g_FlightResultsUpdate, FLIGHTS(Flight3));
+  SLOT(D_800758C4, FLIGHTS(Flight4));
+  SLOT(D_8007567C, FLIGHTS(Flight5));
+#if REGION_HAS_PAL
+  SLOT(g_PalLetterCount, FLIGHTS(func_pal_80081758));
+#endif
+  return 0;
+}
+#undef SLOT
+#undef FLIGHTS
+#undef BALLOONS
+#undef LEVELS
+#undef WORLD
+
+static void chunk_callbacks(PsxStateIO *io) {
+  callback_slots(io, 0);
+}
+#endif
+
 static void chunk_region(PsxStateIO *io) {
   if (g_Region != PSX_REGION_PAL)
     return;
@@ -120,7 +192,9 @@ static void chunk_region(PsxStateIO *io) {
   psx_state_io(io, g_LevelDragonsPal, sizeof g_LevelDragonsPal);
   psx_state_io(io, &g_PalCardHeaderDirty, sizeof g_PalCardHeaderDirty); /* D139 */
   psx_state_io(io, &g_PalTitleCardLoad, sizeof g_PalTitleCardLoad);
+#if !SPYRO_P32
   psx_state_io(io, &g_PalLetterCount, sizeof g_PalLetterCount); /* D145: a function of this binary, as the level's other overlay pointers */
+#endif
   psx_state_io(io, &g_PalCutsceneCarry, sizeof g_PalCutsceneCarry); /* PAL 60's cutscene clock (D150) */
   psx_state_io(io, &g_PalAnimClock, sizeof g_PalAnimClock); /* PAL 60's animation steps (D155) */
   psx_state_io(io, g_PalSpyroCarry, sizeof g_PalSpyroCarry);
@@ -132,8 +206,10 @@ static void chunk_gpu(PsxStateIO *io) {
   psx_state_io(io, &activeDispEnv, sizeof activeDispEnv);
   psx_state_io(io, &currentDispEnv, sizeof currentDispEnv);
   psx_state_io(io, &g_GPUDisabledState, sizeof g_GPUDisabledState);
+#if !SPYRO_P32
   psx_state_io(io, &vsync_callback, sizeof vsync_callback);
   psx_state_io(io, &drawsync_callback, sizeof drawsync_callback);
+#endif
   psx_state_io(io, &gteRegs, sizeof gteRegs);
   if (io->mode == PSX_STATE_LOAD)
     psx_gpu_clear_splits(); /* nothing of the old timeline left to draw */
@@ -169,6 +245,9 @@ static const struct {
     {"SPU ", chunk_spu},   {"XA  ", psx_xa_state},   {"CD  ", psx_cd_state},
     {"MCRD", psx_mcrd_state}, {"PLAT", chunk_plat},
     {"T60 ", tick60_state}, /* the mode it was made in (D130, §7.2) */
+#if SPYRO_P32
+    {"CALL", chunk_callbacks},
+#endif
     {"REGN", chunk_region}, /* PAL's language and slots (D134) */
 };
 #define NCHUNKS (int)(sizeof k_chunks / sizeof k_chunks[0])
@@ -364,6 +443,13 @@ static int find_chunks(const unsigned char *p, size_t len, const unsigned char *
     o += sizeof c;
     if (memcmp(c.tag, k_chunks[i].tag, 4) || c.len != chunk_size(i) || o + c.len > len)
       return -1;
+#if SPYRO_P32
+    if (k_chunks[i].fn == chunk_callbacks) {
+      PsxStateIO io = {PSX_STATE_LOAD, (unsigned char *)(p + o), 0};
+      if (callback_slots(&io, 1))
+        return -1;
+    }
+#endif
     at[i] = p + o;
     o += c.len;
   }
@@ -568,10 +654,12 @@ int savestate_hash(char tags[][5], uint32_t *hashes, int max) {
 
 void savestate_vram_hash(uint32_t h[4]) {
   const uint16_t *v = savestate_plat_vram(PSX_STATE_SAVE);
+  const int height = g_Region == PSX_REGION_PAL ? 256 : 240;
+  const int copy = g_Region == PSX_REGION_PAL ? 256 : 224;
   int y;
   h[0] = h[1] = h[2] = h[3] = 0x811C9DC5u;
   for (y = 0; y < 512; y++, v += 1024) {
-    const int left = y < 240 ? 0 : y < 480 ? 1 : 3, mid = y < 224 ? 2 : 3;
+    const int left = y < height ? 0 : y < height * 2 ? 1 : 3, mid = y < copy ? 2 : 3;
     h[left] = hash32((const unsigned char *)v, 1024, h[left]);
     h[mid] = hash32((const unsigned char *)(v + 512), 512, h[mid]);
     h[3] = hash32((const unsigned char *)(v + 768), 512, h[3]);

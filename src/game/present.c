@@ -978,22 +978,22 @@ static void mid_rot8(Vector3D8 *cur, const Vector3D8 *prev) {
   cur->z = mid_angle8(prev->z, cur->z);
 }
 
-/* Particles keep their slot for life (particle_alloc.s); a slot whose class
- * and render type match and whose timer moved on a little is the same
- * particle one tick later. A reused slot starts its timer again (not every
- * line's: pres_line_same). */
+/* Match particle slots across two snapshots. Lines also have their own
+ * continuity test because some sparks start with a random timer. */
 static_assert(offsetof(ParticleData, m_Line.m_End) == 6, "a line's ends are 6 shorts from m_Position");
 #define PARTICLE_JUMP 0x800
 static void blend_particles(Particle *parts) {
   int i, k;
-  for (i = 0; i < MAX_PARTICLES && parts[i].m_RenderType != 0xFF; i++) {
+  for (i = 0; i < MAX_PARTICLES; i++) {
     Particle *c = &parts[i];
     const Particle *p = &s_prev.particles[i];
     short *cp = &c->m_Data.m_Position.x;
     const short *pp = &p->m_Data.m_Position.x;
     int d[3];
+    if (pres_particle_end(p->m_RenderType, c->m_RenderType))
+      break;
     if (c->m_Class != p->m_Class || c->m_RenderType != p->m_RenderType ||
-        c->m_Timer < p->m_Timer || c->m_Timer - p->m_Timer > 16)
+        !pres_particle_age(c->m_Class, p->m_Timer, c->m_Timer))
       continue;
     if (pres_is_line(c->m_RenderType)) { /* both ends, or neither (pres_blend.h, #353) */
       if (pres_line_same(cp, pp, c->m_Timer - p->m_Timer)) {

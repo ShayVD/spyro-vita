@@ -162,19 +162,22 @@ Files the app writes:
 | `gpu_time=1` | GPU: one GPU-timed frame per 300 vblanks in the log (see below). Default 0 since D68: its two `glFinish` calls are a hitch every 5 s at 60 fps. `gpu_time=2` also times that frame's scene on its own and counts GL draw calls and vertex uploads: measurement only, for `docs/fps-plan.md`'s Run A; don't combine it with `bench=` |
 | `shot_hd=1` | GPU: each shot also as a 960×544 PNG of the screen (`shot-V-hd.png`; black in Vita3K) |
 | `gpu_readback=0` | GPU: read drawn pixels back with `glReadPixels` instead of replaying the draws on the CPU (decisions D35; for testing) |
+| `gpu_readback=1` | Replay every complete draw log in software. Use this for PS1 pixel comparisons on hardware. |
+| `gpu_readback=2` | Default (#412). Read targets with logged terrain from the GPU. If every pixel converts to black in 15-bit VRAM, try software replay before changing VRAM. A black fade can trigger this too. Other complete logs use software replay. The `terrain readback` line reports direct copies, retries, software packets and their total CPU time. |
 | `gpu_dump=V` | GPU: log every batch of triangles drawn at vblanks V and V+1 (debugging) |
 | `mixer=N` | where and how the sound is mixed: 1 on its own CPU core (D37), through SDL2; 2 the same, but each vblank waits for its mix (debugging); 0 on the game thread, as before; 3 (the default since D88) the native mix on that core (D84: the sound samples decoded once, NEON, the music decoded on the read-ahead thread, out through `sceAudioOut` instead of SDL2; the same samples as 1; D88: the output held at a level against the clocks' difference); 4 the native mix in lockstep |
 | `render_thread=0` | GPU: every GL call on the game thread, as before D63. Default 1 since D68: a render thread of its own on core 2 and the game on core 0; the same pictures, the game thread 23–53% busy at 60 fps on hardware instead of 93% at 30 (C1 run). A `render N:` line every 300 vblanks says how busy that thread was and how long the game waited for it. A `0` here needs `config_version=3` too, as for the next two (D68) |
 | `present_due=1` | With `realtime=1`, `gpu=1` and `render_thread=1`: each 16:9 or 60 fps frame carries the vblank it is due at, the render thread shows it when the display reaches that vblank, and the game thread never waits for a present. A render thread that falls behind skips late frames' draws (in-between frames first; real frames only when a later one is filed or the game waits for the ring or a vertex slab) and keeps their uploads; the `present N:` line counts it (stage 7c, D112). Default 1 since its hardware runs 7C1–7C4 (D112); 0 gives `VSync`'s presents back. `realtime=0` is unchanged either way |
 | `xa_ahead=0` | with `cd_native=0` only (D93): the XA music's sectors read one at a time on the game thread. Default 1 since D68: read ahead of the CD head on core 1 (D64), the same sectors, after level changes too (D78). An `xa N:` line every 300 vblanks; its last field counts the asks for a window that found none to reuse (0, or a few when the reader falls behind; hundreds in a row is a stuck read-ahead) |
 | `cd_native=0` | the disc read through the CD model's sectors, as before D93 (`xa_ahead` then applies). Default 1 since D93: the disc read natively, a CdRead as one read of a file at an offset (from `manifest.json`, or the image's own directory) on a worker thread on core 1 at priority 0x90, and the XA stream is read ahead from where it starts there, keeping the sectors of the channel that plays, instead of `xa_ahead`'s windows. The same bytes and the same ticks as the sector reads. The `cd:` line's reads and time then are the worker's; its last part, the time the game thread waited for its CdReads, is the load time to compare. The `xa N:` lines count the stream's chunks as windows. With the digital copy (D157) the worker is on core 2 at 0x88 instead (its stream chunks are 50 ms decodes, D158; the start-up `cd:` line names the core and priority either way), and a `cd: digital copy:` line follows: blocks decoded and the time, the file reads, for the game thread's handle and the worker's |
-| `cd_async=0` or `1` | with `cd_native=1`. `0`: a CdRead completes inside CdRead, the loading screen still for the read's time. `1` (D159): it completes at the first vblank (or CdSync poll) after the worker is done, and the loaders, which poll once a frame, animate meanwhile as on the PS1; a loop that waits for a read without a vblank (the game's `CDLoadSync`) sleeps until the worker is done. Not set: `1` with the digital copy (110 ms a read, which froze the loading screens), `0` with a disc image or extracted files (27 ms a read; as before D159). `cd_async=1` with an image is for trying it; no hardware run has measured it there |
+| `cd_async=0` or `1` | with `cd_native=1`. `0`: a CdRead completes inside CdRead, the loading screen still for the read's time. `1` (D159): it completes at the first vblank (or CdSync poll) after the worker is done, and the loaders, which poll once a frame, animate meanwhile as on the PS1; a loop that waits for a read without a vblank (the game's `CDLoadSync`) sleeps until the worker is done. Defaults to 1 for digital copies and real-time disc images (#417). Extracted files and disc images under `realtime=0` default to 0. Use `cd_async=0` for repeatable image timing when comparing replays. |
 | `cd_helper=0` | with `cd_native=1` and the digital copy: no helper thread. Default 1 (D158): the second half of a long read of the copy (four blocks or more) is decoded by a helper on core 1 (below the walk and the presenter) while the worker, on core 2 below the render thread, decodes the first. With an image or files there is no helper either way |
 | `gpu_opaque=0` | GPU: every atlas triangle drawn with the `discard` shader. Default 1 since D68: with `tex_cache=1`, triangles whose texture has no transparent or semi-transparent texel are drawn by a shader without `discard`, the same pixels (D65). The `atlas N:` lines count them |
 | `gpu_direct=0` | GPU: each widescreen or 60 fps picture copied into its own slot, and the screen cleared under it, as before D69. Default 1: a picture that is one of the game's draw areas whole is shown straight from it, and when the game clears that area for a later frame the slot takes its texture instead of a copy (one full-screen GPU pass fewer per picture, the same pixels). The `gpu N: ... presentation pictures` line every 300 vblanks counts them |
 | `gpu_lean=0` | GPU: the 40-byte vertex everywhere. Default 1 since D74 (hardware logs `hw-main-2a0691c` and `hw-pr49-i1` ran with it, no fault): with `tex_cache=1` or `tex_filter` and neither `persp` nor `subpixel`, a 28-byte vertex instead of 40 (the same pixels), and one atlas lookup for a quad's two triangles (D70). The `gpu_time=2` line's vertex upload KB shows it |
 | `parse_thread=0`, `1` or `2` | `0`: PsyCross's OT walk on the game thread, as before D71. `1` (D71, D74; the default until #195): with `gpu=1` and `render_thread=1`, the walk runs on a thread of its own (core 1) from a copy of the frame's primitives while the game goes on. `2` (the default since #195, D187): as 1, but a list handed over while a job of the presenter's thread is pending (30 Hz with in-between frames, the title, the attract demos) is walked on the game thread from the copy, so it doesn't preempt the presenter on core 1. The same commands; the owner's 60 HZ play has no presenter job, so there 2 is 1. The `parse N:` line shows the thread's time, those walks apart, and the game thread's waits |
 | `pres_core=2` or `3` | The presenter's thread (`pres_thread=1`): `2` on core 2, behind the render thread; `3` on core 3 if the start-up `cores` line allows it. Default 1, core 1 (D126, D187) |
+| `pres_pressure=1` | Experimental (#198), off by default. In real time with due presentation enabled, four consecutive waits of at least 4 ms for a free presenter buffer request a display hold. The next 60 jobs cannot request one. The `pres buffers` line counts requests and total wait time. Compare late vblanks, actual pictures and game-thread waits on the same route. |
 | `pres_prio=N` | The presenter thread's priority, 0x40 to 0xBF (default 0x9A, behind the parse thread's 0x98; 0x96 puts it ahead) (D187) |
 | `vc_lazy=1` | With the wobble fix on: the presenter's projections each worked out when first read (#193), the same pictures. Default 0 since #198: worked out as the presenter makes them; on hardware the lazy form locked the game-over screen at 60 late vblanks a 300 and gained nothing in Toasty (D186, D187, D197) |
 | `vc_lazy_logic=0`, `2` or `3` | With the wobble fix on (whatever `vc_lazy` says, since #198): the logic draw's projections. `0`: each one worked out at once on the game thread, as before #179. `2`: every one kept for the OT walk to work out. Default 1: kept only while the previous frame's walk was idle, and only at 60 Hz logic or 30 fps (at 30 Hz with in-between frames the walk shares core 1 with the presenter). `3` (#204): as 1, and also a quota of each frame's first projections kept while the walk is still running, sized from the walk's idle time before the game thread's last projections in recent frames, with an eighth of the walk's window as headroom; a `vcache quota:` line every 300 vblanks gives the average quota, how long before the game thread's last projections the walk ended, and the frames it was still running then. The same pictures either way; the `threads:` start-up line logs it, and the `vcache records:` line and `vpk-perfcount-vc` count what was kept (D188, #196) |
@@ -220,7 +223,7 @@ Files the app writes:
 
 **Options menu:** hold SELECT and press START, or tap the middle of the front touch screen, in any screen. The game stops while the menu is open. The rows are grouped under section headers (PICTURE, CONTROLS, GAME, SAVE); with more rows than fit, the list scrolls and arrows at the right show there is more. Up/down chooses a row, left/right (or ✕) changes it, ○ (or START, △) closes. Changes apply at once and every row is written back to `config.txt` (with `config_version=7` since #267; 6 since #177, D194; 5 since D153; 4 since D150) when the menu closes; other lines in the file stay as they were. Under PICTURE: widescreen (on by default), 60 fps (`60 FPS`: OFF, INTERPOLATED, 60 HZ; 60 HZ by default since D150, off before; `60 FPS (EXPERIMENTAL)` with ON, NO ANIM and CAMERA until D148; one row for every disc since D150, when D148's `PAL 60` row and `60 HZ LOGIC: US DISC ONLY` went), then `WOBBLE FIX` (ON, the default: the fix on, no wobble; OFF: the PS1's look; `wobble=`, D194; named `PSX WOBBLE` with the values the other way round until D282, the same `wobble=` values), `RESOLUTION` (NATIVE, PS1; 2X–4X until D85) and `DRAW DISTANCE` (NORMAL, MAX (ADAPTIVE); #260: `DRAW DISTANCE (EXP.)` with three values from D49 until then). `PSX WOBBLE` replaced D48's `PERSPECTIVE TEXTURES` and `SUB-PIXEL VERTICES` rows with #177; `TEX FILTER` (D48) and `DYNAMIC RES` (D75) were rows here until D153. The three GPU rows are hidden with `gpu=0`. The default's shader programs compile at start-up; the first time a setting needing others is chosen (`PSX WOBBLE` ON, say), they compile: the menu pauses a few seconds (the log says how long). Under GAME (decisions D50): `SKIP INTRO LOGOS` (off by default, from the next start), then the game's own cheats as one-shot actions, never saved: `99 LIVES`, `LEVELS OPEN` (all levels and homeworlds open; kept in your save once you save), `CREDITS`, and `WARP TO` (choose a level) with `LEVEL WARP` (an unused developer cheat left in the game). Press ✕ once to ask and again to apply; the menu closes, the game opens its inventory and takes the cheat there, as if its code had been typed. The cheats work only in a level (playing, paused or in the inventory), never at the title or in a demo: there they read `IN A LEVEL`. The game never sees the buttons that open or close the menu. The rows are a table that each feature file adds to (decisions D45).
 
-**Config files from before PSX WOBBLE (#177, D194; `main.c`'s `read_config`):** an old menu's file has no `wobble=` line and every `config_version` line in it below 6, and has both `persp=` and `subpixel=` lines, as the old menu wrote every row. There `persp=1 subpixel=1` (the fix) and `persp=0 subpixel=0` (the old default) both read as today's default, `PSX WOBBLE` OFF, with a `config: persp=N subpixel=N without config_version=6 ...` line in the log, and the pair goes at the menu's next save. Any other mix in an old file (one line alone, or a 1 and a 0) is a developer's and is taken as written. Here the highest `config_version` line decides, not the last one (D68's, D150's and D153's checks still use the last): the test tools write `config_version=6` first, and a run file's own later `config_version=5` must not make it read as an old player file. With a `wobble=` line or `config_version=6`, `persp=` and `subpixel=` lines are always taken.
+**Config files from before PSX WOBBLE (#177, D194; `main.c`'s `read_config`):** an old menu's file has no `wobble=` line and every `config_version` line in it below 6, and has both `persp=` and `subpixel=` lines, as the old menu wrote every row. There `persp=1 subpixel=1` (the fix) and `persp=0 subpixel=0` (the old default) both read as today's default, `PSX WOBBLE` OFF, with a `config: persp=N subpixel=N without config_version=6 ...` line in the log, and the pair goes at the menu's next save. Mixed pairs also migrate to WOBBLE FIX ON when both keys follow the final version line in a block containing only menu keys and all nine settings used to detect an old menu file (#267, #407). Single keys and other mixed pairs keep their explicit values. Here the highest `config_version` line decides, not the last one (D68's, D150's and D153's checks still use the last): the test tools write `config_version=6` first, and a run file's own later `config_version=5` must not make it read as an old player file. With a `wobble=` line or `config_version=6`, `persp=` and `subpixel=` lines are always taken.
 
 **Config files from before MAX was 4× (#267; `main.c`'s `read_config`):** the menu's `MAX (ADAPTIVE)` was `draw_distance=200` from #260 to #261 (`2X` before #260), and is `400` since. A `200` the menu saved then is read as today's MAX, `400%`, with a `config: draw_distance=200 from the options menu before config_version=7 is its MAX (ADAPTIVE): 400% (#267)` line in the log, and the menu's next save writes `400` with `config_version=7`. Only the block the menu writes counts: it writes the file's other lines, then `config_version=N`, then every row's key and nothing after. So the `200` is read as MAX only when the file's last `config_version` line is below 7, every line after it is a menu row's key (or a gone row's: `tex_filter`, `dynres`, `persp`, `subpixel`, `interp_budget`, `pal60`), and those lines include the nine rows every menu has written since D48 (`widescreen`, `interp`, `res`, `draw_distance`, `analog`, `free_camera`, `cam_invert_x`, `cam_invert_y`, `cam_speed`). A developer's `200` stays `200%`: the test tools write their run's lines (`frames=`, `shot=`, `pad=`, `dd_budget=`) after their `config_version` line, or write none (the kit's `v3k_run.sh`, the autopilot's routes), and their base lines never write `res`, `analog` or `cam_speed`. So does a `200` with `config_version=7` (the menu writes back a value it didn't change), and any other value (`150` stays `150%`). The PS4 does the same with its own versions (its menu wrote `config_version=5`, 6 since #267). With `menu_test=`, the log's `menu: shown ...` line lists each row as first shown (`DRAW DISTANCE: MAX (ADAPTIVE)`).
 
@@ -271,6 +274,10 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
   - `vcache N clamps:` the totals behind A and B, projections clamped (and drawn exactly),
     polygons that fell back on an invalid key, and the vertices not found split by reason (no
     entry, invalid, ambiguous) (D195).
+    The polygon and vertex lookup totals include only completed walks (#419). A walk still
+    running at the report boundary contributes all its lookups to the next window. Logic and
+    presenter walks publish separately. Frame counts, projections and the work line are sampled
+    independently, so their windows can differ slightly from the lookup window.
   - `vcache N logic:` and `vcache N pres:` the logic draw's frames and the presenter's apart;
     `vcache N work:` where the cache's work ran (game thread, presenter's thread).
   - `vcache cost (the game thread):` and `(the presenter's thread):` divisions, probes and table
@@ -279,13 +286,12 @@ The log has two kinds of line every 300 vblanks (5 seconds at full speed):
     the renderer moved them or at their key, and those left with no entry (D176). Since #202 the
     last figure counts those at that projection with its own depth, where the plane through the
     quad's other corners gave none (big close grid quads). Since #211 the bracket after "left with
-    no entry" splits them by the renderer whose primitive the polygon is: `missed N (top: <ctx> n,
-    <ctx> n, <ctx> n)` are a 3D renderer's vertices the cache should have placed (the wobble fix's
-    target is 0), named by the renderer's hand C (`EnvDraw`, `MobyDraw`, `SkyDraw`,
-    `PortalSkyPlain`...; `other` for one not in the list). N is every renderer's sum, but the
-    bracket names only the three biggest, so a small class can hide behind them. Before #226,
-    host route S's `missed 25 (top: ParticlesDraw 10, EnvDraw 6, PortalSkyPlain 5)` named only 21;
-    the other 4 were MobyShadows'. `exempt E
+    no entry" splits them by renderer. `missed N` counts vertices the cache should have placed
+    for 3D renderers. The target is 0. The bracket lists every nonzero class by its hand C name,
+    largest count first, with ties in renderer order. An unlisted renderer counts as `other`.
+    The counts add up to N. For example, the old route S counts now read
+    `missed 25 (top: ParticlesDraw 10, EnvDraw 6, PortalSkyPlain 5, MobyShadows 4)`.
+    With no misses the line reads `missed 0 (top: none)`. `exempt E
     (outside the renderers O, portal faces F, no projection P)` are vertices nothing should place:
     - outside every renderer (the HUD's text and boxes, fades, borders: the game's own C);
     - a portal's face (screen corners clipped flat at the portal's outline);
@@ -628,6 +634,14 @@ session 9; Encore kb `realtime-pad-route-splits-into-timings`):
 
     python3 third_party/encore/targets/vita/tools/hw_log.py summary logs/hw-X1/spyro.log \
       logs/hw-X2/spyro.log --vs logs/hw-X3/spyro.log --frames 11700-21000 --format tools/vita/hw_log.json
+
+For #198 run `python3 tools/vita/fps60_summary.py spyro.log --check-game-over`. A 300-vblank window
+ending in Game Over matches the historical slowdown when at least 50 vblanks were late and the presenter
+waited for a free buffer at least 200 times. The display can still show 300 pictures while the game
+advances only 240 ticks. Check the transition flag before attributing an entire window to Game Over.
+Exit 1 indicates a match. Exit 2 means there was no full steady window or a reported window lacked
+a complete sample. Exit 0 means no match in the sampled windows. Check the late counts separately
+and compare the same route through Toasty before drawing conclusions about a change.
 
 ## Controls
 
@@ -1366,3 +1380,54 @@ Window captures (`CAPTURE=1`, the same frame as each shot) and replay shots, "ol
 | `v69-cap-off`, `-on` | `CAPTURE=1`, six window captures | all six byte-identical |
 | `v69-menu-persp-on`, `-off` | `menu_test=6000` turns `persp` on (28-byte → 40-byte vertex), or off | the other program set compiled in ~3 s; after the switch back, the captures byte-identical to `v69-cap-on` |
 | `v69-rt-off`, `-on` | `REALTIME=1`, `gpu_time=2` | 40.0 → 28.0 bytes a vertex (1,389 → 967 MB); Vita3K's upload and `expand()` times unchanged (its own GL keeps the render thread 99% busy) |
+
+## Reading a transition trace
+
+With statistics enabled, each 300-vblank window retains up to eight of the busiest
+vblanks taking at least 16,667 microseconds of CPU work. Read the number after
+`slow vb` for the measured vblank. The timestamp at the left is when the report
+was printed. The lines may be out of order.
+
+For a short diagnostic run, add `io_trace=1` with `stats=1`. Each report
+lists the first 32 vblanks with a completed CD read, native XA read-ahead miss, card file access or missed
+display interval. It reports the number omitted if there are more. The default
+is off. A vblank can appear in both the `io vb` and `slow vb` lines.
+
+Read `late on entry` as the number of missed display intervals when the game
+entered VSync. A catch-up sequence records this count on its first tick only.
+The CD and card counters include work through the end of that tick. A read
+that completed during the tick could have happened after the missed deadline.
+Check adjacent events and the audio queue before attributing a delay to I/O.
+
+- For #417 compare the same BIN/CUE with `cd_async=0` and `cd_async=1`. Record
+  level changes and loading stages. CD wait covers time spent finishing reads
+  on the game thread. The LBA and length describe the longest such wait.
+  Compare the audio queue in frames at the end of the slow vblank with the
+  window's count of grains containing silence. A queue sample alone cannot
+  establish an audible dropout.
+- For #418 use the state number to distinguish dragon (8), fairy (11) and
+  ordinary play (0). Match `xa miss vb` by vblank number. It times raw music
+  sectors read on the game thread when the native worker could not supply
+  them. These reads can happen even when the CD and card counters are zero.
+  The card counts cover reads and writes through
+  `MemCardReadFile` and `MemCardWriteFile`. They exclude other operations such
+  as directory creation. With tracing enabled, match the following `card vb`
+  line by vblank number. Times sum across calls in that tick. Preparation
+  covers the card check and path lookup. Transfer includes the seek and
+  read or write, plus the flush on a successful write. Open and close are
+  separate. The total also includes posting the result to `MemCardSync`.
+  These are elapsed times, so thread scheduling can contribute to any phase.
+
+  In `tools/vita/hw-routes/shemp-fairy-pal.cfg` the fairy checks the header,
+  writes the slot and reads it back on separate gameplay frames. These calls
+  finish before the next VSync samples the display. Compare the verification
+  read with the header read and the write. Use an isolated card for this
+  route and verify the saved slot after exit.
+- For #390 the longest requested vertex range is measured before splitting.
+  The two triangle draw paths split at 49,152 vertices. The split count
+  records extra ranges. Neither counter describes the entire frame.
+
+Use separate runs for timing and screenshots. A screenshot can itself force
+a readback. Vita3K can return zero-filled GPU images, so matching software
+replays only verify the fallback. Measure the direct path and inspect the
+pause and inventory pictures on hardware before changing defaults.

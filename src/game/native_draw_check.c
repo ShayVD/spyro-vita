@@ -27,6 +27,7 @@
 
 #include "psx_arena.h"
 #include "psx_gpu.h"
+#include "psx_vcache.h"
 #include "walk_check.h"
 
 extern DRAWENV activeDrawEnv;
@@ -98,6 +99,7 @@ typedef struct {
   u32 *words;
   u32 n, cap;
   u32 *at[MAX_PACKETS];
+  const u32 *command[MAX_PACKETS];
   int count;
 } Seq;
 static Seq s_seq[2];
@@ -120,6 +122,7 @@ static int collect(Seq *q) {
       if (next != ND_END) {
         if (q->count == MAX_PACKETS || q->n + 3 > q->cap)
           return -1;
+        q->command[q->count] = NULL; /* walk reads the actual records */
         q->at[q->count++] = q->words + q->n;
         q->words[q->n] = 0x2000000u;
         q->words[q->n + 1] = g_nd.id;
@@ -134,6 +137,8 @@ static int collect(Seq *q) {
       const u32 len = p[0] >> 24;
       if (q->count == MAX_PACKETS || q->n + len + 1 > q->cap || ++guard > 0x40000)
         return -1;
+      /* A marker is only a link. Its records already have their own addresses. */
+      q->command[q->count] = (q == &s_seq[1] && len == 2 && p[1] == g_nd.id) ? NULL : p + 1;
       q->at[q->count++] = q->words + q->n;
       memcpy(q->words + q->n, p, (len + 1) * 4);
       q->words[q->n] &= 0xFF000000u;
@@ -151,7 +156,8 @@ static Seq *s_walking;
 static int s_walk_i;
 static uintptr_t seq_next(uintptr_t packet) {
   (void)packet;
-  return (uintptr_t)s_walking->at[++s_walk_i];
+  psx_vcache_check_command(s_walking->command[++s_walk_i]);
+  return (uintptr_t)s_walking->at[s_walk_i];
 }
 
 typedef struct {
@@ -178,10 +184,13 @@ static void walk_seq(Seq *q, Walked *w, const DRAWENV *env0, int ref) {
     q->words[q->at[q->count - 1] - q->words] |= 0xFFFFFFu; /* the end */
     s_walking = q;
     s_walk_i = 0;
+    psx_vcache_check_begin();
+    psx_vcache_check_command(q->command[0]);
     if (ref)
       walk_ref_parse((u_long *)q->at[0], 0, seq_next);
     else
       psx_gpu_walk((u_long *)q->at[0], 0, seq_next);
+    psx_vcache_check_end();
   }
   if (ref) {
     vb = walk_ref_vertices(&ref_fill);
@@ -450,7 +459,10 @@ int nd_pcheck_packet(PsxGpuWalk *w, const u32 *m, int (*fast)(PsxGpuWalk *w, con
   one[0] = len << 24 | 0xFFFFFFu;
   memcpy(one + 1, m + 1, len * 4);
   walk_ref_sync();
+  psx_vcache_check_begin();
+  psx_vcache_check_command(m + 1);
   walk_ref_parse((u_long *)one, 0, NULL);
+  psx_vcache_check_end();
   pc_take(&s_pc_out[0], s_pc_v[0], fill0, split0, 1);
   r = fast(w, m);
   if (!r)
@@ -484,6 +496,14 @@ int nd_pcheck_packet(PsxGpuWalk *w, const u32 *m, int (*fast)(PsxGpuWalk *w, con
     }
   }
   return 1;
+}
+
+int nd_check_failed(void) {
+  int i;
+  for (i = 0; i < MAX_NAMES; i++)
+    if (s_stats[i].bad)
+      return 1;
+  return s_pc.bad != 0;
 }
 
 void nd_pcheck_report(void) {

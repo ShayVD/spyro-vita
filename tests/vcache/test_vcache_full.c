@@ -12,7 +12,7 @@
  *
  * vcache.c itself, driven through gte_native.h's RTPS and psx_vcache_poly.
  * VC_FULL_GRID0=1: the same with grid_corner=0, without the rule's own cases (#401).
- * VC_FULL_MUTANT=27|28|31|32|43-52|58-65 (vcache.c VH_MUTANT; the test must fail): 27 the
+ * VC_FULL_MUTANT=27|28|31|32|43-52|58-65|82 (vcache.c VH_MUTANT; the test must fail): 27 the
  * order read to the log's end only; 28 the overflow read for SkyDraw's polygons
  * only; 31 an entry whose projections all lie past the log's end keeps the place
  * it had in an earlier frame; 32 the order not read again when the frame has
@@ -28,7 +28,7 @@
  * point of the grid on a corner's pixel, 61 with every grid's row 3 long; 62 of two that
  * fit, the second; 63 only a corner's last eight projections are looked at; 64 a
  * corner the full table had no entry for counts as not in place, 65 the moved one is taken though its
- * new pixel is such a key. (30 and 42, no mutant: no memory for the places past
+ * new pixel is such a key. 82 counts two corners on one pixel twice. (30 and 42, no mutant: no memory for the places past
  * the log, which the test sets itself.) */
 #include <math.h>
 #include <stdarg.h>
@@ -71,7 +71,7 @@ typedef struct {
 } Pt3;
 static NgteProj s_p;
 static int s_presenter; /* the frame is the in-between one */
-static short s_pool[64][2]; /* the polygons' corners, as their records hold them */
+static short s_pool[64][6]; /* the polygons' corners, as their records hold them */
 static int s_np;
 
 static void frame_begin(void) {
@@ -282,6 +282,8 @@ static void many_points(const char *what, int before, int found) {
     CHECK(key[i][0] == key[0][0], "%s: point %d's pixel", what, i);
   }
   for (i = 0; i < 6; i++) {
+    if (getenv("VC_TEST_RESOLVE"))
+      draw("EnvDraw", key[i], 3, a); /* repeat a selection, then move the anchors */
     draw("EnvDraw", key[i], 3, a);
     on_pixel(what, before + i, &a[0]);
     CHECK(found ? fabs(a[0].w - v[i][0].z) < 0.02 * v[i][0].z : a[0].w == 1 && a[1].w == 1,
@@ -452,6 +454,31 @@ static void no_room(const Pt3 g[9], int miss) {
       rtps((Pt3){(int)floor((x + 0.5 - OFX) * 3 + 0.5), (int)floor((y + 0.5 - OFY) * 3 + 0.5), 3 * H});
     psx_vcache_stats_sum(&s1);
   }
+}
+
+/* #397: a last-list triangle. One corner is a split hand-over, one is
+ * on a distant point's pixel. Only this piece's name can place it. */
+static void split_shared(int wrong_piece) {
+  const Pt3 near = {32, 72, 347}, far = {610, 2390, 8547};
+  uint32_t q[3], b, anchor;
+  VCacheVert a[3];
+  PsxVcacheDeriveHook hook;
+  frame_begin();
+  hook = s_presenter ? s_pres_hook : g_psyxRtpDeriveHook;
+  q[0] = rtps((Pt3){0, 140, 286});
+  q[1] = rtps(far);
+  b = rtps((Pt3){-20, 200, 220});
+  q[2] = (uint32_t)249 | 458u << 16;
+  hook(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_OWN | VCD_ENDS(0, 1), q[2], q[0], b, 2048, 123);
+  rtps(near);
+  anchor = VCD_PIECE_V(q[0], 0, 0) ^ VCD_PIECE_V(q[1], 0, 1) ^ VCD_PIECE_V(q[2], wrong_piece, 2);
+  hook(VCD(VCD_PERSP, VCD_ENV_SPLIT) | VCD_SELF, q[1], q[1], VCD_CORNER(anchor, 1), 0, 0);
+  draw("EnvDraw", q, 3, a);
+  if (wrong_piece)
+    CHECK(a[1].w == 1 && fabs(a[1].dy) < 1, "borrowed a different piece's split point");
+  else
+    at("split point on a distant key", 1, &a[1], q[1], near);
+  frame_end();
 }
 
 /* #266 in such a frame: a triangle of the world with a split point whose end is behind
@@ -684,6 +711,35 @@ static void grid_own(const char *what, int w, int before, int model, int again, 
   frame_end();
 }
 
+/* Edge-on grid. The first two corners project to one pixel. */
+static void grid_shared_pixel(int before) {
+  Pt3 g[9], v;
+  uint32_t key[9], q[4], to;
+  VCacheVert a[4];
+  int i;
+  face(g, 3, -200, 700);
+  g[1] = g[0];
+  frame_begin();
+  fill(before);
+  for (i = 0; i < 9; i++)
+    key[i] = rtps(g[i]);
+  to = moved(key[4]);
+  name_moved(to, 4);
+  v = on(to, 900);
+  q[0] = key[0], q[1] = key[1], q[2] = to, q[3] = rtps((Pt3){-420, 380, 1200});
+  draw("EnvDraw", q, 4, a);
+  at("one supporting pixel", before, &a[2], to, v);
+  q[3] = key[3];
+  draw("EnvDraw", q, 4, a);
+  at("two supporting pixels", before, &a[2], to, g[4]);
+  /* Keep the two distinct witnesses at 1 and 3. Position 0 is now a
+   * different point of this grid, which must veto the move (mutant 60). */
+  q[0] = key[2];
+  draw("EnvDraw", q, 4, a);
+  at("two supporting pixels and a conflict", before, &a[2], to, v);
+  frame_end();
+}
+
 /* what isn't the moved point keeps its own: a triangle along the grid's edge and another
  * face's quad with a corner really projected on that pixel, and a model's quad */
 static void grid_not(int before) {
@@ -875,6 +931,7 @@ static void grid_corners(void) {
         grid_own("a grid drawn twice", w, k_at[i], m, 1, 1);
         grid_own("a grid drawn 20 times", w, k_at[i], m, 19, 1);
       }
+    grid_shared_pixel(k_at[i]);
     grid_not(k_at[i]);
     grid_beside(k_at[i], 0);
     grid_beside(k_at[i], 1);
@@ -914,6 +971,17 @@ int main(void) {
   psx_vcache_ot_done();
   for (k = 0; k < 2; k++) {
     s_presenter = k;
+    if (getenv("VC_TEST_RESOLVE")) {
+      many_points("extended, just full", LOG - 1518, 1);
+      many_points("extended, across the end", LOG - 700, 1);
+      many_points("extended, past the end", LOG + 20, 1);
+      many_points("extended, a projection lost", LOG + XLOG, 0);
+      g_vh_test_mutant = 30;
+      many_points("extended, no extra log", LOG + 20, 0);
+      g_vh_test_mutant = mu ? atoi(mu) : 0;
+      many_points("extended, next frame", 0, 1);
+      continue;
+    }
     /* first, before a frame has made a table's bits: no memory for them. (The same
      * calls as below; mutant 43 has none either, and must fail here) */
     if (!mu || g_vh_test_mutant == 43) {
@@ -928,6 +996,8 @@ int main(void) {
       if (mu)
         continue;
     }
+    split_shared(0);
+    split_shared(1);
     log_full("early", 0, 1);
     log_full("in the log", 4000, 1);
     /* across the log's end, each way it can split the grid, and past it */

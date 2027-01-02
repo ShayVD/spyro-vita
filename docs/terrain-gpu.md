@@ -396,6 +396,31 @@ Where nothing is claimed (the title, menus) mode 1 is mode 0 since #404: a list 
 
 **A check that needs hardware:** `terrain_check=1` draws every vertex of a level through the shader and compares it with the C stage. On the PC 0 differ. Vita3K reads back zeros (D35), so there it checks nothing and says so.
 
+For the isolated edge pixels in #413, compare three matching Vita runs with `terrain_gpu=1` and `shot_hd=1`.
+Use `terrain_check=0` for the reference. With `terrain_check=2` a textured fragment whose UV falls outside its
+32×32 tile turns magenta. With `terrain_check=3` it takes the nearest edge texel. Both probes clamp the UV to
+the first and last texel centres. Each triangle names a single tile, from the tile number for ordinary faces
+and the absolute UVs for near pieces. Rounding the interpolated tile number recovers that common integer.
+The probes add a varying and may change interpolation precision. A missing marker alone cannot rule out a
+sampler precision difference or a coverage gap.
+
+Match the camera and settings of the original captures before comparing. Run
+`python3 tools/vita/terrain_pixels.py --compare toasty REFERENCE MARKED CLAMPED` with the three capture folders.
+The Toasty route needs HD shots at 11700, 12000, 12300, 12600, 13200, 13500 and 13700.
+Use `stone` for Stone Hill at 8400 and 9000. The distance is the smallest maximum RGB channel difference
+from the four adjacent pixels. The comparison counts new magenta pixels absent from both other captures,
+lists up to five examples outside the targets and counts all RGB changes between reference and clamp.
+Check any unexplained differences between mark and clamp before interpreting a changed target. An object
+moving between captures can also change the counts.
+
+At Stone Hill 8400 the two GPU captures in `hw-vh359s1` and `hw-vh359s2` match across the entire RGB frame.
+Four more isolated blue pixels at (538,351), (577,340), (584,338) and (708,303) line up with the two
+original points at (446,377) and (492,364). All six are within 0.04 pixels vertically of the line through
+the endpoints. They differ from every adjacent pixel by at least 93 in one channel. In the CPU capture
+`hw-vh359s0` each has a neighbour within 13. This locates a repeatable edge but does not distinguish an
+out-of-tile texture sample from a gap between faces.
+
+
 The check draws each vertex three times with `glDrawArrays`, and vitaGL's own index list for that holds 49,152 entries (`MAX_IDX_NUMBER`). Until #388 it drew a level in one call, so with over 16,384 near vertices (29 of the 35 levels) it read past the list: in Metalhead 3,753 of 20,137 and 10,031 of 26,415 vertices had no pixel, and up to 2,429 differed. The far shader, under the limit, had 0 differences. It now draws at most 16,384 vertices a call and says so when a level has more than its target's 32,768 pixels (the disc's most is 27,359). The game's terrain uses `glDrawElements` with its own indices and never had this limit. The new check hasn't run on hardware yet; until it has, the near shader there is unproven.
 
 ### 5d. Step 4 as built (#358)
@@ -653,16 +678,21 @@ The count isn't highest at the longest distance: a sector in the band where it f
 | Stone Hill | 206 | 285 | 966 |
 | Lofty Castle | 74 | 172 | 551 |
 
-**Pictures, mode 0 against mode 1 at a held 4x.** Nothing is missing anywhere. The differences are the classes of 5c to 5e (straighter texture lines, outlines, one-pixel edges):
+**Pictures, mode 0 against mode 1 at a held 4x.** Most differences are the classes of 5c to 5e (straighter texture lines, outlines, one-pixel edges). The Artisans view inside terrain also differs in visibility.
 
 | Where | What | Most pixels over 32 that differ by more than a 2-pixel shift |
 |---|---|---|
-| #354's examples 1 to 3 (PC, 1920x1088) | Every face is there at 2x and 4x | 1,109; 4,763 on a horizon line that only mode 0 loses |
+| #354's examples 1 to 3 (PC, 1920x1088) | The wall at the camera in example 3 covers the sea in mode 1 at 2x and 4x | 1,109; 4,763 on a horizon line that only mode 0 loses |
 | The six levels with semi-transparent faces (host, 960x544) | Water and glass end with the land | 131 to 5,206: textures on near ground and walls |
 | Gnasty's World, Alpine Ridge (many moving vertices; PC) | Whole | 241; 30,636 where the camera is inside a rock (below) |
 | Artisans, Toasty, Stone Hill, Dark Hollow (Vita3K, 2x and 4x) | The same to the eye | |
 
-- **Two views have the camera inside a wall or rock**, and there the modes differ over a large area: example 3's 7440 (mode 1 shows the wall, mode 0 a gap to the outside; the same count at 2x and 4x) and Alpine Ridge 8260 (mode 0's texture smears over the rock at the camera). Neither comes from the distance. Which one the PS1 would show wasn't checked.
+- **Camera inside terrain (#374).** Neither difference below comes from draw distance. We ran the US disc in PCSX-Redux with the software GPU and set the camera at `CameraUpdateMatrices` using poses from the host replay. The original framing is narrower and the player is elsewhere. Compare terrain landmarks in `runtime/autopilot/runs/vita/issue-374-1/` with the archived PC shots in `runtime/autopilot/runs/vita/issue-360-1/`.
+  - **Artisans, example 3, vblank 7440.** The original game shows sea and sky to the right of the arch, as mode 0 does. Mode 1 fills that gap with a wall at both 2x and 4x. Compare `pcsx-art/shot-9200.png` and `shot-9600.png` with `ex4/ex3b-{0a,1}/shots/shot-7440.png`. The camera position was (69151, 89365, 5905), rotation (0, 160, 1024), occlusion group 3.
+    - **Why the wall fills the right side.** At both distances, the near triangle with indices 3184, 3185 and 3186 crosses the eye. Along row 112 its depth falls from 1.75 at x = 320 to 0.51 at x = 480. The GPU clips at zero, so it can draw this whole strip. The software replay clips at one and leaves some sea visible. See `runtime/autopilot/runs/vita/issue-374-2/rays.txt` and `ray.py`.
+    - **Host clipping experiment.** Skipping near-atlas samples with interpolated depth below two exposed more sea without moving triangle edges. At each distance we held each of 22 camera placements for eight vblanks and sampled the right half every eight pixels. The number of samples differing from mode 0 by more than 32 in any colour channel fell from 22,839 to 10,144. Fifteen placements improved and seven tied. All 172 control shots on Metalhead and Alpine Ridge matched the unmodified host. See `stablescores` and `fragwalk.sh` in the same folder.
+    - **Offscreen shader check.** We replayed the near terrain with its vertex attributes and camera uniforms in Apple’s software OpenGL renderer. At the reported pose the original shader covered 114,340 pixels of the 512 × 240 target. The experimental shader covered 66,764 and left pixel (400, 112) uncovered. Both draw distances gave the same result. This checks coverage only. See `gl/batch.sh` and `gl/score.txt`. The output and cost on the Vita still need testing.
+  - **Alpine Ridge, vblank 8260.** The original game also stretches the texture across the rock at lower right. Mode 0 reproduces that smear more closely. Mode 1 keeps the rock in view and shows more texture detail, consistent with the perspective correction in §5e. Compare `pcsx-alpine/shot-11480.png` and `shot-12480.png` with `mv/lvl22-{0a,1}/shots/shot-8260.png`. The replay camera at 8260 was at (99524, 116856, 24971), rotation (0, 529, 3672), occlusion group −1. We checked adjacent poses too because the PC saved the replay one vblank earlier than the archived shot.
 - **Moving textures in an in-between frame don't lag.** Lofty Castle's water and Jacques' lava, 6 vblanks in a row at 30 Hz logic: mode 1's picture is nearest to mode 0's of the same vblank every time.
 
 **What the mobys do.** Their rule is unchanged: they appear at their own, shorter distance, now sometimes on land that is already drawn in full. A moby past its distance isn't gone: it keeps its simple model without textures, as on the PS1. Tick-matched pictures of 33 levels' starts, land at 4x, mobys at 1x against 4x (two flights' visits were too short):

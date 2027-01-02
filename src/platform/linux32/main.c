@@ -49,6 +49,7 @@
  * --peek: log N words of PS1 RAM from hex ADDR with every shot.
  * --tour: after the pad script, visit levels with the level-warp cheat, run
  *   the credits or an ending (src/platform/linux32/tour.c).
+ * --sweep-fast: tests/sweep only, omit terrain pixels outside portal retries.
  * --sweep: after the pad script and the tour, play every portal, exit
  *   vortex, EXIT LEVEL kind and balloonist ride (src/game/sweep.c, D285);
  *   exits when done: 0 if every step went through, 3 if one failed, 4 if
@@ -224,12 +225,14 @@ extern int g_gpu_clear; /* gpu_soft.c, D111 */
 extern const int g_walk_ref_built;  /* src/game/walk_check.c, D117 */
 int walk_check_init(void (*log)(const char *fmt, ...));
 void walk_check_report(void);
+int walk_check_failed(void);
 unsigned long long walk_check_synth(unsigned n, unsigned seed);
 static int s_walk_check, s_walk_synth;
 void nd_dcheck_report(void);
 void nd_init(void (*log)(const char *fmt, ...));
 void nd_report(int vblank);
 void nd_check_report(void);
+int nd_check_failed(void);
 void nd_pcheck_report(void);
 /* src/game/pres/ (stage 7e, D125) */
 extern int g_pres_check, g_pres_audit, g_pres_particles_full;
@@ -240,6 +243,7 @@ int host_pres_thread_init(void);              /* pres_thread.c (D126) */
 void host_pres_late_init(void);               /* pres_thread.c (D128) */
 void host_pres_watch_init(void);              /* pres_watch.c (D128) */
 int host_pres_watch_report(void);
+int host_pres_watch_failed(void);
 static int s_pres_watch;
 extern unsigned g_faces_swaps, g_pres_face_overlaps; /* render_ctx.c (D126) */
 void pres_draw_want(void);
@@ -277,6 +281,17 @@ extern int g_render_ctx_check;
 void render_ctx_want_area(void);
 void render_ctx_check_set_log(void (*log)(const char *fmt, ...));
 int render_ctx_check_report(void);
+int render_ctx_check_failed(void);
+
+/* The game exits at the frame limit, a sweep, a schedule or a step command.
+ * atexit can still print the reports but cannot change a successful status. */
+int host_check_status(int code) {
+  if (code)
+    return code;
+  return render_ctx_check_failed() || (s_pres_watch && host_pres_watch_failed()) ||
+         (s_walk_check && walk_check_failed()) || ((g_nd_check || g_nd_pcheck) && nd_check_failed());
+}
+
 static void render_ctx_atexit(void) {
   if (g_render_ctx_check)
     render_ctx_check_report();
@@ -658,7 +673,9 @@ int main(int argc, char **argv) {
       TAKE();
       if (host_tour_set(val) != 0)
         usage();
-    } else if (strcmp(a, "--sweep") == 0) {
+    } else if (strcmp(a, "--sweep") == 0 || strcmp(a, "--sweep-fast") == 0) {
+      if (strcmp(a, "--sweep-fast") == 0)
+        g_host_opts.sweep_needs_pixels = spyro_sweep_needs_pixels;
       spyro_sweep_init(host_log, sweep_shot);
     } else if (strcmp(a, "--tour-stay") == 0) {
       TAKE();
@@ -962,11 +979,9 @@ int main(int argc, char **argv) {
   if (s_vcache) { /* #401 */
     char rules[320];
     if (g_nd_check || g_nd_pcheck || s_walk_check) {
-      /* both know a polygon by its address, and these checks' reference walks copies
-       * of the packets (#394): every corner the rules place would count as a difference */
-      host_log("grid_corner=%d, sky_cut=%d: off for the native draw and walk checks (#394)", g_vc_grid,
-               psx_vcache_sky_cut());
-      psx_vcache_set_grid_corner(0);
+      /* Renderer ranges survive a packet copy (#394). Sky cuts still
+       * need the exact per-command offset within a packed primitive. */
+      host_log("sky_cut=%d: off for the native draw and walk checks", psx_vcache_sky_cut());
       psx_vcache_set_sky_cut(0);
     }
     psx_vcache_rules_line(rules, sizeof rules);

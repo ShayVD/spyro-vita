@@ -6,6 +6,11 @@
  * CMakeLists.txt), so neither PsyCross nor gpu_soft.c changes. */
 #include "vita.h"
 #include "watchdog.h"
+#include "psx_cdimage.h"
+#include "psx_cdnative.h"
+#include "psx_hooks.h"
+#include "encore/platform.h"
+#include "../../game/where_port.h"
 
 #include <psp2/kernel/processmgr.h>
 #include <stdio.h>
@@ -54,8 +59,92 @@ void prof_leave(void) {
   g_wd.game_part = s_depth ? s_stack[s_depth - 1] : PROF_GAME;
 }
 
+/* Fairy save operations are synchronous. Count the file calls separately
+ * from the disc worker, including opening and closing the card file. */
+static unsigned s_card_reads, s_card_writes, s_card_us;
+static uint64_t s_card_mark;
+typedef struct { unsigned us[CARD_PHASES]; } CardTimes;
+static CardTimes s_card_times;
+
+void psx_platform_card_phase(PsxCardPhase completed) {
+  if (g_vita_opts.stats && g_vita_opts.io_trace) {
+    uint64_t t = now_us();
+    s_card_times.us[completed] += (unsigned)(t - s_card_mark);
+    s_card_mark = t;
+  }
+}
+
+#define CARD_CALL(name, count)                                                 \
+  int __real_##name(int, char *, unsigned *, int, int);                         \
+  int __wrap_##name(int chan, char *path, unsigned *buf, int off, int size) {    \
+    const uint64_t start = now_us();                                           \
+    s_card_mark = start;                                                       \
+    int result = __real_##name(chan, path, buf, off, size);                     \
+    s_card_us += (unsigned)(now_us() - start);                                  \
+    count++;                                                                   \
+    return result;                                                             \
+  }
+CARD_CALL(MemCardReadFile, s_card_reads)
+CARD_CALL(MemCardWriteFile, s_card_writes)
+#undef CARD_CALL
+
+/* #417, #418. Keep the eight busiest slow frames per window. Defer I/O to
+ * the ordinary report, especially when disc reads are already stalling. */
+typedef struct {
+  uint64_t busy;
+  int vb;
+  PortWhere where;
+  PsxCdWait cd;
+  PsxXaWait xa;
+  unsigned reads, writes, card_us;
+  CardTimes card;
+  int queued, late;
+} SlowFrame;
+enum { SLOW_COUNT = 8 };
+static SlowFrame s_slow[SLOW_COUNT];
+
+/* Short reads can starve the mixer without making the top eight. Keep
+ * these events in order and defer log writes until the window closes. */
+enum { IO_COUNT = 32 };
+static SlowFrame s_io[IO_COUNT];
+static unsigned s_events;
+
+static void slow_frame(int vb, int late, uint64_t busy) {
+  PsxCdWait cd;
+  PsxXaWait xa;
+  int i, slot = 0;
+  psx_cd_wait_take(&cd);
+  psx_cdn_xa_wait_take(&xa);
+  unsigned reads = s_card_reads, writes = s_card_writes, card_us = s_card_us;
+  CardTimes card = s_card_times;
+  s_card_times = (CardTimes){0};
+  s_card_reads = s_card_writes = s_card_us = 0;
+  if (!g_vita_opts.stats)
+    return;
+  const int event = g_vita_opts.io_trace && (cd.loads || xa.reads || reads || writes || late);
+  const int trace = event && s_events++ < IO_COUNT;
+  if (busy < 16667 && !trace)
+    return;
+  if (busy >= 16667) {
+    for (i = 1; i < SLOW_COUNT; i++)
+      if (s_slow[i].busy < s_slow[slot].busy)
+        slot = i;
+  }
+  const int slow = busy >= 16667 && busy > s_slow[slot].busy;
+  if (slow || trace) {
+    SlowFrame f = {.busy = busy, .vb = vb, .cd = cd, .xa = xa, .reads = reads, .writes = writes,
+                   .card_us = card_us, .card = card,
+                   .queued = enc_audio_queued(), .late = late};
+    port_where(&f.where);
+    if (slow)
+      s_slow[slot] = f;
+    if (trace)
+      s_io[s_events - 1] = f;
+  }
+}
+
 /* Once per vblank, after the wait: the slowest vblank's busy time. */
-void prof_vblank(void) {
+void prof_vblank(int vb, int late) {
   uint64_t busy, total, t = now_us();
   int i;
   charge();
@@ -66,6 +155,7 @@ void prof_vblank(void) {
   busy = total - s_acc[PROF_WAIT];
   if (busy - s_busy_frame > s_worst)
     s_worst = busy - s_busy_frame;
+  slow_frame(vb, late, busy - s_busy_frame);
   s_busy_frame = busy;
   s_frames++;
 }
@@ -89,6 +179,34 @@ void prof_report(int vblank) {
            (unsigned)(total ? busy * 100 / total : 0), (unsigned)(s_worst / 1000),
            (unsigned)(s_worst % 1000 / 100));
   vita_log("%s", buf);
+  for (i = 0; i < SLOW_COUNT && s_slow[i].busy; i++) {
+    const SlowFrame *f = &s_slow[i];
+    vita_log("slow vb %d: level %d state %d load %d busy %u us, CD %u reads wait %u us, "
+             "longest %u us at LBA %d for %d sectors, card %u reads %u writes %u us, audio %d frames",
+             f->vb, f->where.level, f->where.gamestate, f->where.load_stage, (unsigned)f->busy,
+             f->cd.loads, (unsigned)f->cd.wait_us, (unsigned)f->cd.longest_us,
+             f->cd.lba, f->cd.sectors, f->reads, f->writes, f->card_us, f->queued);
+  }
+  for (unsigned j = 0; j < s_events && j < IO_COUNT; j++) {
+    const SlowFrame *f = &s_io[j];
+    vita_log("io vb %d: late on entry %d, level %d state %d load %d busy %u us, "
+             "CD %u reads wait %u us, longest %u us at LBA %d for %d sectors, "
+             "card %u reads %u writes %u us, audio %d frames",
+             f->vb, f->late, f->where.level, f->where.gamestate, f->where.load_stage,
+             (unsigned)f->busy, f->cd.loads, (unsigned)f->cd.wait_us, (unsigned)f->cd.longest_us,
+             f->cd.lba, f->cd.sectors, f->reads, f->writes, f->card_us, f->queued);
+    if (f->xa.reads)
+      vita_log("xa miss vb %d: %u sectors read here in %u us, longest %u us at LBA %d",
+               f->vb, f->xa.reads, (unsigned)f->xa.us, (unsigned)f->xa.longest_us, f->xa.lba);
+    if (f->reads || f->writes)
+      vita_log("card vb %d: prep %u us, open %u us, transfer %u us, close %u us",
+               f->vb, f->card.us[CARD_PREP], f->card.us[CARD_OPEN],
+               f->card.us[CARD_TRANSFER], f->card.us[CARD_CLOSE]);
+  }
+  if (s_events > IO_COUNT)
+    vita_log("io trace: %u more events omitted", s_events - IO_COUNT);
+  s_events = 0;
+  memset(s_slow, 0, sizeof s_slow);
   memset(s_acc, 0, sizeof s_acc);
   s_frames = 0;
   s_busy_frame = 0;

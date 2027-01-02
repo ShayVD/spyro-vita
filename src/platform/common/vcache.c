@@ -582,8 +582,8 @@ static unsigned s_opv[OP_N]; /* the report's: the run's or the window's (op_take
  * last/prev chains go on through them (log_index), so a corner the grid
  * moved late in such a frame is found at its own projection as one early in
  * it is; it used to stay at the pixel it was moved to, up to 37 pixels
- * off. resolve still gives up on such a frame (RW_FULL) and so never walks
- * a chain with a place past the log. Made the first time a table's log fills
+ * off. By default resolve still gives up on a full log (RW_FULL). The host
+ * can opt into the extended order (#383). Made the first time a table's log fills
  * (malloc, as the lazy store): a table that never fills one gains nothing. */
 typedef struct {
   LogW log[VC_XLOG]; /* as Table log: the entry, LOG_LC, LOG_CL */
@@ -700,6 +700,10 @@ typedef struct {
    * whose divide overflowed (near_note; H 0: none yet), relaxed: the owner
    * and the core-2 helper both write them, every renderer's the same */
   int nr_h, nr_ofx, nr_ofy;
+#if VH_HOST_THREAD
+  struct ResolveCache *resolve_cache; /* #383: only the walk uses this */
+  int resolve_tried;
+#endif
 } Table;
 
 /* #237: the frame's order, the places past the log too: how many, and
@@ -851,7 +855,50 @@ static inline void touch(Touch *t, size_t at, size_t len) {
 }
 #define TOUCH0 {0xFFFFFFFFu, 0}
 
-void psx_vcache_stats_reset(void) { memset(g_vcache_stats, 0, sizeof g_vcache_stats); }
+/* #419: poly_found counts vertices before the lookup and hits afterwards.
+ * Publish the walk-only counters together, once per list. One writer per
+ * kind, no lock or retry on the renderer. The projection thread owns
+ * clamped, so leave that one with the other projection counters. */
+#define STAT_WORD(field) (offsetof(VCacheStats, field) / sizeof(unsigned))
+enum { WALK_FIRST = STAT_WORD(polys), WALK_LAST = STAT_WORD(spread), WALK_SKIP = STAT_WORD(clamped) };
+typedef struct {
+  unsigned serial, value[2][WALK_LAST - WALK_FIRST + 1];
+} __attribute__((aligned(64))) WalkTotals;
+static WalkTotals s_totals[2];
+static VCacheStats s_report_base[2];
+
+void psx_vcache_walk_complete(int own) {
+  const int k = own || s_pres;
+  WalkTotals *const t = &s_totals[k];
+  const unsigned next = __atomic_load_n(&t->serial, __ATOMIC_RELAXED) + 1;
+  const unsigned *const c = (const unsigned *)&g_vcache_stats[k];
+  unsigned i;
+  /* A reader still using this slot must see the intervening publication
+   * if it observes any of the new values (paired with the acquire fence). */
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  for (i = WALK_FIRST; i <= WALK_LAST; i++)
+    if (i != WALK_SKIP)
+      __atomic_store_n(&t->value[next & 1][i - WALK_FIRST], c[i], __ATOMIC_RELAXED);
+  __atomic_store_n(&t->serial, next, __ATOMIC_RELEASE);
+}
+
+static void walk_totals(unsigned k, unsigned *out) {
+  const WalkTotals *const t = &s_totals[k];
+  unsigned version, i;
+  do {
+    version = __atomic_load_n(&t->serial, __ATOMIC_ACQUIRE);
+    for (i = WALK_FIRST; i <= WALK_LAST; i++)
+      if (i != WALK_SKIP)
+        out[i] = __atomic_load_n(&t->value[version & 1][i - WALK_FIRST], __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+  } while (version != __atomic_load_n(&t->serial, __ATOMIC_RELAXED));
+}
+
+void psx_vcache_stats_reset(void) {
+  memset(g_vcache_stats, 0, sizeof g_vcache_stats);
+  memset(s_totals, 0, sizeof s_totals);
+  memset(s_report_base, 0, sizeof s_report_base);
+}
 
 static void qt_line(void);
 
@@ -984,7 +1031,9 @@ static void cx_text(const VCacheStats *s, char *buf, size_t size); /* #211, belo
 static void sum_report(const VCacheStats k[2], VCacheStats *out) {
   const unsigned *a = (const unsigned *)&k[0], *b = (const unsigned *)&k[1];
   unsigned *o = (unsigned *)out;
-  char cx[256];
+  /* All 16 renderer names and ten-digit counts, plus the exempt breakdown.
+   * The entire derived line still fits both platforms' 1024-byte log buffers. */
+  char cx[640];
   size_t i;
   for (i = 0; i < sizeof *out / sizeof(unsigned); i++)
     o[i] = a[i] + b[i];
@@ -1161,7 +1210,7 @@ static void op_line(void) {
            s_opv[OP_INV_OTHER]);
   PsyX_Log("vcache spread kept: %u polygons found whole with depths 4x apart drawn "
            "perspective-correct: MobyDraw %u (every vertex one candidate), world %u (%u corners "
-           "the grid moved onto another point's key, at their own projection) (#312)",
+           "on another point's key, at their own projection) (#312, #397)",
            s_opv[OP_SPR_MOBY] + s_opv[OP_SPR_MOVED], s_opv[OP_SPR_MOBY], s_opv[OP_SPR_MOVED],
            s_opv[OP_SPR_MOVED_V]);
   PsyX_Log("vcache near models: %u polygons with a vertex nearer than H / 2 drawn at the GTE's "
@@ -1190,13 +1239,14 @@ void psx_vcache_stats_sum(VCacheStats *out) {
 /* #181: the counters are never written by the report's thread (only the
  * peaks, below), so an add on the walk's thread can't undo a reset */
 void psx_vcache_stats_take(VCacheStats win[2], VCacheStats *sum) {
-  static VCacheStats base[2];
+  VCacheStats *const base = s_report_base;
   size_t k, i;
   for (k = 0; k < 2; k++) {
     const volatile unsigned *c = (const volatile unsigned *)&g_vcache_stats[k];
     unsigned *b = (unsigned *)&base[k], *w = (unsigned *)&win[k];
+    walk_totals(k, w);
     for (i = 0; i < sizeof win[k] / sizeof(unsigned); i++) {
-      const unsigned v = c[i];
+      const unsigned v = i >= WALK_FIRST && i <= WALK_LAST && i != WALK_SKIP ? w[i] : c[i];
       w[i] = v - b[i];
       b[i] = v;
     }
@@ -4592,10 +4642,64 @@ void psx_vcache_hud_pool(int which, const void *pool, size_t bytes) {
   }
 }
 
+#if !defined(__vita__) && !defined(SPYRO_NATIVE_MEM)
+/* PsyCross splits a packet into temporary commands on the stack. All
+ * commands in a packet belong to one renderer. Use its first XY address
+ * for range tests only. Native records each get their own packet. */
+/* A later quad can supply a place for a key an earlier quad missed.
+ * Each comparison needs the same starting set, and only the actual walk
+ * may teach the game new places. Copy lazily as most packets never derive.
+ * A per-packet check can run inside a per-renderer sequence. */
+typedef struct {
+  uintptr_t xy;
+  const Table *tab;
+  Der der[VC_DER];
+} CheckWalk;
+static _Thread_local CheckWalk s_checks[2];
+static _Thread_local int s_depth;
+void psx_vcache_check_begin(void) {
+  if (s_depth >= (int)(sizeof s_checks / sizeof s_checks[0]))
+    abort(); /* only the outer sequence and one packet may nest */
+  CheckWalk *const w = &s_checks[s_depth++];
+  w->xy = s_depth > 1 ? s_checks[0].xy : 0;
+  w->tab = NULL;
+}
+void psx_vcache_check_end(void) {
+  if (!s_depth)
+    abort();
+  --s_depth;
+}
+void psx_vcache_check_command(const void *command) {
+  if (!s_depth)
+    abort();
+  CheckWalk *const w = &s_checks[s_depth - 1];
+  if (s_depth == 1 || !s_checks[0].xy)
+    w->xy = command ? (uintptr_t)command + sizeof(uint32_t) : 0;
+}
+static uintptr_t check_xy(const void *p) {
+  return s_depth && s_checks[s_depth - 1].xy ? s_checks[s_depth - 1].xy : (uintptr_t)p;
+}
+static Der *check_der(Table *tab) {
+  Der *d = tab->der;
+  for (int i = 0; i < s_depth; i++) {
+    CheckWalk *const w = &s_checks[i];
+    if (w->tab != tab) {
+      memcpy(w->der, d, sizeof w->der);
+      w->tab = tab;
+    }
+    d = w->der;
+  }
+  return d;
+}
+#else
+static uintptr_t check_xy(const void *p) { return (uintptr_t)p; }
+static Der *check_der(Table *tab) { return tab->der; }
+#endif
+
 /* the polygon whose first vertex's x is at p is a HUD OT primitive's, in
  * tab's frame gen (or a narrowed copy's) */
 static int hud_poly(const Table *tab, uint32_t gen, const void *p) {
-  uintptr_t a = (uintptr_t)p, copy;
+  uintptr_t a = check_xy(p), copy;
   int lo, hi;
   if (a - s_hud_pool[0][0] < s_hud_pool[0][1] || a - s_hud_pool[1][0] < s_hud_pool[1][1])
     return 1;
@@ -4626,7 +4730,7 @@ static int hud_poly(const Table *tab, uint32_t gen, const void *p) {
  * compared the low 24 bits and so, on the Vita, filed a primitive the walk
  * read from the copy, the portals' sky and faces, outside) */
 static int cx_find(const Table *tab, uint32_t gen, const void *p) {
-  const uintptr_t a = (uintptr_t)p;
+  const uintptr_t a = check_xy(p);
   uintptr_t ao, best = ~(uintptr_t)0;
   int cx = VCX_OUTSIDE, rank = 2; /* the best hit's pb (a pool's, 0, first) */
   unsigned i;
@@ -4648,38 +4752,30 @@ static int cx_find(const Table *tab, uint32_t gen, const void *p) {
   return cx;
 }
 
-/* the report's words for the vertices left with no entry (#211): "missed
- * N (top: <ctx> n, <ctx> n, <ctx> n), exempt E (outside the renderers O,
- * portal faces F), unmarked U" */
+/* #211, #247: every nonzero missed class, largest first. Equal counts
+ * retain renderer order. Exempt and unmarked vertices stay separate. */
 static void cx_text(const VCacheStats *s, char *buf, size_t size) {
-  unsigned missed = 0, top[3] = {0, 0, 0};
-  int topc[3] = {-1, -1, -1}, c, j, n;
+  unsigned missed = 0;
+  int order[VCX_N], count = 0, c, j, n;
   for (c = 0; c < VCX_N; c++) {
-    unsigned v = s->ne[c];
+    const unsigned v = s->ne[c];
     if (CX_EXEMPT(c) || c == VCX_UNMARKED || !v)
       continue;
     missed += v;
-    for (j = 0; j < 3; j++)
-      if (v > top[j]) {
-        int k;
-        for (k = 2; k > j; k--) {
-          top[k] = top[k - 1];
-          topc[k] = topc[k - 1];
-        }
-        top[j] = v;
-        topc[j] = c;
-        break;
-      }
+    for (j = count; j > 0 && v > s->ne[order[j - 1]]; j--)
+      order[j] = order[j - 1];
+    order[j] = c;
+    count++;
   }
   n = snprintf(buf, size, "missed %u (top:", missed);
-  for (j = 0; j < 3 && topc[j] >= 0 && n > 0 && (size_t)n < size; j++)
-    n += snprintf(buf + n, size - (size_t)n, "%s %s %u", j ? "," : "", k_cx_names[topc[j]],
-                  top[j]);
+  for (j = 0; j < count && n > 0 && (size_t)n < size; j++)
+    n += snprintf(buf + n, size - (size_t)n, "%s %s %u", j ? "," : "", k_cx_names[order[j]],
+                  s->ne[order[j]]);
   if (n > 0 && (size_t)n < size)
     snprintf(buf + n, size - (size_t)n,
              "%s), exempt %u (outside the renderers %u, portal faces %u, no projection %u), "
              "unmarked %u",
-             topc[0] < 0 ? " none" : "",
+             count ? "" : " none",
              s->ne[VCX_OUTSIDE] + s->ne[VCX_PORTAL_FACE] + s->ne[VCX_NO_PROJ], s->ne[VCX_OUTSIDE],
              s->ne[VCX_PORTAL_FACE], s->ne[VCX_NO_PROJ], s->ne[VCX_UNMARKED]);
 }
@@ -5021,6 +5117,11 @@ static inline __attribute__((always_inline)) void index_places(Table *tab, uint1
  * it has grown since (--native-draw-check walks a frame that goes on after
  * it): an entry that is new since has an earlier frame's last, and the chains
  * are in the other array once the log fills. */
+#if VH_HOST_THREAD
+static int s_resolve_full;
+static void resolve_reset(Table *tab);
+#endif
+
 static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
   const unsigned nx = VH_MUTANT(27) ? 0 : tab->nx;
   uint16_t *const prev = (uint16_t *)ord_prevs(tab);
@@ -5030,6 +5131,10 @@ static void log_index(Table *tab, uint32_t gen, unsigned *cost) {
     index_places(tab, prev, nx, 1);
   else
     index_places(tab, prev, nx, 0);
+#if VH_HOST_THREAD
+  if (tab->resolve_cache)
+    resolve_reset(tab); /* a new frame or more projections, even across a generation wrap */
+#endif
   tab->idx_gen = gen;
   tab->idx_n = ord_n(tab);
   /* a model: the log read twice and prev written in order, an entry's
@@ -5141,9 +5246,10 @@ static void derive_place(Table *tab, uint32_t gen, short *const *xy, const uint3
     bykey = cx_find(tab, gen, xy[0]) == VCX_ENV && !VH_MUTANT(49); /* (mutant 49: where the order names it) */
   }
   /* the key's place this frame, if a polygon gave it one */
+  Der *const places = check_der(tab);
   h = hash(key) & (VC_DER - 1);
   for (p = 0; p < 8; p++, h = (h + 1) & (VC_DER - 1)) {
-    Der *const t = &tab->der[h];
+    Der *const t = &places[h];
     if (t->gen != gen) {
       dr = t; /* its place, if it gets one */
       break;
@@ -5528,7 +5634,8 @@ static int derive(int pres, Table *tab, uint32_t gen, short *const *xy, const Ca
  * invalid projection among those near the others (the prim may be that
  * one; #192: one elsewhere in the frame doesn't count), a clamped point
  * among several near ones, more than RC_MAX depths, or a frame whose log is
- * full (a projection may be missing). Until #192 a key with more than 32
+ * full (with #383 enabled, only if a projection was lost). Before #192 a
+ * key with more than 32
  * projections, any clamped or invalid one among them, or a clamped first
  * point stayed ambiguous too.
  *
@@ -5671,6 +5778,87 @@ static inline int res_place(const Table *tab, const Entry *en, unsigned r, float
 }
 
 
+#if VH_HOST_THREAD
+/* #383: anchors are sorted from newest to oldest. Merge their neighborhoods
+ * into at most four intervals. More than four just uses the normal walk.
+ * Keep the first and last selected places and the two excluded neighbors.
+ * A new interval can move between those neighbors without changing which
+ * projections it selects. This also covers a gap with no selected place. */
+enum { RESOLVE_SLOTS = 1024, RESOLVE_WINDOWS = 4 };
+typedef struct {
+  int low, high, above, first, last, below;
+} ResolveWindow;
+typedef struct {
+  ResolveWindow w[RESOLVE_WINDOWS];
+  unsigned n, pos;
+} ResolveSelection;
+typedef struct {
+  ResolveSelection sel;
+  int key, one;
+  unsigned n;
+  Cand depth[RC_MAX];
+} ResolveAnswer;
+struct ResolveCache {
+  ResolveAnswer slot[RESOLVE_SLOTS];
+};
+
+static void resolve_reset(Table *tab) {
+  unsigned i;
+  for (i = 0; i < RESOLVE_SLOTS; i++)
+    tab->resolve_cache->slot[i].n = 0;
+}
+
+static int resolve_windows(ResolveSelection *sel, const unsigned *anc, unsigned na) {
+  unsigned j;
+  sel->n = sel->pos = 0;
+  for (j = 0; j < na; j++) {
+    const int low = (int)anc[j] - VC_NEAR, high = (int)anc[j] + VC_NEAR;
+    if (sel->n && high >= sel->w[sel->n - 1].low - 1) {
+      sel->w[sel->n - 1].low = low;
+      continue;
+    }
+    if (sel->n == RESOLVE_WINDOWS)
+      return 0;
+    sel->w[sel->n++] = (ResolveWindow){low, high, VC_NOSEQ + VC_NEAR, -1, -1, -VC_NEAR - 1};
+  }
+  /* Without anchors the first pass already takes every projection. */
+  if (!na)
+    sel->w[sel->n++] = (ResolveWindow){0, VC_NOSEQ, VC_NOSEQ + VC_NEAR, -1, -1, -VC_NEAR - 1};
+  return 1;
+}
+
+static void resolve_visit(ResolveSelection *sel, int r) {
+  unsigned j;
+  while (sel->pos < sel->n && r < sel->w[sel->pos].low)
+    sel->w[sel->pos++].below = r;
+  if (sel->pos < sel->n) {
+    ResolveWindow *w = &sel->w[sel->pos];
+    if (r > w->high)
+      w->above = r;
+    else {
+      if (w->first < 0)
+        w->first = r;
+      w->last = r;
+    }
+    for (j = sel->pos + 1; j < sel->n; j++)
+      sel->w[j].above = r;
+  }
+}
+
+static int resolve_same(const ResolveSelection *old, const ResolveSelection *next) {
+  unsigned j;
+  if (old->n != next->n)
+    return 0;
+  for (j = 0; j < old->n; j++) {
+    const ResolveWindow *w = &old->w[j], *v = &next->w[j];
+    if (v->low <= w->below || v->high >= w->above ||
+        (w->first >= 0 && (v->low > w->last || v->high < w->first)))
+      return 0;
+  }
+  return 1;
+}
+#endif
+
 /* #302: a clamped point among several near ones (resolve, above: until
  * #302 such a vertex stayed ambiguous, its polygon affine and the vertex at
  * its key, which for a saturated projection lies tens of pixels from any of
@@ -5734,6 +5922,11 @@ static int sev_depths(const Entry *en, int rk, float x, float y, float w, int al
 static int res_several(const Table *tab, const Entry *en, int k, const unsigned *anc, unsigned na,
                        int pass, const Cand *const *fe, const unsigned *fen, const int *amb, int n,
                        Cand *rc, unsigned *rn, float *rp, unsigned *cost, unsigned *seen) {
+#if VH_HOST_THREAD
+  const uint16_t *const prev = ord_prevs(tab);
+#else
+  const uint16_t *const prev = tab->prev;
+#endif
   struct {
     float x, y, ox, oy;
     unsigned nd;
@@ -5742,7 +5935,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   float x0 = 0, x1 = 0, y0 = 0, y1 = 0, x, y, w;
   unsigned r, a = 0, ng = 0, have = 0, t, m, fit = 0, gf = 0;
   int alt, cl, rk, j;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 1: the key's box */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r]) { /* 1: the key's box */
     ++*seen;
     if (!res_place(tab, en, r, &x, &y, &w, &alt, &cl))
       continue;
@@ -5763,7 +5956,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   }
   if (!fe)
     return 0;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r]) { /* 2: the points near, by depth */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r]) { /* 2: the points near, by depth */
     ++*seen;
     if (!pass && na) { /* (resolve's walk of the chain and the anchors) */
       while (a < na && anc[a] > r + VC_NEAR)
@@ -5815,7 +6008,7 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
   *rn = g[gf].nd;
   rp[0] = g[gf].ox;
   rp[1] = g[gf].oy;
-  for (r = tab->last[k]; r != VC_NOSEQ; r = tab->prev[r], ++*seen) /* its oldest (#192's) */
+  for (r = tab->last[k]; r != VC_NOSEQ; r = prev[r], ++*seen) /* its oldest (#192's) */
     if (res_place(tab, en, r, &x, &y, &w, &alt, &cl) && near8(g[gf].x, g[gf].y, x, y)) {
       rp[0] = x;
       rp[1] = y;
@@ -5826,17 +6019,27 @@ static int res_several(const Table *tab, const Entry *en, int k, const unsigned 
 static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int n,
                    Cand rc[4][RC_MAX], unsigned *rn, float rp[4][2], int *rx, unsigned *cost,
                    int *one, int *why, const Cand *const *fe, const unsigned *fen, int *sev) {
+#if VH_HOST_THREAD
+  const uint16_t *const prev = ord_prevs(tab);
+#else
+  const uint16_t *const prev = tab->prev;
+#endif
   unsigned anc[32], na = 0, a;
   int i;
   *one = 1;
   *why = RW_FULL;
+#if VH_HOST_THREAD
+  if (tab->nlost || (tab->nlog >= VC_LOG && !s_resolve_full))
+    return 0;
+#else
   if (tab->nlog >= VC_LOG)
     return 0;
+#endif
   log_index(tab, gen, cost);
   for (i = 0; i < n; i++) /* the places of the polygon's found vertices (#189: not a hand-over's) */
     if (!amb[i] && ks[i] >= 0) {
       unsigned r = tab->last[ks[i]], k;
-      for (k = 0; r != VC_NOSEQ && k < 8 && na < 32; r = tab->prev[r], k++) {
+      for (k = 0; r != VC_NOSEQ && k < 8 && na < 32; r = prev[r], k++) {
         /* #206: kept largest first, for the walk below */
         for (a = na++; a && anc[a - 1] < r; a--)
           anc[a] = anc[a - 1];
@@ -5855,6 +6058,27 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       continue;
     rx[i] = 0;
     sev[i] = 0;
+#if VH_HOST_THREAD
+    ResolveSelection sel;
+    ResolveAnswer *answer = NULL;
+    if (tab->nlog >= VC_LOG && resolve_windows(&sel, anc, na)) {
+      if (!tab->resolve_tried) {
+        tab->resolve_tried = 1;
+        tab->resolve_cache = calloc(1, sizeof *tab->resolve_cache);
+      }
+      if (tab->resolve_cache) {
+        answer = &tab->resolve_cache->slot[ks[i] % RESOLVE_SLOTS];
+        if (answer->n && answer->key == ks[i] && (VH_MUTANT(83) || resolve_same(&answer->sel, &sel))) {
+          if (VH_MUTANT(84)) /* drop a repeated selection */
+            return 0;
+          *one &= answer->one;
+          rn[i] = answer->n;
+          memcpy(rc[i], answer->depth, rn[i] * sizeof(Cand));
+          continue;
+        }
+      }
+    }
+#endif
     /* The projections near the others in the order, or all of them if none
      * is (a second pass). #192: the whole chain, however long; only those
      * taken are kept, and only to count the points. */
@@ -5863,8 +6087,12 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       cl = 0;
       onept = 1;
       a = 0;
-      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r]) {
+      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = prev[r]) {
         seen++;
+#if VH_HOST_THREAD
+        if (answer && !pass)
+          resolve_visit(&sel, (int)r);
+#endif
         if (!pass && na) { /* only whether one is near counts (#193: not the nearest) */
           /* |r - anc[a]| <= VC_NEAR for some a. #206: the chain's places
            * fall and the anchors are largest first, so one walk of both:
@@ -5924,6 +6152,15 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       if (pass || !na || near)
         break;
     }
+#if VH_HOST_THREAD
+    if (answer && !cl) { /* clamped choices can also depend on the other vertices' depths */
+      answer->sel = sel;
+      answer->key = ks[i];
+      answer->one = pts == 1 && near;
+      answer->n = rn[i];
+      memcpy(answer->depth, rc[i], rn[i] * sizeof(Cand));
+    }
+#endif
     if (pts != 1 || !near)
       *one = 0;
     if (cl) { /* a clamped point near: drawn at its place, if the order names it alone */
@@ -5940,7 +6177,7 @@ static int resolve(Table *tab, uint32_t gen, const int *ks, const int *amb, int 
       rx[i] = 1;
       rp[i][0] = pl_x(&f);
       rp[i][1] = pl_y(&f);
-      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = tab->prev[r], seen++) /* its oldest */
+      for (r = tab->last[ks[i]]; r != VC_NOSEQ; r = prev[r], seen++) /* its oldest */
         if (res_pl(tab, en, r, &p, &w, &alt, &ccl) && near8p(&f, &p)) {
           rp[i][0] = pl_x(&p);
           rp[i][1] = pl_y(&p);
@@ -6094,6 +6331,19 @@ static __attribute__((noinline)) unsigned spread_fix(int pres, const Table *tab,
   if (cx == VCX_ENV) {
     const Cand *e2[4];
     unsigned en2[4], m = 0, mv = 0;
+    /* #397: SplitLast can put a midpoint on a distant projection's
+     * pixel. With another corner already handed over, this triangle
+     * reached choose() without needing #229's missing-point lookup.
+     * Match the GT3's own keys and UVs before trusting a split point. */
+    const int split = n == 3 && ent != 7 &&
+                      (uintptr_t)xy[1] - (uintptr_t)xy[0] == 3 * sizeof(uint32_t) &&
+                      (uintptr_t)xy[2] - (uintptr_t)xy[1] == 3 * sizeof(uint32_t);
+    uint32_t piece = 0;
+    if (split)
+      for (i = 0; i < 3; i++) {
+        const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
+        piece ^= VCD_PIECE_V(key, xy[i][2], i);
+      }
     Cand oc[4][VC_CANDS];
     for (i = 0; i < n; i++) {
       const uint32_t key = (uint16_t)xy[i][0] | (uint32_t)(uint16_t)xy[i][1] << 16;
@@ -6104,6 +6354,9 @@ static __attribute__((noinline)) unsigned spread_fix(int pres, const Table *tab,
       en2[i] = en[i];
       if (ent & 1u << i)
         r = sp_point(tab, gen, key, VCD_MOVED, &ov[i].dx, &ov[i].dy, oc[i], &nc, &oent,
+                     &cost[VCC_LOOK_PROBES], &t);
+      if (split && (ent & 1u << i) && r != 1)
+        r = sp_point(tab, gen, key, VCD_CORNER(piece, i), &ov[i].dx, &ov[i].dy, oc[i], &nc, &oent,
                      &cost[VCC_LOOK_PROBES], &t);
       cost[VCC_LOOK_LINES] += t.n;
       if (r == 1) {
@@ -6271,6 +6524,7 @@ static __attribute__((noinline)) int grid_corner(int pres, short *const *xy, con
     const int *off;
     const uint16_t *prev;
     unsigned hits = 0;
+    const short *support = NULL;
     int last, bad = 0;
     if (!(tb->gk[b / 32] >> b % 32 & 1))
       continue;
@@ -6300,18 +6554,25 @@ static __attribute__((noinline)) int grid_corner(int pres, short *const *xy, con
       unsigned q;
       if (j == i)
         continue;
-      hits += (unsigned)none[j];
-      if (ks[j] < 0)
+      if (ks[j] < 0 && !none[j])
         continue;
       /* its projections, the last first, down to the grid's: however many models' points or
        * later faces' lie on that pixel (level 51 has nine; mutant 63 stops after eight). They end: ord_prevs (only mutant 31's go round) */
-      for (q = tb->last[ks[j]]; q != VC_NOSEQ && (int)q >= first && !(VH_MUTANT(63) && m == 8) && !(VH_MUTANT(31) && m == 4096); q = prev[q], m++) {
+      for (q = none[j] ? VC_NOSEQ : tb->last[ks[j]]; q != VC_NOSEQ && (int)q >= first && !(VH_MUTANT(63) && m == 8) && !(VH_MUTANT(31) && m == 4096); q = prev[q], m++) {
         const int d = (int)q - (int)o->r;
         hit |= d == want;
         in |= d <= o->back; /* a point of this grid */
       }
-      hits += (unsigned)hit;
       bad |= in && !hit;
+      /* An edge-on grid can project two corners to one pixel. Check both
+       * positions for conflicts, but require two distinct supporting pixels. */
+      if (hit || none[j]) {
+        if (!support) {
+          support = xy[j];
+          hits = 1;
+        } else if (VH_MUTANT(82) || support[0] != xy[j][0] || support[1] != xy[j][1])
+          hits = 2;
+      }
     }
     if (hits < (VH_MUTANT(58) ? 1u : 2u) || (bad && !VH_MUTANT(60))) /* (58: one is enough; 60: whatever else is there) */
       continue;
@@ -7860,6 +8121,45 @@ static int poly_handed(GrVertex *vertex, short *const *xy, int n, VCacheVert *si
   if (VH_MUTANT(10) && s_hand_gen != s_rec[VC_LOGIC].gen)
     return 0;
 #endif
+  if (s->r[i].exact == VC_HAND_DEPTH) { /* #402: GT3/GT4, first x/y at word 3 */
+    VCacheVert *dst = side;
+    float depth[4];
+    int j;
+    if (async && side)
+      dst = s_pres_side ? s_pres_side + (side - g_vcache_side) : NULL;
+    if (!dst || at - s->r[i].lo < (VC_HAND_HEAD + 3u + n) * 4)
+      return 0;
+    memcpy(depth, (const uint32_t *)xy[0] - 3 - n, n * sizeof(float));
+    for (j = 0; j < n; j++)
+      if (!(depth[j] > 0)) /* a piece at the eye still needs clipping */
+        return 0;
+    poly_found(vertex, xy, n, side);
+    /* A common scale cancels in perspective interpolation. Preserve the
+     * walk's rounding in that case. Only repair affine or mixed-scale
+     * pieces. Four is halfway between 1 and 16 on a ratio scale. */
+    {
+      uint32_t ref;
+      int scaled = 0;
+      memcpy(&ref, &vertex[0].tcx, sizeof ref);
+      if (ref & VREF_PERSP) {
+        for (j = 0; j < n; j++) {
+          const float w = dst[n == 4 && j == 3 ? 5 : j].w;
+          scaled += w > depth[j] * 4;
+        }
+        if (!scaled || scaled == n)
+          return 1;
+      }
+    }
+    for (j = 0; j < n; j++) {
+      uint32_t ref;
+      memcpy(&ref, &vertex[j].tcx, sizeof ref);
+      ref |= VREF_PERSP;
+      memcpy(&vertex[j].tcx, &ref, sizeof ref);
+    }
+    for (j = 0; j < (n == 4 ? 6 : 3); j++)
+      dst[j].w = depth[n == 4 ? k_prim[k_quad[j]] : j];
+    return 1;
+  }
   w = (const uint32_t *)xy[0] - 3 - VC_HAND_NAMES; /* the record's first x/y is its word 3 */
   id[0] = w[0] & 0x3FFF, id[1] = w[0] >> 14 & 0x3FFF;
   id[2] = w[0] >> 28 | (w[1] & 0x3FF) << 4, id[3] = w[1] >> 10 & 0x3FFF;
@@ -7961,7 +8261,7 @@ void psx_vcache_rules_line(char *out, size_t len) {
            g_vc_grid ? "the ground's corners its grids moved are drawn at their own points" : "off", s_sky_want,
            !s_sky_want ? "off"
            : g_psyxRtpHook && !g_sky_cut && !VH_MUTANT(76) ? "no memory for its lists: off"
-                                                           : "a portal's sky and face are drawn with their clipper's own corners",
+                                                           : "portal sky and face use clipper positions with subpixel on",
            g_psyxRtpHook ? "" : ": not used, the wobble fix is off");
 }
 
@@ -8601,6 +8901,10 @@ int psx_vcache_get(uint32_t ref, VCacheVert *out) {
 }
 
 void psx_vcache_enable(int mode) {
+#if VH_HOST_THREAD
+  const char *const full = getenv("VC_RESOLVE_FULL");
+  s_resolve_full = full && !strcmp(full, "1");
+#endif
   pend_flush(); /* #259 (FR_AHEAD) */
 #ifndef __vita__
   { /* #221: VC_OVERFLOW=0, the probe's 32 slots as before (host builds) */

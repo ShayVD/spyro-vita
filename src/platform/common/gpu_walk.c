@@ -28,6 +28,7 @@
 #include "psx_gpu.h"
 #include "psx_arena.h"
 #include "psx_walk.h"
+#include "psx_vcache.h"
 #include "psx_terrain.h"
 #include "../../game/psx_mem.h"
 #include "../../game/native_draw.h"
@@ -887,6 +888,7 @@ void psx_gpu_walk_scene_in(PsxGpuWalk *w, u_long *p, int single, PsxGpuNext next
   if (PsyX_BeginScene())
     psx_gpu_clear_splits_in(w);
   psx_gpu_walk_in(w, p, single, next);
+  psx_vcache_walk_complete(w->own);
 }
 
 void psx_gpu_walk_scene(u_long *p, int single, PsxGpuNext next) {
@@ -911,6 +913,7 @@ static void begin_own(PsxGpuWalk *w) {
 void psx_gpu_walk_own(PsxGpuWalk *w, u_long *p) {
   begin_own(w);
   psx_gpu_walk_in(w, p, 0, NULL);
+  psx_vcache_walk_complete(1);
   psx_gpu_draw_splits_in(w);
 }
 

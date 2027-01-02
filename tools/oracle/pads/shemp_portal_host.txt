@@ -1,0 +1,23 @@
+# #417 host only (PAL 60 or US). Use a fresh --save directory.
+# --native-draw --widescreen --vcache --interp --draw-distance 4
+# --lod-budget 1000000 --cheat 7218:warp:20 --frames 9600
+# Place Spyro near the arch in Peace Keepers using the first approach
+# from the portal sweep. Jump through it with normal controls.
+# Check for state 1 in level 20, then states 1, 9 and 0 in level 24.
+2 none
+1902 start
+1908 none
+2102 cross
+2108 none
+2402 cross
+2408 none
+2602 cross
+2608 none
+2802 cross
+2808 none
+# g_Spyro.m_Position = (45870, 131779, 54036).
+@gs=0,level=20 +1044 poke:80078a58=0000b32e
+@gs=0,level=20 +1044 poke:80078a5c=000202c3
+@gs=0,level=20 +1044 poke:80078a60=0000d314
+@gs=0,level=20 +1144 right+cross
+@gs=0,level=20 +1174 none

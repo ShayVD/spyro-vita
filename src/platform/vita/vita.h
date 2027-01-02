@@ -20,6 +20,7 @@ typedef struct {
   int shots[VITA_MAX_SHOTS]; /* shot=V1,V2,... PNGs of the picture in shots/ */
   int nshots;
   int shot_every;     /* shot_every=N */
+  int io_trace;       /* trace disc, card and late display events with stats (#417) */
   int stats;          /* stats=0 drops the line every 5 s of vblanks */
   int filter;         /* filter=0 nearest-neighbour scaling, 1 (default) linear */
   char pad[256];      /* pad= a pad script (linux32 --pad format), ORed with the controller */
@@ -48,7 +49,7 @@ typedef struct {
   int gpu_join;       /* gpu_join=0: each game draw its own GL draw (default 1: joined, D74) */
   int gpu_uber;       /* gpu_uber=1: plain and untextured triangles in one program (D74) */
   int gpu_bench;      /* gpu_bench=1: cycle the D74 draw variants by stats window, timing the GPU */
-  int gpu_readback;   /* gpu_readback=0: read the GPU back with glReadPixels, not by replay */
+  int gpu_readback;   /* 0: GPU, 1: replay, 2: GPU for terrain with replay fallback (#412) */
   int widescreen;     /* widescreen=1 (default): 16:9 (docs/presentation.md) */
   int interp;         /* interp=1 (default): 60 fps; 2: no animation blending; 3: camera only; 0: off */
   int widescreen_exact; /* widescreen_exact=1: keep the original 4:3 logic in play too (a hidden
@@ -82,7 +83,7 @@ typedef struct {
   int xa_ahead;       /* xa_ahead=1: the XA music's sectors read ahead on core 1 (D64) */
   int cd_native;      /* cd_native=1: CdReads as file reads on a worker, the XA stream read ahead (D93) */
   int cd_async;       /* cd_async=1: a CdRead completes when the worker is done, the loaders animate meanwhile (D159);
-                         0: inside CdRead; -1 (not set): 1 for the digital copy, 0 for an image or files */
+                         0: inside CdRead; -1 (not set): on for digital copies and real-time disc images (#417) */
   int gpu_opaque;     /* gpu_opaque=1: textures with no transparent texel drawn without discard (D65) */
   int gpu_direct;     /* gpu_direct=1: presentation pictures shown from the targets, no staging copy (D69) */
   int gpu_lean;       /* gpu_lean=1: a 28-byte vertex without persp/subpixel (D70) */
@@ -93,6 +94,7 @@ typedef struct {
   int parse_core;     /* parse_core=3: that thread on core 3, if a user thread may run there (D71) */
   int pres_thread;    /* pres_thread=1 (default): the presenter's in-between frame on its own
                          thread (stage 7f, D126); 0: on the game thread (7e) */
+  int pres_pressure;  /* #198 trial, default off */
   int pres_core;      /* pres_core=3: that thread on core 3, if a user thread may run there */
   int dynres;         /* dynres=0 (default): off; 1: auto, a lower render scale only when the GPU
                          can't keep up; 88, 75, 67: that scale, always (D75); a developer's
@@ -306,7 +308,7 @@ const char *vita_bugrep_saved(const char *msg, int vblank); /* savestate_vita.c 
 enum { PROF_GAME, PROF_OT, PROF_RASTER, PROF_SPU, PROF_PRESENT, PROF_WAIT, PROF_COUNT };
 void prof_enter(int part);
 void prof_leave(void);
-void prof_vblank(void);
+void prof_vblank(int vb, int late);
 void prof_report(int vblank);
 void prof_draw_report(int vblank, int vblanks); /* prof_draw.c: "draw" lines */
 unsigned prof_vram_gen(void); /* changes whenever the rasterizer writes VRAM */

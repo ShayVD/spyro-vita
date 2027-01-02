@@ -142,6 +142,15 @@ void spyro_sweep_init(void (*log)(const char *fmt, ...), void (*shot)(const char
 }
 
 int spyro_sweep_active(void) { return s_on && !s_done; }
+
+/* Successful sweeps save only portal retries, after 300 vblanks in phase 2.
+ * Warm both display buffers before then, including after a fall sets s_t to
+ * 290. For an unexpected step failure sweep_check.py replays in full. */
+int spyro_sweep_needs_pixels(void) {
+  return !spyro_sweep_active() ||
+         (s_i >= 0 && s_steps[s_i].kind == K_PORTAL && s_phase == 2 && s_t >= 290);
+}
+
 /* 1 once every step has ended; *code: 0 all went through, 3 a step
  * failed, 4 a stray store */
 int spyro_sweep_done(int *code) {
@@ -356,7 +365,10 @@ static const Vector3D *portal_pt(const Portal *p, int k) {
 
 /* The portal to L, approached from side (s_try & 1): Spyro out along its
  * facing (square to the arch's widest span), at its foot, facing it, and
- * steered through the middle of the arch. Farther out on later tries. */
+ * steered through the middle of the arch. After the longer approaches,
+ * try each side close up twice. Placement keeps the previous run's motion:
+ * at the 60 -> 63 arch it can carry Spyro away before steering starts on
+ * the first close pass (#364). Leave the game's physics and entry test alone. */
 static void portal_place(const Portal *p) {
   int nx = 1, ny = 0, len, k, j, minz = p->m_Center.z, d, npt;
   int side = (s_try & 1) ? -1 : 1;
@@ -541,7 +553,7 @@ int spyro_sweep_vblank(int vblank) {
         s_shot(name);
         s_log("sweep: portal %d: try %d over, Spyro at (%d,%d,%d), closest %d", st->to, s_try,
               g_Spyro.m_Position.x, g_Spyro.m_Position.y, g_Spyro.m_Position.z, s_best);
-        if (++s_try >= 8) {
+        if (++s_try >= 10) {
           step_end(vblank, 0, "Spyro never went in");
           return 0;
         }

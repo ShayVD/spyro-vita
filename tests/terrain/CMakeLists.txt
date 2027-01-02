@@ -25,6 +25,10 @@ target_compile_options(test_terrain PRIVATE ${SPYRO_HOST_FLAGS} ${TERRAIN_FP})
 target_link_options(test_terrain PRIVATE -m32 -no-pie)
 target_link_libraries(test_terrain PRIVATE m)
 add_test(NAME terrain_synth COMMAND test_terrain synth)
+# Duplicate triangles in the two pools used to fool the greedy comparison (#371).
+foreach(seed 8 9 11)
+  add_test(NAME terrain_synth_seed${seed} COMMAND test_terrain synth -s ${seed})
+endforeach()
 add_test(NAME terrain_levels COMMAND test_terrain levels "${TERRAIN_WAD}")
 set_tests_properties(terrain_levels PROPERTIES SKIP_RETURN_CODE 77)
 # 1 winding, 2 OT bias, 3 colour number, 4 centroid, 5 texture rotation,
@@ -142,3 +146,24 @@ spyro_mutant_test(split_last_mutant15 "split last FAIL: near: a piece in view no
 spyro_mutant_test(split_last_mutant17 "split last FAIL: near: a piece taken back with the primitive buffer nearly full.*split last: FAILED")
 spyro_mutant_test(split_last_mutant18 "split last FAIL: near: the pieces taken back make.*split last: FAILED")
 spyro_mutant_test(split_last_mutant16 "split last FAIL: near: a piece (in view not seen|seen from behind).*split last: FAILED")
+
+# #390. No disc or graphics device required.
+foreach(t draw_limit draw_limit_mutant)
+  add_executable(test_${t} test_draw_limit.c)
+  target_compile_options(test_${t} PRIVATE ${SPYRO_HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -m32 -no-pie)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+target_compile_definitions(test_draw_limit_mutant PRIVATE SPYRO_TEST_UNBOUNDED_DRAW=1)
+spyro_mutant_test(draw_limit_mutant "unsafe draw of 49155 vertices")
+
+add_executable(test_pres_pressure test_pres_pressure.c)
+target_compile_options(test_pres_pressure PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_pres_pressure PRIVATE -m32 -no-pie)
+add_test(NAME pres_pressure COMMAND test_pres_pressure)
+
+# #412. A GPU copy can contain nonzero bytes and still give an all-black frame.
+add_executable(test_readback test_readback.c)
+target_compile_options(test_readback PRIVATE ${SPYRO_HOST_FLAGS})
+target_link_options(test_readback PRIVATE -m32 -no-pie)
+add_test(NAME readback_rgb555 COMMAND test_readback)

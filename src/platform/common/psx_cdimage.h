@@ -62,6 +62,16 @@ typedef struct {
 void psx_cd_set_clock(unsigned long long (*now_us)(void));
 void psx_cd_io(PsxCdIo *out);
 
+/* Game thread only. Take and reset completions since the previous call,
+ * independently of PsxCdIo. The first longest wait identifies the read.
+ * With async reads this measures time spent finishing, not time in flight. */
+typedef struct {
+  unsigned loads;
+  unsigned long long wait_us, longest_us;
+  int lba, sectors;
+} PsxCdWait;
+void psx_cd_wait_take(PsxCdWait *out);
+
 /* ---- cdimage.c, used by libcd.c ---- */
 
 typedef struct {

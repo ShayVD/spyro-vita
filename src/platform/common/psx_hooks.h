@@ -23,10 +23,9 @@ void psx_cd_set_read_latency(int ticks);
  * poll once a frame) animate the loading screen while the worker reads, as
  * on the PS1 (D159). CdSync(0) and CdReadSync(0) still wait for it, and so
  * does a loop that polls without a vblank between (PortCdLoadPoll, libcd.c).
- * The timing then depends on the file system, so it is off unless asked for:
- * the Vita turns it on for the digital copy only (an image or extracted
- * files complete as before), the host with --cd-async. A setting, not part
- * of a save state. */
+ * Timing depends on the file system. The Vita enables it for digital
+ * copies and real-time disc images (#417). Hosts opt in with --cd-async.
+ * This setting is independent of save states. */
 void psx_cd_set_read_async(int on);
 int psx_cd_read_async(void); /* the setting */
 /* The "cd: asynchronous CdReads" line into out (where each was completed:
@@ -52,6 +51,7 @@ void spyro_moby_dump(const char *path); /* level mobys as TSV (trace.c) */
 void spyro_sweep_init(void (*log)(const char *fmt, ...), void (*shot)(const char *name));
 int spyro_sweep_vblank(int vblank); /* buttons, or -1 */
 int spyro_sweep_active(void);
+int spyro_sweep_needs_pixels(void);
 int spyro_sweep_done(int *code); /* 1 when over; code 0, 3 or 4 */
 
 /* Function-level oracle replay (src/game/oracle_replay.c). */
@@ -60,6 +60,14 @@ int spyro_replay(const char *dir, const char *only, const char *ignore, const ch
 /* Memory cards (src/platform/common/libmcrd.c): <dir>/card0, card1. */
 void psx_mcrd_set_root(const char *dir);
 const char *psx_mcrd_root(void);
+
+/* Boundaries in a synchronous card file call, for optional I/O tracing. */
+typedef enum { CARD_PREP, CARD_OPEN, CARD_TRANSFER, CARD_CLOSE, CARD_PHASES } PsxCardPhase;
+#ifdef __vita__
+void psx_platform_card_phase(PsxCardPhase completed);
+#else
+static inline void psx_platform_card_phase(PsxCardPhase completed) { (void)completed; }
+#endif
 
 #ifdef __cplusplus
 }

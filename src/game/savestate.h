@@ -55,9 +55,9 @@ extern void (*g_savestate_tick_hook)(void);
 int savestate_hash(char tags[][5], uint32_t *hashes, int max);
 
 /* The VRAM's hash in four parts: the game's two pictures (x 0-511, y 0-239 and
- * 240-479), where the pause keeps its copy of one (x 512-767, y 0-223) and the
- * rest, the textures. A difference in the pictures alone is one of drawing,
- * and a bug report has no state to find that out from. */
+ * 240-479), the pause copy (x 512-767, y 0-223) and the rest. PAL uses 256
+ * rows per picture and 256 for the copy. A difference in the pictures alone
+ * is one of drawing, even when the report has no saved state. */
 void savestate_vram_hash(uint32_t h[4]);
 
 #ifdef __cplusplus

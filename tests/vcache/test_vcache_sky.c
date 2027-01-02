@@ -142,6 +142,8 @@ static void draw_face(SkyCut *s, const uint32_t *id, uint32_t *prim, int which, 
     prim[k] = key[k];
   if (s) {
     psx_sky_face_begin(s, id, prim, OFX << 16, OFY << 16, H, 3);
+    const uint32_t screen[] = {0, 512, 512 | (240u << 16)};
+    psx_sky_face_tri(s, screen);
     for (i = 0; i < 3; i++)
       psx_sky_face_side(s, i, key[i], key[(i + 1) % 3]);
     for (i = 0; i < 3; i++)

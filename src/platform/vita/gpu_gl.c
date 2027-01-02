@@ -16,10 +16,11 @@
  *   - s_vram gets a target's pixels back only when something reads that
  *     VRAM: StoreImage (the pause and inventory background), MoveImage from
  *     it, a textured prim whose page overlaps it, a screenshot, a 24-bit
- *     display. By default each target keeps a log of what was drawn into it
- *     since it was last cleared whole, and the software rasterizer replays
- *     it: the PS1's exact pixels, no GPU sync (gpu_readback=0, or a log that
- *     grew too long: drawn down to 1x and read with glReadPixels).
+ *     display. Each target logs draws since its last full clear. By default
+ *     we replay that log in software unless it contains terrain (#412).
+ *     For terrain we first try a 1x GPU copy and replay on blank RGB555.
+ *     Mode 1 always replays complete logs. Mode 0 and incomplete logs
+ *     use glReadPixels without a fallback.
  *   - The present draws the displayed VRAM rect from s_vram, then the targets
  *     on top, 4:3 into the 960x544 screen: its 224 drawn lines (shown_top).
  * Semi-transparency follows the PS1: only texels with STP set blend (one
@@ -31,6 +32,8 @@
  * textures and sub-pixel vertices. Any of them switches to an expanded
  * vertex (XVertex); with all off the draws are as before. */
 #include "vita.h"
+#include "draw_limit.h"
+#include "readback.h"
 
 #include <assert.h> /* PsyCross headers use static_assert */
 #include <math.h>
@@ -534,6 +537,9 @@ static void direct_mode(void) { g_nd_direct_ok = s_lean && g_vita_opts.gpu_fused
 /* per 300-vblank report */
 static struct {
   unsigned draws, tris, uploads, readbacks, replays, copies, moves, presents;
+  unsigned terrain_direct, terrain_retry, terrain_replays;
+  unsigned longest_draw, draw_splits;
+  uint64_t terrain_replay_us;
   uint64_t upload_us, readback_us, expand_us;
   unsigned gl_draws;  /* glDrawArrays for the game's triangles (gpu_time=2) */
   unsigned sub_joins; /* untextured subtract draws joined (gpu_fused, D92) */
@@ -2329,7 +2335,12 @@ static int replay(Target *t) {
       break;
     case LOG_TERRAIN:
       soft_GR_SetupClipMode(&e->head.drawenv.clip, e->enable);
-      gpu_soft_terrain((const TerrainPacket *)(l->data + e->off));
+      {
+        const uint64_t start = now_us();
+        gpu_soft_terrain((const TerrainPacket *)(l->data + e->off));
+        s_st.terrain_replay_us += now_us() - start;
+        s_st.terrain_replays++;
+      }
       part = e->part;
       break;
     case LOG_COPY:
@@ -2353,6 +2364,18 @@ static int replay(Target *t) {
   return 0;
 }
 
+/* #412: only bypass a complete log if it would rasterize the ground.
+ * Keep the log intact until the GPU copy has proved usable. */
+static int direct_terrain(const TargetLog *l) {
+  int k;
+  if (g_vita_opts.gpu_readback != 2 || !l->ok)
+    return 0;
+  for (k = 0; k < l->nents; k++)
+    if (l->ents[k].kind == LOG_TERRAIN)
+      return 1;
+  return 0;
+}
+
 /* s_vram gets target t's pixels: replayed (above), or else drawn down to 1x
  * (nearest) on the GPU and read back. */
 static void readback(Target *t) {
@@ -2369,9 +2392,20 @@ static void readback(Target *t) {
   }
   t0 = now_us();
   flush_pending();
-  if (replay(t) == 0)
+  const int direct = direct_terrain(&t->log);
+  if (!direct && replay(t) == 0)
     goto done;
   if (s_down_w != t->w || s_down_h != t->h) {
+    uint8_t *next = realloc(buf, (size_t)t->w * t->h * 4);
+    if (!next) {
+      if (direct && replay(t) == 0) {
+        s_st.terrain_retry++;
+        goto done;
+      }
+      vita_log("gpu: no memory for %dx%d readback", t->w, t->h);
+      return;
+    }
+    buf = next;
     if (s_down_tex) {
       glDeleteTextures(1, &s_down_tex);
       gs_tex_deleted(s_down_tex);
@@ -2384,8 +2418,6 @@ static void readback(Target *t) {
     s_bound_fbo = s_down_fbo;
     s_down_w = t->w;
     s_down_h = t->h;
-    free(buf);
-    buf = malloc((size_t)t->w * t->h * 4);
   }
   bind_fbo(s_down_fbo);
   glViewport(0, 0, t->w, t->h);
@@ -2397,12 +2429,28 @@ static void readback(Target *t) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   gs_active(0);
   quad(ndc, src);
+  if (direct)
+    memset(buf, 0, (size_t)t->w * t->h * 4);
   glReadPixels(0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+  if (direct) {
+    /* Vita3K can return zeroes (D35). Ignore alpha. A legitimate fade to
+     * black can safely take the slow path too. Don't touch VRAM first. */
+    const uint8_t *p = buf, *end = buf + (size_t)t->w * t->h * 4;
+    while (p < end && !vita_readback_pixel(p))
+      p += 4;
+    if (p == end) {
+      s_st.terrain_retry++;
+      if (replay(t) == 0)
+        goto done;
+    } else {
+      s_st.terrain_direct++;
+    }
+  }
   for (i = 0; i < t->h; i++) {
     const uint8_t *s = buf + (size_t)i * t->w * 4;
     uint16_t *d = s_vram + ((t->y + i) & (VH - 1)) * VW;
     for (j = 0; j < t->w; j++, s += 4)
-      d[(t->x + j) & (VW - 1)] = (uint16_t)(s[0] >> 3 | (s[1] >> 3) << 5 | (s[2] >> 3) << 10);
+      d[(t->x + j) & (VW - 1)] = vita_readback_pixel(s);
   }
 done:
   t->cpu_stale = 0;
@@ -3460,6 +3508,26 @@ static const Prog *prog_of(int t, float sel) {
 static uint16_t s_dtri[MAX_VERTEX_BUFFER_SIZE / 3 + 1];
 static int s_ndtri; /* 0: draw() draws its range */
 
+static int draw_count(int requested) {
+  const int count = vita_draw_count(requested);
+  if ((unsigned)requested > s_st.longest_draw)
+    s_st.longest_draw = (unsigned)requested;
+  if (count < requested)
+    s_st.draw_splits++;
+  return count;
+}
+
+static void draw_limited_arrays(int start, int n) {
+  while (n > 0) {
+    const int count = draw_count(n);
+    glDrawArrays(GL_TRIANGLES, start, count);
+    s_st.gl_draws++;
+    s_fab.gl[s_fmode]++;
+    start += count;
+    n -= count;
+  }
+}
+
 /* s_dtri[from..to) as ranges of vertices: vitaGL sets the state up once for
  * them all. Not glDrawElements: in Vita3K its triangles came out missing or
  * between the wrong points, with the depth test off and in one pass too (the
@@ -3473,7 +3541,8 @@ static void draw_ranges(int from, int to) {
     for (e = i + 1; e < to && s_dtri[e] == s_dtri[e - 1] + 1; e++)
       ;
     first[n] = s_dtri[i] * 3;
-    count[n++] = (e - i) * 3;
+    count[n] = draw_count((e - i) * 3);
+    e = i + count[n++] / 3; /* continue the same run if it was split */
     if (n == RANGES || e == to) {
       glMultiDrawArrays(GL_TRIANGLES, first, count, n);
       vita_pc(VPC_GL_DRAWS, (unsigned)n);
@@ -3529,9 +3598,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
     if (g_vita_opts.gpu_fill)
       fill_run(fill_kind(NULL, sel), NULL, start / 3, (start + n) / 3);
     gs_uniform3f(p->semi, scale, alpha, sel);
-    glDrawArrays(GL_TRIANGLES, start, n);
-    s_st.gl_draws++;
-    s_fab.gl[s_fmode]++;
+    draw_limited_arrays(start, n);
     return;
   }
   /* runs of triangles with the same program, in draw order. prog_of reads
@@ -3557,9 +3624,7 @@ static void draw(int start, int n, float scale, float alpha, float sel) {
     gs_use_program(p->prog);
     gs_uniform4f(p->xf, s_xf[0], s_xf[1], s_xf[2], s_xf[3]);
     gs_uniform3f(p->semi, scale, alpha, sel);
-    glDrawArrays(GL_TRIANGLES, t * 3, (e - t) * 3);
-    s_st.gl_draws++;
-    s_fab.gl[s_fmode]++;
+    draw_limited_arrays(t * 3, (e - t) * 3);
     t = e;
   }
 }
@@ -3870,7 +3935,7 @@ static void terrain_ready(TerrainPacket *p) {
       terrain_gl_vram(t->x, t->y, t->w, t->h);
     }
   }
-  if (p->serial != terrain_gl_serial() || g_terrain_check)
+  if (p->serial != terrain_gl_serial() || g_terrain_check == 1)
     batch_flush();
   did = terrain_gl_take(p, s_swaps);
   if (did & TERRAIN_GL_TARGET) {
@@ -4172,9 +4237,9 @@ static void clear_targets(int x, int y, int w, int h) {
  * row. With 2, a piece that is a target's whole rect isn't written: the
  * target is marked as drawn (cpu_stale), so whatever reads s_vram there
  * first gets the target's pixels back (sync_rect, readback, drop_target),
- * which rewrites its whole rect: from the log (replay), which this clear
- * starts again as the colour (clear_targets' log_begin). Only with
- * gpu_readback=1 (the default: the replay), and at full scale (dynres off
+ * which rewrites its whole rect. This clear restarts the log with the
+ * clear colour (clear_targets' log_begin). Only with replay available
+ * (gpu_readback=1 or 2), and at full scale (dynres off
  * or 1000 per mille). A log grown past LOG_MAX_DATA before any draw (8 MB
  * of LoadImage into the target) would be read back from the GPU instead,
  * where main read nothing: the clear's colour comes back exact there (a
@@ -4259,6 +4324,13 @@ static void copy_vram(unsigned short *src, int x, int y, int w, int h, int dst_x
   int i, j;
   if (w <= 0 || h <= 0)
     return;
+  /* The first grayscale strip of the pause, inventory or flight results
+   * replaces level textures (func_8001A40C). StoreImage has synchronized
+   * the picture it copied, but the other buffer's log still needs those
+   * textures if a state or report drops the targets at the next loop top.
+   * Finish both pictures now, before the first strip changes s_vram. */
+  if (src && dst_x == 512 && dst_y == 0 && w == 64 && (h == 224 || h == 256))
+    sync_rect(0, 0, 512, VH);
   if (!src) {
     static uint16_t tmp[VW * VH];
     pieces(x, y, w, h, sync_rect);
@@ -5075,6 +5147,13 @@ void gl_report(int vblank) {
            (unsigned)(s_st.readback_us / 1000), (unsigned)(s_st.readback_us % 1000 / 10),
            s_ntargets, s_ntargets ? s_targets[0].pw : 0, s_ntargets ? s_targets[0].ph : 0,
            s_st.sub_joins);
+  if (s_st.longest_draw)
+    vita_log("gpu %d: longest requested range %u vertices, %u splits at %d",
+             vblank, s_st.longest_draw, s_st.draw_splits, VITA_DRAW_LIMIT);
+  if (s_st.terrain_direct || s_st.terrain_retry || s_st.terrain_replays)
+    vita_log("gpu %d: terrain readback mode %d, %u direct, %u retries, %u software packets in %u us",
+             vblank, g_vita_opts.gpu_readback, s_st.terrain_direct, s_st.terrain_retry,
+             s_st.terrain_replays, (unsigned)s_st.terrain_replay_us);
   if (s_st.captures) {
     int i, ram = 0;
     for (i = 0; i < s_ntargets; i++)

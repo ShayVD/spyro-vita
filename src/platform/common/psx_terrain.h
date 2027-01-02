@@ -577,6 +577,9 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "attribute vec4 a_far;\n"                                                    \
   "attribute vec2 a_tile;\n"                                                   \
   "attribute vec2 a_uv;\n"                                                     \
+  "#ifdef TILE_PROBE\n"                                                        \
+  "varying vec3 v_tile;\n"                                                     \
+  "#endif\n"                                                                   \
   "varying vec2 v_uv;\n"                                                       \
   "varying vec3 v_a;\n"                                                        \
   "varying vec3 v_b;\n"                                                        \
@@ -603,6 +606,9 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "#else\n"                                                                    \
   "  float qty = floor(a_tile.x * 0.0625 + 0.001);\n"                          \
   "  vec2 qt = vec2(a_tile.x - qty * 16.0, qty);\n"                            \
+  "#ifdef TILE_PROBE\n"                                                        \
+  "  v_tile = vec3(qt + floor(a_uv / 32.0), 1.0 / (32.0 * u_lim.z));\n"        \
+  "#endif\n"                                                                   \
   "  v_uv = (qt * 32.0 + a_uv + 0.002) * vec2(1.0 / 512.0, u_lim.z);\n"        \
   "  v_a = qc * (255.0 / 128.0) * (1.0 - qr);\n"                               \
   "  v_b = qc * (255.0 / 128.0) * qr * u_rw.w;\n"                              \
@@ -638,12 +644,27 @@ uint32_t terrain_stats_draw(const TerrainPacket *p, TerrainRange cls[2][TERRAIN_
   "}\n"
 
 #define TERRAIN_FS_TEX                                                         \
+  "#ifdef TILE_PROBE\n"                                                        \
+  "varying vec3 v_tile;\n"                                                     \
+  "#endif\n"                                                                   \
   "varying vec2 v_uv;\n"                                                       \
   "varying vec3 v_a;\n"                                                        \
   "varying vec3 v_b;\n"                                                        \
   "uniform sampler2D s_tex;\n"                                                 \
   "void main() {\n"                                                            \
+  "#ifdef TILE_PROBE\n"                                                        \
+  "  vec3 tile = floor(v_tile + 0.5);\n"                                       \
+  "  vec2 sizeUV = vec2(16.0, tile.z);\n"                                      \
+  "  vec2 delta = v_uv * sizeUV - tile.xy;\n"                                  \
+  "  vec2 safeUV = (tile.xy + clamp(delta, 0.015625, 0.984375)) / sizeUV;\n"   \
+  "  gl_FragColor = vec4(texture2D(s_tex, safeUV).xyz * v_a + v_b, 1.0);\n"    \
+  "#ifdef TILE_MARK\n"                                                         \
+  "  if (min(delta.x, delta.y) < 0.0 || max(delta.x, delta.y) >= 1.0)\n"       \
+  "    gl_FragColor = vec4(1.0, 0.0, 1.0, 1.0);\n"                             \
+  "#endif\n"                                                                   \
+  "#else\n"                                                                    \
   "  gl_FragColor = vec4(texture2D(s_tex, v_uv).xyz * v_a + v_b, 1.0);\n"      \
+  "#endif\n"                                                                   \
   "}\n"
 #define TERRAIN_FS_FLAT                                                        \
   "varying vec3 v_a;\n"                                                        \

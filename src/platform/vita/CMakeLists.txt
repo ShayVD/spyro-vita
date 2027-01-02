@@ -126,6 +126,7 @@ target_link_options(spyro_vita PRIVATE -Wl,-q
   -Wl,--wrap=func_80059A48,--wrap=func_80058D64,--wrap=func_80058BA8
   -Wl,--wrap=func_800573C8,--wrap=func_80050BD0,--wrap=func_8004EBA8
   # prof.c times these (the "time" lines in spyro.log)
+  -Wl,--wrap=MemCardReadFile,--wrap=MemCardWriteFile
   -Wl,--wrap=DrawOTag,--wrap=DrawPrim,--wrap=GR_DrawTriangles
   -Wl,--wrap=GR_CopyVRAM,--wrap=GR_ClearVRAM,--wrap=GR_ReadVRAM
   # mixer.c: XA events go to the mixer thread, SPU RAM writes wait for it (D37)

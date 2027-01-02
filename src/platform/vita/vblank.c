@@ -122,7 +122,7 @@ static void events(void) {
   }
 }
 
-static void vblank(void) {
+static void vblank(int late) {
   int v = psx_clock_tick(), i;
   SceUInt64 now;
 
@@ -135,7 +135,7 @@ static void vblank(void) {
   vita_mixer_vblank(); /* psx_spu_vblank on the mixer thread (mixer.c) */
   prof_leave();
   psx_clock_callback();
-  prof_vblank();
+  prof_vblank(v, late);
   vita_pc_vblank(v); /* the work counters' lines (perfcount.c, D165) */
 
   for (i = 0; i < g_vita_opts.npokes; i++)
@@ -312,28 +312,32 @@ void psx_platform_vsync(void) {
   if (vita_menu_service())
     psx_clock_resync(); /* the game was paused: start counting again, no catch-up */
   if (!g_vita_opts.realtime) {
-    vblank();
+    vblank(0);
     present();
     return;
   }
   prof_enter(PROF_WAIT);
   n = psx_clock_due(1, vcount, wait_display, &late);
   prof_leave();
+  /* Charge the missed display intervals once, on the first catch-up tick. */
   s_stat_late += late;
   vita_bugrep_steps(psx_clock_count() + 1, n); /* a late tick's vblanks, for a bug report (#339) */
   if (vita_gpu_due_mode()) {
     /* 7c (D112): each vblank takes the frame due at it; the render thread
      * shows it at the display's vblank. Only the PS1 display is posted. */
     while (n-- > 0) {
-      vblank();
+      vblank(late);
+      late = 0;
       vita_gpu_due_vblank(psx_clock_count());
     }
     shown_pictures(vita_gpu_present_due());
     hold();
     return;
   }
-  while (n-- > 0)
-    vblank();
+  while (n-- > 0) {
+    vblank(late);
+    late = 0;
+  }
   present();
 }
 

@@ -27,7 +27,7 @@
  * its shader cache; 0: it doesn't build */
 unsigned gl_terrain_link(const char *const *vs, int nvs, const char *fs, const char *what);
 
-int g_terrain_check; /* terrain_check=1 (config): see check() */
+int g_terrain_check; /* 1 checks vertices, 2 marks tile escapes, 3 clamps */
 
 enum { P_HP, P_HP_FLAT, P_LP, PROGS };
 typedef struct {
@@ -77,10 +77,19 @@ static void uniforms_of(Prog *p) {
 
 int terrain_gl_init(void) {
   static const char *const what[PROGS] = {"terrain", "terrain, flat", "terrain, low-poly"};
+  const int probe = g_terrain_check == 2 || g_terrain_check == 3;
   int k;
+  if (probe)
+    vita_log("gpu: terrain tile probe: %s", g_terrain_check == 2 ? "mark" : "clamp");
   for (k = 0; k < PROGS; k++) {
-    const char *const vs[2] = {k == P_HP_FLAT ? "#define FLAT 1\n" : "", k == P_LP ? k_vs_lp : k_vs_hp};
-    s_prog[k].prog = gl_terrain_link(vs, 2, k == P_HP ? k_fs_tex : k_fs_flat, what[k]);
+    const char *vs[2] = {k == P_HP_FLAT ? "#define FLAT 1\n" : "", k == P_LP ? k_vs_lp : k_vs_hp};
+    const char *fs = k == P_HP ? k_fs_tex : k_fs_flat;
+    if (probe && k == P_HP) {
+      vs[0] = "#define TILE_PROBE 1\n";
+      fs = g_terrain_check == 2 ? "#define TILE_PROBE 1\n#define TILE_MARK 1\n" TERRAIN_FS_TEX
+                                : "#define TILE_PROBE 1\n" TERRAIN_FS_TEX;
+    }
+    s_prog[k].prog = gl_terrain_link(vs, 2, fs, what[k]);
     if (!s_prog[k].prog)
       return 0;
     uniforms_of(&s_prog[k]);
@@ -584,7 +593,7 @@ int terrain_gl_take(TerrainPacket *p, uint32_t swaps) {
   terrain_place(p, swaps, &k_pool_ops);
   if (s_touched)
     did = TERRAIN_GL_STATE;
-  if (g_terrain_check && checked != s_serial && p->nhp + p->nlp) {
+  if (g_terrain_check == 1 && checked != s_serial && p->nhp + p->nlp) {
     TerrainView v[2];
     terrain_views(p, 256, 120, 256, -120, &v[0], &v[1]);
     check(p, v);
